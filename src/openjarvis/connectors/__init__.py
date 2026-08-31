@@ -74,6 +74,11 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.connectors.discord_connector  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.connectors.outlook  # noqa: F401
 except ImportError:
     pass
