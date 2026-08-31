@@ -5,5 +5,5 @@
 - Never use system python: 3.12.3 fails generator-finalization tests that pass on managed 3.12.14 and in CI.
 - Test gate: `uv run pytest tests/ -n auto -q -m "not live and not cloud and not hub" --deselect tests/server/test_connectors_router.py::test_connect_news_rss_requires_and_persists_feeds`.
 - The deselected test needs `example.com` to resolve; this box's DNS does not resolve it.
-- Baseline 2026-08-31 at `72033b8e`: 8065 passed, 62 skipped, 33–100 s wall. A change that lowers the pass count is not done.
+- Baseline 2026-08-31 on `evolve` (72033b8e + patch #1): 8073 passed, 62 skipped, 33–100 s wall. A change that lowers the pass count is not done.
 - Lint: `uv run ruff check src/ tests/` (CI runs it before tests).
