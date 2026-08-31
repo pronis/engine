@@ -1,0 +1,9 @@
+# EvolveJarvis — the owner's fork of open-jarvis/OpenJarvis
+
+- `main` tracks upstream — sync = `git fetch upstream && git merge --ff-only upstream/main && git push origin main`.
+- Setup: `uv sync -p 3.12 --python-preference only-managed --extra dev --extra framework-comparison --extra server`, then `uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml`.
+- Never use system python: 3.12.3 fails generator-finalization tests that pass on managed 3.12.14 and in CI.
+- Test gate: `uv run pytest tests/ -n auto -q -m "not live and not cloud and not hub" --deselect tests/server/test_connectors_router.py::test_connect_news_rss_requires_and_persists_feeds`.
+- The deselected test needs `example.com` to resolve; this box's DNS does not resolve it.
+- Baseline 2026-08-31 at `72033b8e`: 8065 passed, 62 skipped, 33–100 s wall. A change that lowers the pass count is not done.
+- Lint: `uv run ruff check src/ tests/` (CI runs it before tests).
