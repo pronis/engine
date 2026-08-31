@@ -7,3 +7,4 @@
 - The deselected test needs `example.com` to resolve; this box's DNS does not resolve it.
 - Baseline 2026-08-31 on `evolve` (72033b8e + patch #1): 8073 passed, 62 skipped, 33–100 s wall. A change that lowers the pass count is not done.
 - Lint: `uv run ruff check src/ tests/` (CI runs it before tests).
+- Inside a sandboxed conductor child, snap `uv` does not run — use `.venv/bin/pytest` / `.venv/bin/ruff` with the same args (the venv is already built in the worktree), or a standalone `~/.local/bin/uv`.
