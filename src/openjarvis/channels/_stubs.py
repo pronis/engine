@@ -27,6 +27,9 @@ class ChannelMessage:
     message_id: str = ""
     conversation_id: str = ""
     session_id: str = ""
+    # Sender tier, fixed at ingest by ``security.trust`` — "owner",
+    # "trusted" or "unknown". Empty means unresolved (identity map off).
+    trust: str = ""
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 

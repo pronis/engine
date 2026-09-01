@@ -1376,11 +1376,27 @@ class WhatsAppBaileysChannelConfig:
     assistant_has_own_number: bool = False
 
 
+@dataclass(slots=True)
+class ChannelIdentityConfig:
+    """Sender trust tiers, resolved once at message entry (PRD R5).
+
+    Off = upstream: no tier is resolved and no sender is treated as a
+    stranger. Entries match the bare sender id or the channel-qualified
+    ``"<channel>:<sender>"`` form, case-insensitively; anyone unlisted is
+    ``unknown``.
+    """
+
+    enabled: bool = False
+    owner: List[str] = field(default_factory=list)
+    trusted: List[str] = field(default_factory=list)
+
+
 @dataclass
 class ChannelConfig:
     """Channel messaging settings."""
 
     enabled: bool = False
+    identity: ChannelIdentityConfig = field(default_factory=ChannelIdentityConfig)
     default_channel: str = ""
     default_agent: str = "simple"
     telegram: TelegramChannelConfig = field(default_factory=TelegramChannelConfig)

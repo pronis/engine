@@ -219,9 +219,31 @@ class JarvisSystem:
         def _on_channel_message(cm) -> None:
             session_key = f"{cm.channel}:{cm.conversation_id}"
             from openjarvis.security.taint import is_tracking, stamp_external
+            from openjarvis.security.trust import (
+                apply_lane_trust,
+                apply_private_session,
+                stamp_trust,
+            )
+
+            metadata = getattr(cm, "metadata", None)
+            resolved = stamp_trust(
+                _system.config,
+                channel=cm.channel,
+                sender=cm.sender,
+                content=cm.content,
+                metadata=metadata if isinstance(metadata, dict) else {},
+                bus=_system.bus,
+            )
+            if resolved is not None:
+                tier, tier_taint = resolved
+                try:
+                    cm.trust = tier.value
+                except AttributeError:  # a channel type without the field
+                    pass
+                apply_lane_trust(_system.tool_executor, tier, tier_taint)
+                apply_private_session(_system.agent, tier)
 
             if is_tracking(_system.config.security):
-                metadata = getattr(cm, "metadata", None)
                 taint = stamp_external(
                     metadata if isinstance(metadata, dict) else {},
                     cm.content,

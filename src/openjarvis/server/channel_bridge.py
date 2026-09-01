@@ -53,6 +53,7 @@ class ChannelBridge:
         agent_manager: Any = None,
         deep_research_agent: Any = None,
         taint_tracking: bool = False,
+        config: Any = None,
     ) -> None:
         self._channels = channels
         self._session_store = session_store
@@ -61,6 +62,7 @@ class ChannelBridge:
         self._agent_manager = agent_manager
         self._deep_research_agent = deep_research_agent
         self._taint_tracking = taint_tracking
+        self._config = config if config is not None else getattr(system, "config", None)
         self._notification_timestamps: Dict[str, float] = {}
         self._subscribe_notifications()
 
@@ -126,6 +128,31 @@ class ChannelBridge:
         self._session_store.get_or_create(sender_id, channel_type)
 
         taint = None
+        # Trust is fixed here, where the message enters. A stranger's turn
+        # carries EXTERNAL down both routes below and gates the high-tier
+        # sinks; no-op unless ``channel.identity`` is enabled.
+        if self._config is not None:
+            from openjarvis.security.trust import (
+                apply_lane_trust,
+                apply_private_session,
+                stamp_trust,
+            )
+
+            resolved = stamp_trust(
+                self._config,
+                channel=channel_type,
+                sender=sender_id,
+                content=content,
+                metadata=metadata if metadata is not None else {},
+                bus=self._bus,
+            )
+            if resolved is not None:
+                tier, taint = resolved
+                apply_lane_trust(
+                    getattr(self._system, "tool_executor", None), tier, taint
+                )
+                apply_private_session(getattr(self._system, "agent", None), tier)
+
         if self._taint_tracking:
             # Stamped once here, where the message enters; both routes below
             # hand the labels on (queue row, or the system executor's lane).

@@ -27,6 +27,7 @@ from openjarvis.security.taint import (
     check_taint,
     stamp_external,
 )
+from openjarvis.security.trust import UNTRUSTED_SINKS, TrustTier
 
 _MAX_TOOL_WORKERS = 8
 _MAX_PENDING_TOOL_CALLS = 8
@@ -221,6 +222,10 @@ class ToolExecutor:
         # result widens it; EXTERNAL_SINKS then need an approval to run.
         self.taint_tracking = taint_tracking
         self._taint = TaintSet()
+        # ``channel.identity``: tier of whoever opened this lane, as resolved
+        # at ingest. "unknown" widens the approval-gated sink set; "" is the
+        # upstream state where no tier was resolved.
+        self.lane_trust = ""
 
     @property
     def taint(self) -> TaintSet:
@@ -347,10 +352,13 @@ class ToolExecutor:
                     content=f"Taint violation: {violation}",
                     success=False,
                 )
+            gated = EXTERNAL_SINKS
+            if self.lane_trust == TrustTier.UNKNOWN.value:
+                gated = gated | UNTRUSTED_SINKS
             if (
                 self.taint_tracking
                 and effective.has(TaintLabel.EXTERNAL)
-                and tool_call.name in EXTERNAL_SINKS
+                and tool_call.name in gated
             ):
                 # Same prompt shape as the confirmation below so the
                 # ApprovalGate can parse the tool name out of it.
