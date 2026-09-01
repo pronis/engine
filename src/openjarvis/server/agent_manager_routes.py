@@ -482,10 +482,15 @@ _SAMPLER_PARAM_KEYS = (
 
 
 def _confirm_callback_for(config: Any, bus: Any):
-    """Gate or auto-approve, per ``security.enforce_tool_confirmation``."""
+    """Gate or auto-approve, per ``security.enforce_tool_confirmation``.
+
+    A chat request has a person on the other end: the interactive bar.
+    """
     from openjarvis.security.approval_gate import make_confirm_callback
 
-    return make_confirm_callback(getattr(config, "security", None), bus=bus)
+    return make_confirm_callback(
+        getattr(config, "security", None), bus=bus, context="interactive"
+    )
 
 
 def _build_managed_system_prompt(system_prompt: str, app_config: Any) -> str:

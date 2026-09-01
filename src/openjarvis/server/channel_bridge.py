@@ -65,6 +65,15 @@ class ChannelBridge:
         self._config = config if config is not None else getattr(system, "config", None)
         self._notification_timestamps: Dict[str, float] = {}
         self._subscribe_notifications()
+        # ``security.approval_policy``: a request parked from a channel is
+        # announced there and answered by a typed yes / always / no.
+        from openjarvis.security.approval_policy import is_policy_on
+
+        self._policy_on = is_policy_on(getattr(self._config, "security", None))
+        if self._policy_on:
+            self._bus.subscribe(
+                EventType.APPROVAL_REQUESTED, self._on_approval_requested
+            )
 
     # --------------------------------------------------------------
     # Backward-compatible BaseChannel interface
@@ -128,6 +137,7 @@ class ChannelBridge:
         self._session_store.get_or_create(sender_id, channel_type)
 
         taint = None
+        trust = ""
         # Trust is fixed here, where the message enters. A stranger's turn
         # carries EXTERNAL down both routes below and gates the high-tier
         # sinks; no-op unless ``channel.identity`` is enabled.
@@ -148,6 +158,7 @@ class ChannelBridge:
             )
             if resolved is not None:
                 tier, taint = resolved
+                trust = tier.value
                 apply_lane_trust(
                     getattr(self._system, "tool_executor", None), tier, taint
                 )
@@ -165,8 +176,22 @@ class ChannelBridge:
                 source=f"channel:{channel_type}",
             )
 
-        # Command routing
         stripped = content.strip()
+        if self._policy_on:
+            from openjarvis.security.approval_gate import store_for
+            from openjarvis.security.approval_policy import answer_from_channel
+
+            answered = answer_from_channel(
+                store_for(getattr(self._system, "tool_executor", None)),
+                channel=channel_type,
+                sender=sender_id,
+                text=stripped,
+                trust=trust,
+            )
+            if answered is not None:
+                return answered
+
+        # Command routing
         if stripped.startswith("/"):
             result = self._handle_command(
                 sender_id, stripped, channel_type, taint=taint
@@ -175,9 +200,12 @@ class ChannelBridge:
                 return result
 
         # Regular chat — route to JarvisSystem.ask()
-        return self._handle_chat(
-            sender_id, stripped, channel_type, max_length, taint=taint
-        )
+        from openjarvis.security.approval_policy import channel_origin
+
+        with channel_origin(channel_type, sender_id):
+            return self._handle_chat(
+                sender_id, stripped, channel_type, max_length, taint=taint
+            )
 
     # --------------------------------------------------------------
     # Command parsing
@@ -418,6 +446,19 @@ class ChannelBridge:
             error = data.get("error", "unknown error")
             return f"Scheduled task '{name}' failed: {error}"
         return None
+
+    def _on_approval_requested(self, event) -> None:  # noqa: ANN001
+        from openjarvis.security.approval_gate import store_for
+        from openjarvis.security.approval_policy import approval_card
+
+        store = store_for(getattr(self._system, "tool_executor", None))
+        action = store.get_action((event.data or {}).get("id", ""))
+        payload = action.payload if action is not None else {}
+        channel = payload.get("origin_channel")
+        if channel in self._channels:
+            self._send_notification(
+                channel, payload.get("origin_conversation", ""), approval_card(action)
+            )
 
     def _send_notification(
         self,

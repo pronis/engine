@@ -6,6 +6,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from openjarvis.tools.approval_store import (
+    DECISION_ALWAYS_APPROVE,
     STATUS_APPROVED,
     STATUS_DENIED,
     ApprovalStore,
@@ -13,7 +14,7 @@ from openjarvis.tools.approval_store import (
 )
 
 try:
-    from fastapi import APIRouter, HTTPException
+    from fastapi import APIRouter, Body, HTTPException
 except ImportError:
     raise ImportError("fastapi is required for approval routes")
 
@@ -57,14 +58,26 @@ async def list_pending_approvals() -> Dict[str, Any]:
 
 
 @router.post("/v1/approvals/{action_id}/approve")
-async def approve_action(action_id: str) -> Dict[str, Any]:
+async def approve_action(
+    action_id: str, body: Optional[Dict[str, Any]] = Body(default=None)
+) -> Dict[str, Any]:
+    """Approve once; ``{"always": true}`` also remembers the tool as allowed.
+
+    The gate reads permission_memory on every call, so the rule applies to
+    the next call without a restart.
+    """
     store = _get_store()
     action = store.get_action(action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
+    always = bool(body and body.get("always"))
+    if always:
+        store.set_permission(
+            action.permission_key, DECISION_ALWAYS_APPROVE, approved=True
+        )
     store.update_status(action_id, STATUS_APPROVED)
-    logger.info("Action %s approved via UI", action_id)
-    return {"status": "approved", "id": action_id}
+    logger.info("Action %s approved via UI (always=%s)", action_id, always)
+    return {"status": "approved", "id": action_id, "always": always}
 
 
 @router.post("/v1/approvals/{action_id}/deny")

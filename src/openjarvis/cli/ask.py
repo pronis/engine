@@ -408,7 +408,9 @@ def _run_agent(
     if accepts_tools:
         from openjarvis.security.approval_gate import make_confirm_callback
 
-        confirm_callback = make_confirm_callback(config.security, bus=bus)
+        confirm_callback = make_confirm_callback(
+            config.security, bus=bus, context="interactive"
+        )
     if accepts_tools and config.skills.enabled:
         try:
             from pathlib import Path

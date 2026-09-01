@@ -1432,6 +1432,21 @@ class CapabilitiesConfig:
 
 
 @dataclass(slots=True)
+class ApprovalPolicyConfig:
+    """Policy on top of the approval gate (PRD P0). Off = patch #2 as is.
+
+    Each execution context names the highest command class approved
+    without asking: ``none`` asks for everything, then ``read`` < ``write``
+    < ``network`` < ``destructive``. ``install`` always asks, whatever the bar.
+    """
+
+    enabled: bool = False
+    interactive: str = "write"
+    autonomous: str = "read"
+    headless: str = "none"
+
+
+@dataclass(slots=True)
 class SecurityConfig:
     """Security guardrails settings."""
 
@@ -1446,6 +1461,7 @@ class SecurityConfig:
     )
     enforce_tool_confirmation: bool = True
     approval_timeout_seconds: float = 600.0
+    approval_policy: ApprovalPolicyConfig = field(default_factory=ApprovalPolicyConfig)
     # Off = upstream: no lane taint, EXTERNAL content drives any tool.
     taint_tracking: bool = False
     merkle_audit: bool = True

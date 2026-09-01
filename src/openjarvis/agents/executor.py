@@ -429,6 +429,7 @@ class AgentExecutor:
                 getattr(getattr(self._system, "config", None), "security", None),
                 bus=self._bus,
                 when_off=None,
+                context="autonomous",
             )
         if confirm_callback is not None:
             agent_kwargs["interactive"] = True
