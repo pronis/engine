@@ -86,10 +86,12 @@ class ChannelAgent:
         *,
         max_workers: int = 2,
         taint_tracking: bool = False,
+        config: Any = None,
     ) -> None:
         self._channel = channel
         self._agent = agent
         self._taint_tracking = taint_tracking
+        self._config = config
         self._pool = ThreadPoolExecutor(max_workers=max_workers)
         channel.on_message(self._handle_message)
 
@@ -106,6 +108,31 @@ class ChannelAgent:
         """Classify, run the agent, and reply to the channel."""
         query_type = classify_query(msg.content)
         session_id = msg.session_id or uuid.uuid4().hex[:16]
+        executor = getattr(self._agent, "_executor", None)
+
+        # Trust is fixed here, at entry, and nowhere else: a stranger's turn
+        # runs tainted, with the high-tier sinks gated and MEMORY.md out of
+        # the prompt. No-op unless ``channel.identity`` is enabled.
+        if self._config is not None:
+            from openjarvis.security.trust import (
+                apply_lane_trust,
+                apply_private_session,
+                stamp_trust,
+            )
+
+            resolved = stamp_trust(
+                self._config,
+                channel=msg.channel,
+                sender=msg.sender,
+                content=msg.content,
+                metadata=msg.metadata,
+                bus=getattr(self._agent, "_bus", None),
+            )
+            if resolved is not None:
+                tier, tier_taint = resolved
+                msg.trust = tier.value
+                apply_lane_trust(executor, tier, tier_taint)
+                apply_private_session(self._agent, tier)
 
         if self._taint_tracking:
             # Whoever wrote this message is not the owner: stamp it at entry
@@ -118,9 +145,10 @@ class ChannelAgent:
                 bus=getattr(self._agent, "_bus", None),
                 source=f"channel:{msg.channel}",
             )
-            executor = getattr(self._agent, "_executor", None)
             if executor is not None:
                 executor.taint_tracking = True
+                # Re-derived from ``msg.metadata``, which the trust stamp
+                # above already wrote EXTERNAL into for a stranger.
                 executor.reset_taint(taint)
 
         try:

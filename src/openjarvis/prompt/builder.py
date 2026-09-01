@@ -50,6 +50,26 @@ class SystemPromptBuilder:
             self._skill_few_shot = list(skill_few_shot or [])
         self._frozen_prefix: Optional[str] = None
         self._frozen_sections: Optional[list[PromptSection]] = None
+        self._private_session = False
+
+    @property
+    def private_session(self) -> bool:
+        """When True the MEMORY section is left out of every prompt.
+
+        Set per turn by the channel ingest path for a message from an
+        unknown sender: a stranger must not be answered out of the owner's
+        accumulated memory. Flipping it invalidates the frozen prefix.
+        """
+        return self._private_session
+
+    @private_session.setter
+    def private_session(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._private_session:
+            return
+        self._private_session = value
+        self._frozen_prefix = None
+        self._frozen_sections = None
 
     def build(self) -> str:
         if self._frozen_prefix is None:
@@ -98,9 +118,13 @@ class SystemPromptBuilder:
         )
         if soul:
             sections.append(f"## Agent Persona\n\n{soul}")
-        memory = self._load_file(
-            self._mf_config.memory_path,
-            self._sp_config.memory_max_chars,
+        memory = (
+            ""
+            if self._private_session
+            else self._load_file(
+                self._mf_config.memory_path,
+                self._sp_config.memory_max_chars,
+            )
         )
         if memory:
             sections.append(f"## Agent Memory\n\n{memory}")
@@ -194,13 +218,14 @@ class SystemPromptBuilder:
             path_str=self._mf_config.soul_path,
             max_chars=self._sp_config.soul_max_chars,
         )
-        self._append_file_section(
-            sections=sections,
-            name="memory",
-            heading="Agent Memory",
-            path_str=self._mf_config.memory_path,
-            max_chars=self._sp_config.memory_max_chars,
-        )
+        if not self._private_session:
+            self._append_file_section(
+                sections=sections,
+                name="memory",
+                heading="Agent Memory",
+                path_str=self._mf_config.memory_path,
+                max_chars=self._sp_config.memory_max_chars,
+            )
         self._append_file_section(
             sections=sections,
             name="user",

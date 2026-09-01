@@ -112,6 +112,7 @@ def _restore_sendblue_bindings(app: FastAPI) -> None:
                                 getattr(app.state, "config", None), "security", None
                             )
                         ),
+                        config=getattr(app.state, "config", None),
                     )
 
                 logger.info(

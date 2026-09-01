@@ -1917,6 +1917,7 @@ def create_agent_manager_router(
                                     None,
                                 )
                             ),
+                            config=getattr(request.app.state, "config", None),
                         )
                         request.app.state.channel_bridge = bridge
 

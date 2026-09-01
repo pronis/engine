@@ -304,6 +304,41 @@ app_token = "YOUR_SLACK_APP_TOKEN"
 
 Platform-specific settings are configured in nested sub-sections (e.g., `[channel.telegram]`, `[channel.discord]`).
 
+### Sender trust tiers
+
+Anyone who can reach a connected channel can talk to your agent. `[channel.identity]`
+tells OpenJarvis which senders are you and which are strangers, once, as the message
+enters — the tier is then fixed for that turn and lands on `ChannelMessage.trust`.
+
+```toml title="~/.openjarvis/config.toml"
+[channel.identity]
+enabled = true
+owner = ["alex@example.com", "discord:123456789"]
+trusted = ["telegram:987654321"]
+```
+
+An entry matches either the bare sender id or the channel-qualified
+`"<channel>:<sender>"` form, case-insensitively. Anyone unlisted is `unknown`, and
+their message is treated as untrusted input:
+
+- it is marked `external` and scanned for prompt-injection patterns, exactly as a
+  fetched web page is;
+- the tools that run code or write to the outside world (`code_interpreter`,
+  `code_interpreter_docker`, `repl`, `apply_patch`, `docker_shell_exec`, plus the
+  usual `channel_send` / `shell_exec` / `file_write` / `git_tool`) refuse to run for
+  that turn unless an approval comes back;
+- `MEMORY.md` is left out of the system prompt, so a stranger is never answered out
+  of your accumulated memory.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `enabled` | `bool` | `false` | Resolve a trust tier for every inbound sender |
+| `owner` | `list[str]` | `[]` | Sender ids that are you |
+| `trusted` | `list[str]` | `[]` | Sender ids you vouch for |
+
+With `enabled = false` (the default) no tier is resolved and every sender is treated
+the same, as before.
+
 ---
 
 ## Complete Example
