@@ -183,6 +183,14 @@ class ApprovalStore:
                 last_updated TEXT NOT NULL,
                 notes TEXT NOT NULL DEFAULT ''
             );
+
+            CREATE TABLE IF NOT EXISTS approval_outcomes (
+                action_id TEXT PRIMARY KEY,
+                tool TEXT NOT NULL,
+                success INTEGER NOT NULL,
+                summary TEXT NOT NULL DEFAULT '',
+                recorded_at TEXT NOT NULL
+            );
         """)
 
     def _publish(self, event_type: EventType, data: Dict[str, Any]) -> None:
@@ -318,6 +326,42 @@ class ApprovalStore:
         )
         self._conn.commit()
         return cur.rowcount
+
+    # -- Outcomes ----------------------------------------------------------------
+
+    def record_outcome(
+        self, action_id: str, *, tool: str, success: bool, summary: str = ""
+    ) -> bool:
+        """Write-once: what an approved action did. False if already recorded."""
+        now = datetime.now(timezone.utc).isoformat()
+        cur = self._conn.execute(
+            "INSERT OR IGNORE INTO approval_outcomes "
+            "(action_id, tool, success, summary, recorded_at) VALUES (?, ?, ?, ?, ?)",
+            (action_id, tool, int(bool(success)), summary, now),
+        )
+        if cur.rowcount:
+            self._conn.execute(
+                "UPDATE pending_actions SET status = ? WHERE id = ? AND status = ?",
+                (STATUS_EXECUTED, action_id, STATUS_APPROVED),
+            )
+        self._conn.commit()
+        return bool(cur.rowcount)
+
+    def get_outcome(self, action_id: str) -> Optional[Dict[str, Any]]:
+        row = self._conn.execute(
+            "SELECT action_id, tool, success, summary, recorded_at "
+            "FROM approval_outcomes WHERE action_id = ?",
+            (action_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "action_id": row[0],
+            "tool": row[1],
+            "success": bool(row[2]),
+            "summary": row[3],
+            "recorded_at": row[4],
+        }
 
     # -- Permission memory -----------------------------------------------------
 

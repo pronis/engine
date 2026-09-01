@@ -343,6 +343,7 @@ class ToolExecutor:
         # Taint checking (sink policy)
         effective = self._taint if taint is None else self._taint.union(taint)
         confirmed = False
+        asked = False
         if effective:
             violation = check_taint(tool_call.name, effective)
             if violation:
@@ -370,6 +371,7 @@ class ToolExecutor:
                     and self._confirm_callback is not None
                     and self._confirm_callback(prompt)
                 )
+                asked = confirmed
                 if not confirmed:
                     violation = (
                         f"External content cannot drive '{tool_call.name}'"
@@ -401,6 +403,7 @@ class ToolExecutor:
                     content=f"Tool '{tool_call.name}' execution denied by user.",
                     success=False,
                 )
+            asked = True
 
         # Emit start event. ``agent`` carries the managed-agent UUID so the
         # AgentExecutor's trace subscriber (which filters by agent_id) can
@@ -456,6 +459,14 @@ class ToolExecutor:
         latency = time.time() - t0
         result.latency_seconds = latency
         result.metadata["arguments"] = params
+
+        if asked:
+            # An ApprovalGate under ``security.approval_policy`` lands the
+            # write-once outcome row for the approval it just gave.
+            gate = getattr(self._confirm_callback, "__self__", None)
+            record = getattr(gate, "record_outcome", None)
+            if record is not None:
+                record(tool_call.name, result.success, str(result.content)[:500])
 
         # Auto-detect taints in results
         if result.success:

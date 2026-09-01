@@ -12,9 +12,18 @@ from __future__ import annotations
 import logging
 import math
 import re
+import threading
 import time
 from typing import Any, Callable, Optional
 
+from openjarvis.security.approval_policy import (
+    AUTONOMOUS,
+    INSTALL,
+    auto_approved,
+    classify_tool_call,
+    current_origin,
+    is_policy_on,
+)
 from openjarvis.tools.approval_store import (
     DECISION_ALWAYS_APPROVE,
     DECISION_ALWAYS_DENY,
@@ -60,11 +69,18 @@ class ApprovalGate:
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         bus: Any = None,
         poll_interval: float = 0.5,
+        policy: Any = None,
+        context: str = AUTONOMOUS,
     ) -> None:
         self._store = store
         self._bus = bus
         self._timeout = max(0.0, float(timeout))
         self._poll = max(0.01, float(poll_interval))
+        # ``security.approval_policy`` when on: classes, per-context bar,
+        # channel origin and the outcome row. None keeps patch #2's gate.
+        self._policy = policy
+        self._context = context
+        self._local = threading.local()
 
     @property
     def store(self) -> ApprovalStore:
@@ -87,17 +103,28 @@ class ApprovalGate:
         arguments = match.group(2) if match else prompt
         permission_key = f"{ACTION_TYPE}:{tool}"
         store = self.store
+        payload: dict[str, Any] = {"tool": tool, "arguments": arguments}
 
-        rule = store.get_permission(permission_key)
-        if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
-            return True
-        if rule is not None and rule.decision == DECISION_ALWAYS_DENY:
-            return False
+        cls = None
+        if self._policy is not None:
+            cls = classify_tool_call(tool, arguments)
+            payload["class"] = cls
+            payload["context"] = self._context
+            payload.update(current_origin() or {})
+        # An install always asks: neither the bar nor a remembered rule covers it.
+        if cls != INSTALL:
+            rule = store.get_permission(permission_key)
+            if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
+                return True
+            if rule is not None and rule.decision == DECISION_ALWAYS_DENY:
+                return False
+            if cls is not None and auto_approved(self._policy, self._context, cls):
+                return True
 
         action = store.queue_action(
             action_type=ACTION_TYPE,
             description=prompt,
-            payload={"tool": tool, "arguments": arguments},
+            payload=payload,
             permission_key=permission_key,
             tier=TIER_HIGH,
             ttl_hours=max(1, math.ceil(self._timeout / 3600)),
@@ -107,6 +134,8 @@ class ApprovalGate:
             current = store.get_action(action.id)
             status = current.status if current is not None else STATUS_DENIED
             if status == STATUS_APPROVED:
+                if cls is not None:
+                    self._local.action_id = action.id
                 return True
             if status in (STATUS_DENIED, STATUS_EXPIRED):
                 return False
@@ -120,6 +149,20 @@ class ApprovalGate:
         )
         return False
 
+    def record_outcome(self, tool: str, success: bool, summary: str = "") -> bool:
+        """Land the write-once outcome row for the approval this thread got."""
+        action_id = getattr(self._local, "action_id", None)
+        if action_id is None:
+            return False
+        self._local.action_id = None
+        try:
+            return self.store.record_outcome(
+                action_id, tool=tool, success=success, summary=summary
+            )
+        except Exception:
+            logger.exception("Outcome row for %s not recorded", action_id)
+            return False
+
 
 def make_confirm_callback(
     security: Any,
@@ -127,14 +170,35 @@ def make_confirm_callback(
     store: Optional[ApprovalStore] = None,
     bus: Any = None,
     when_off: Optional[Callable[[str], bool]] = _auto_approve,
+    context: str = AUTONOMOUS,
 ) -> Optional[Callable[[str], bool]]:
-    """Return the gate when the flag is on, else ``when_off`` (auto-approve)."""
+    """Return the gate when the flag is on, else ``when_off`` (auto-approve).
+
+    *context* is the caller's execution context (interactive / autonomous /
+    headless); it only matters under ``security.approval_policy``.
+    """
     if not is_enforced(security):
         return when_off
     timeout = getattr(security, "approval_timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
     return ApprovalGate(
-        store=store, timeout=timeout or DEFAULT_TIMEOUT_SECONDS, bus=bus
+        store=store,
+        timeout=timeout or DEFAULT_TIMEOUT_SECONDS,
+        bus=bus,
+        policy=security.approval_policy if is_policy_on(security) else None,
+        context=context,
     ).confirm
 
 
-__all__ = ["ACTION_TYPE", "ApprovalGate", "is_enforced", "make_confirm_callback"]
+def store_for(executor: Any) -> ApprovalStore:
+    """The store a lane's gate parks in — the process store when it has none."""
+    gate = getattr(getattr(executor, "_confirm_callback", None), "__self__", None)
+    return gate.store if isinstance(gate, ApprovalGate) else _default_store()
+
+
+__all__ = [
+    "ACTION_TYPE",
+    "ApprovalGate",
+    "is_enforced",
+    "make_confirm_callback",
+    "store_for",
+]

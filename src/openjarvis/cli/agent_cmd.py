@@ -837,11 +837,15 @@ def ask(agent_id, message, auto_approve):
     # git_*). `executor` is the AgentExecutor; the callback is read in
     # _invoke_agent and propagated to the constructed agent via agent_kwargs.
     if auto_approve:
+        import sys
+
         from openjarvis.security.approval_gate import make_confirm_callback
 
+        # No TTY means no one to answer: the headless bar auto-approves nothing.
         executor._confirm_callback = make_confirm_callback(
             getattr(getattr(system, "config", None), "security", None),
             bus=getattr(system, "bus", None),
+            context="interactive" if sys.stdin.isatty() else "headless",
         )
     else:
         executor._confirm_callback = lambda prompt: click.confirm(

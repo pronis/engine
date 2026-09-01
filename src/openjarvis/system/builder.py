@@ -15,6 +15,16 @@ from openjarvis.tools._stubs import BaseTool, ToolExecutor
 logger = logging.getLogger(__name__)
 
 
+def _lane_confirm_kwargs(config: JarvisConfig, bus: EventBus) -> dict:
+    from openjarvis.security.approval_gate import make_confirm_callback
+    from openjarvis.security.approval_policy import AUTONOMOUS, is_policy_on
+
+    if not is_policy_on(config.security):
+        return {}
+    callback = make_confirm_callback(config.security, bus=bus, context=AUTONOMOUS)
+    return {"interactive": True, "confirm_callback": callback}
+
+
 class SystemBuilder:
     """Config-driven fluent builder for JarvisSystem."""
 
@@ -211,7 +221,12 @@ class SystemBuilder:
             memory_backend,
             channel_backend,
         )
-        tool_executor = ToolExecutor(tool_list, bus) if tool_list else None
+        # Under ``security.approval_policy`` the system lane (channels) waits
+        # on the gate like every other; off, upstream's no-callback executor.
+        lane_kwargs = _lane_confirm_kwargs(config, bus)
+        tool_executor = (
+            ToolExecutor(tool_list, bus, **lane_kwargs) if tool_list else None
+        )
 
         skill_manager = None
         skill_few_shot_examples: List[str] = []
@@ -236,7 +251,7 @@ class SystemBuilder:
                 )
                 tool_list.extend(skill_tools)
                 if tool_list:
-                    tool_executor = ToolExecutor(tool_list, bus)
+                    tool_executor = ToolExecutor(tool_list, bus, **lane_kwargs)
                 skill_few_shot_examples = skill_manager.get_few_shot_examples()
             except Exception as exc:
                 logger.warning("Failed to initialize skills: %s", exc)

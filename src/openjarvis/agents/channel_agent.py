@@ -94,6 +94,28 @@ class ChannelAgent:
         self._config = config
         self._pool = ThreadPoolExecutor(max_workers=max_workers)
         channel.on_message(self._handle_message)
+        # ``security.approval_policy``: a request parked from this channel is
+        # announced on it and answered by a typed yes / always / no.
+        from openjarvis.security.approval_policy import is_policy_on
+
+        self._policy_on = is_policy_on(getattr(config, "security", None))
+        bus = getattr(agent, "_bus", None)
+        if self._policy_on and bus is not None:
+            from openjarvis.core.events import EventType
+
+            bus.subscribe(EventType.APPROVAL_REQUESTED, self._on_approval_requested)
+
+    def _on_approval_requested(self, event) -> None:  # noqa: ANN001
+        from openjarvis.security.approval_gate import store_for
+        from openjarvis.security.approval_policy import approval_card
+
+        store = store_for(getattr(self._agent, "_executor", None))
+        action = store.get_action((event.data or {}).get("id", ""))
+        payload = action.payload if action is not None else {}
+        if payload.get("origin_channel") == getattr(self._channel, "channel_id", ""):
+            self._channel.send(
+                payload.get("origin_conversation", ""), approval_card(action)
+            )
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -151,8 +173,28 @@ class ChannelAgent:
                 # above already wrote EXTERNAL into for a stranger.
                 executor.reset_taint(taint)
 
+        if self._policy_on:
+            from openjarvis.security.approval_gate import store_for
+            from openjarvis.security.approval_policy import answer_from_channel
+
+            answered = answer_from_channel(
+                store_for(executor),
+                channel=msg.channel,
+                sender=msg.sender,
+                text=msg.content,
+                trust=msg.trust,
+            )
+            if answered is not None:
+                self._channel.send(
+                    msg.conversation_id, answered, conversation_id=msg.message_id
+                )
+                return
+
+        from openjarvis.security.approval_policy import channel_origin
+
         try:
-            result = self._agent.run(msg.content)
+            with channel_origin(msg.channel, msg.sender, msg.conversation_id):
+                result = self._agent.run(msg.content)
             response_text: str = getattr(result, "content", str(result))
         except Exception as exc:  # noqa: BLE001
             friendly = (
