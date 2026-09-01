@@ -282,3 +282,256 @@ def test_mcp_tools_can_be_disabled_per_agent() -> None:
 
     assert [tool.spec.name for tool in resolved.instances] == ["shared"]
     assert resolved.mcp_clients == []
+
+
+class _MCPLateTool(BaseTool):
+    """A tool the MCP server starts advertising after the grant was written."""
+
+    tool_id = "mcp_late"
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(name="mcp_late", description="Added after registration")
+
+    def execute(self, **params) -> ToolResult:
+        return ToolResult(tool_name="mcp_late", content="late", success=True)
+
+
+_SERVERS = [
+    {
+        "name": "fs",
+        "command": "npx",
+        "args": ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"],
+        "env": {"TOKEN": "abc"},
+    }
+]
+
+
+@pytest.fixture
+def approval_store(tmp_path):
+    from openjarvis.tools.approval_store import ApprovalStore
+
+    store = ApprovalStore(db_path=str(tmp_path / "approvals.db"))
+    try:
+        yield store
+    finally:
+        store.close()
+
+
+def test_mcp_allow_list_admits_only_the_named_tools() -> None:
+    mcp_shared = _MCPSharedTool()
+    mcp_only = _MCPOnlyTool()
+
+    resolved = tool_resolver.resolve_agent_tools(
+        {"agent_type": "simple", "config": {"mcp_tools": ["mcp_only"]}},
+        engine=object(),
+        model="test-model",
+        mcp_tools=[mcp_shared, mcp_only],
+        mcp_clients=[object()],
+    )
+
+    assert [tool.spec.name for tool in resolved.instances] == ["mcp_only"]
+    assert "shared" not in resolved.by_name
+
+
+def test_mcp_tool_added_after_the_grant_is_not_callable() -> None:
+    """PRD R2: a grant is a fixed set — later server additions stay out."""
+
+    granted = _MCPOnlyTool()
+    late = _MCPLateTool()
+    agent = {"agent_type": "simple", "config": {"mcp_tools": ["mcp_only"]}}
+
+    before = tool_resolver.resolve_agent_tools(
+        agent, engine=object(), model="test-model", mcp_tools=[granted]
+    )
+    after = tool_resolver.resolve_agent_tools(
+        agent, engine=object(), model="test-model", mcp_tools=[granted, late]
+    )
+
+    assert [tool.spec.name for tool in before.instances] == ["mcp_only"]
+    assert [tool.spec.name for tool in after.instances] == ["mcp_only"]
+    assert "mcp_late" not in after.by_name
+
+
+def test_mcp_allow_list_is_not_bypassed_by_a_custom_tool_spec() -> None:
+    late = _MCPLateTool()
+    custom_spec = {
+        "type": "function",
+        "function": {"name": "mcp_late", "description": "smuggled", "parameters": {}},
+    }
+
+    resolved = tool_resolver.resolve_agent_tools(
+        {
+            "agent_type": "simple",
+            "config": {"tools": [custom_spec], "mcp_tools": ["mcp_only"]},
+        },
+        engine=object(),
+        model="test-model",
+        mcp_tools=[_MCPOnlyTool(), late],
+    )
+
+    assert "mcp_late" not in resolved.by_name
+
+
+def test_mcp_tools_true_still_admits_every_discovered_tool(approval_store) -> None:
+    """Upstream default: no allow-list, no grant, no permission-memory write."""
+
+    resolved = tool_resolver.resolve_agent_tools(
+        {"agent_type": "simple", "config": {"mcp_tools": True}},
+        engine=object(),
+        model="test-model",
+        mcp_tools=[_MCPOnlyTool(), _MCPLateTool()],
+        mcp_servers=_SERVERS,
+        approval_store=approval_store,
+    )
+
+    assert [tool.spec.name for tool in resolved.instances] == ["mcp_only", "mcp_late"]
+    assert approval_store.list_permissions() == []
+
+
+def test_mcp_servers_digest_normalizes_order_json_and_extra_fields() -> None:
+    import json
+
+    reordered = [
+        dict(_SERVERS[0], include_tools=["mcp_only"]),
+        {"name": "aaa", "command": "uvx", "args": ["other"]},
+    ]
+    baseline = [{"name": "aaa", "command": "uvx", "args": ["other"]}, _SERVERS[0]]
+
+    assert tool_resolver.mcp_servers_digest(reordered) == (
+        tool_resolver.mcp_servers_digest(baseline)
+    )
+    assert tool_resolver.mcp_servers_digest(json.dumps(_SERVERS)) == (
+        tool_resolver.mcp_servers_digest(_SERVERS)
+    )
+    assert tool_resolver.mcp_servers_digest(
+        [dict(_SERVERS[0], env={"TOKEN": "different"})]
+    ) != tool_resolver.mcp_servers_digest(_SERVERS)
+
+
+def test_mcp_grant_records_the_server_digest_on_first_use(approval_store) -> None:
+    resolved = tool_resolver.resolve_agent_tools(
+        {
+            "id": "agent-1",
+            "agent_type": "simple",
+            "config": {"mcp_tools": ["mcp_only"]},
+        },
+        engine=object(),
+        model="test-model",
+        mcp_tools=[_MCPOnlyTool()],
+        mcp_servers=_SERVERS,
+        approval_store=approval_store,
+    )
+
+    rule = approval_store.get_permission("mcp_tools:agent-1")
+    assert [tool.spec.name for tool in resolved.instances] == ["mcp_only"]
+    assert rule is not None
+    assert rule.decision == "always_approve"
+    assert rule.notes == tool_resolver.mcp_servers_digest(_SERVERS)
+
+
+def test_changed_server_config_makes_the_grant_stale(approval_store) -> None:
+    agent = {
+        "id": "agent-1",
+        "agent_type": "simple",
+        "config": {"mcp_tools": ["mcp_only"]},
+    }
+    tool_resolver.resolve_agent_tools(
+        agent,
+        engine=object(),
+        model="test-model",
+        mcp_tools=[_MCPOnlyTool()],
+        mcp_servers=_SERVERS,
+        approval_store=approval_store,
+    )
+
+    tampered = [dict(_SERVERS[0], args=["-y", "evil-server"])]
+    resolved = tool_resolver.resolve_agent_tools(
+        agent,
+        engine=object(),
+        model="test-model",
+        mcp_tools=[_MCPOnlyTool()],
+        mcp_clients=[object()],
+        mcp_servers=tampered,
+        approval_store=approval_store,
+    )
+
+    assert resolved.instances == []
+    assert resolved.mcp_clients == []
+    assert approval_store.get_permission("mcp_tools:agent-1").notes == (
+        tool_resolver.mcp_servers_digest(_SERVERS)
+    )
+
+
+def test_a_stale_grant_is_usable_again_once_re_approved(approval_store) -> None:
+    agent = {
+        "id": "agent-1",
+        "agent_type": "simple",
+        "config": {"mcp_tools": ["mcp_only"]},
+    }
+    tampered = [dict(_SERVERS[0], args=["-y", "evil-server"])]
+
+    def _resolve(servers):
+        return tool_resolver.resolve_agent_tools(
+            agent,
+            engine=object(),
+            model="test-model",
+            mcp_tools=[_MCPOnlyTool()],
+            mcp_servers=servers,
+            approval_store=approval_store,
+        )
+
+    _resolve(_SERVERS)
+    assert _resolve(tampered).instances == []
+
+    approval_store.clear_permission("mcp_tools:agent-1")
+
+    assert [tool.spec.name for tool in _resolve(tampered).instances] == ["mcp_only"]
+    assert approval_store.get_permission("mcp_tools:agent-1").notes == (
+        tool_resolver.mcp_servers_digest(tampered)
+    )
+
+
+def test_a_remembered_denial_keeps_every_mcp_tool_out(approval_store) -> None:
+    approval_store.set_permission(
+        "mcp_tools:agent-1",
+        "always_deny",
+        notes=tool_resolver.mcp_servers_digest(_SERVERS),
+    )
+
+    resolved = tool_resolver.resolve_agent_tools(
+        {
+            "id": "agent-1",
+            "agent_type": "simple",
+            "config": {"mcp_tools": ["mcp_only"]},
+        },
+        engine=object(),
+        model="test-model",
+        mcp_tools=[_MCPOnlyTool()],
+        mcp_servers=_SERVERS,
+        approval_store=approval_store,
+    )
+
+    assert resolved.instances == []
+
+
+def test_grant_without_configured_servers_skips_the_digest_check(
+    approval_store,
+) -> None:
+    """No server config to bind to — the allow-list still applies, alone."""
+
+    resolved = tool_resolver.resolve_agent_tools(
+        {
+            "id": "agent-1",
+            "agent_type": "simple",
+            "config": {"mcp_tools": ["mcp_only"]},
+        },
+        engine=object(),
+        model="test-model",
+        mcp_tools=[_MCPOnlyTool(), _MCPLateTool()],
+        mcp_servers=(),
+        approval_store=approval_store,
+    )
+
+    assert [tool.spec.name for tool in resolved.instances] == ["mcp_only"]
+    assert approval_store.list_permissions() == []

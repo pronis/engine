@@ -937,6 +937,9 @@ async def _stream_managed_agent(
         channel_backend=channel_backend,
         mcp_tools=mcp_adapters.values(),
         mcp_clients=mcp_clients,
+        mcp_servers=getattr(
+            getattr(getattr(app_config, "tools", None), "mcp", None), "servers", ""
+        ),
         knowledge_db_path=getattr(app_state, "knowledge_db_path", None),
     )
 

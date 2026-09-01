@@ -7,7 +7,9 @@ agent-type grants first, then configured native tools, then MCP adapters.
 
 from __future__ import annotations
 
+import hashlib
 import importlib
+import json
 import logging
 import sys
 import weakref
@@ -30,6 +32,80 @@ _MEMORY_TOOLS = frozenset(
     {"retrieval", "memory_store", "memory_search", "memory_index", "memory_retrieve"}
 )
 _CHANNEL_TOOLS = frozenset({"channel_send", "channel_list", "channel_status"})
+
+MCP_GRANT_KEY_PREFIX = "mcp_tools:"
+
+
+def normalize_mcp_server_config(server: Any) -> dict[str, Any]:
+    """Reduce one MCP server entry to the fields that decide what code runs.
+
+    Spec 3 binds a grant to ``command``/``args``/``env`` only: a URL-only
+    server contributes an empty triple, so its grant is keyed by server name
+    alone.
+    """
+
+    if isinstance(server, str):
+        try:
+            server = json.loads(server)
+        except (json.JSONDecodeError, TypeError):
+            server = {}
+    if not isinstance(server, Mapping):
+        return {"name": "", "command": "", "args": [], "env": {}}
+    env = server.get("env") or {}
+    return {
+        "name": str(server.get("name") or ""),
+        "command": str(server.get("command") or ""),
+        "args": [str(arg) for arg in (server.get("args") or [])],
+        "env": (
+            {str(k): str(v) for k, v in env.items()} if isinstance(env, Mapping) else {}
+        ),
+    }
+
+
+def mcp_servers_digest(servers: Any) -> str:
+    """SHA-256 over the normalised server set a grant was approved against."""
+
+    if isinstance(servers, str):
+        try:
+            servers = json.loads(servers)
+        except (json.JSONDecodeError, TypeError):
+            servers = []
+    if not isinstance(servers, Iterable) or isinstance(servers, Mapping):
+        servers = []
+    normalized = sorted(
+        (normalize_mcp_server_config(entry) for entry in servers),
+        key=lambda cfg: (cfg["name"], cfg["command"], tuple(cfg["args"])),
+    )
+    blob = json.dumps(normalized, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def _mcp_grant_key(agent_record: Mapping[str, Any]) -> str:
+    identity = agent_record.get("id") or agent_record.get("name") or ""
+    return f"{MCP_GRANT_KEY_PREFIX}{identity}"
+
+
+def _mcp_grant_is_fresh(store: Any, key: str, digest: str) -> bool:
+    """True when the stored grant still matches the live server config.
+
+    First sight of a key records the digest and allows; a later mismatch (or a
+    remembered denial) makes every MCP tool uncallable until the grant is
+    cleared and re-approved.
+    """
+
+    rule = store.get_permission(key)
+    if rule is None:
+        store.set_permission(key, "always_approve", approved=True, notes=digest)
+        return True
+    return rule.decision == "always_approve" and rule.notes == digest
+
+
+def _mcp_allow_list(raw_grant: Any) -> set[str] | None:
+    """``None`` = every discovered tool (upstream default); a set = allow-list."""
+
+    if isinstance(raw_grant, (list, tuple, set, frozenset)):
+        return {str(name) for name in raw_grant}
+    return None
 
 
 class _SpecOverrideTool:
@@ -318,14 +394,30 @@ def resolve_agent_tools(
     channel_backend: Any = None,
     mcp_tools: Iterable[Any] = (),
     mcp_clients: Iterable[Any] = (),
+    mcp_servers: Any = (),
+    approval_store: Any = None,
     knowledge_db_path: str | Path | None = None,
 ) -> ResolvedAgentTools:
     """Resolve the effective live toolkit for a managed agent.
 
     Resolution is stable and first-wins: agent-type grants take precedence
     over configured registry tools, which take precedence over MCP adapters.
-    ``config["mcp_tools"] = false`` excludes MCP adapters from this agent;
-    process-wide runtimes may still own connections used by other agents.
+    Excluding MCP adapters here is per-agent only; process-wide runtimes may
+    still own connections used by other agents.
+
+    ``config["mcp_tools"]`` selects the MCP surface for this agent:
+
+    - ``True`` or absent — every discovered adapter (upstream behaviour);
+    - ``False`` — none;
+    - a list of names — an allow-list grant. Only those names reach the
+      agent, so a tool the server adds after the grant was written is not
+      callable. Per-server ``include_tools``/``exclude_tools`` stay the
+      server-level filter; this is the per-agent one on top of it.
+
+    A list grant binds to ``mcp_servers`` (Spec 3): its SHA-256 is kept in the
+    ApprovalStore's permission memory, and a changed server config makes the
+    grant stale — no MCP tool resolves until it is cleared and re-approved.
+    The digest check only runs when ``mcp_servers`` is non-empty.
     """
 
     ensure_registries_populated()
@@ -353,8 +445,32 @@ def resolve_agent_tools(
         advertised_specs.append(advertised_spec or _openai_spec(tool))
         seen.add(name)
 
-    use_mcp = config.get("mcp_tools", True) is not False
-    mcp_tool_list = list(mcp_tools) if use_mcp else []
+    raw_grant = config.get("mcp_tools", True)
+    use_mcp = raw_grant is not False
+    allowed_mcp_names = _mcp_allow_list(raw_grant)
+    if use_mcp and allowed_mcp_names is not None and mcp_servers:
+        store = approval_store
+        if store is None:
+            from openjarvis.tools import proactive_tools
+
+            store = proactive_tools.get_store()
+        grant_key = _mcp_grant_key(agent_record)
+        if not _mcp_grant_is_fresh(store, grant_key, mcp_servers_digest(mcp_servers)):
+            logger.warning(
+                "MCP grant '%s' is stale — the server config changed since it "
+                "was approved; no MCP tool resolves until it is re-approved",
+                grant_key,
+            )
+            use_mcp = False
+    mcp_tool_list = (
+        [
+            tool
+            for tool in mcp_tools
+            if allowed_mcp_names is None or _tool_name(tool) in allowed_mcp_names
+        ]
+        if use_mcp
+        else []
+    )
     mcp_by_name: dict[str, Any] = {}
     for tool in mcp_tool_list:
         name = _tool_name(tool)
@@ -493,10 +609,13 @@ def resolve_tool_specs(tool_config: Any) -> list[dict[str, Any]]:
 
 __all__ = [
     "BROWSER_SUB_TOOLS",
+    "MCP_GRANT_KEY_PREFIX",
     "ResolvedAgentTools",
     "build_deep_research_tools",
     "ensure_registries_populated",
     "instantiate_registered_tool",
+    "mcp_servers_digest",
+    "normalize_mcp_server_config",
     "resolve_agent_tools",
     "resolve_tool_specs",
 ]
