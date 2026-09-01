@@ -131,3 +131,7 @@ learning.db
 minion_logs/
 *.oj-debug.json
 oj-debug.*.json
+PATCHES.md
+PROGRESS.md
+BATCH.md
+THREAT_MODEL.md
