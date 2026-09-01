@@ -1902,12 +1902,21 @@ def create_agent_manager_router(
                             from openjarvis.core.events import EventBus
 
                             bus = EventBus()
+                        from openjarvis.security.taint import is_tracking
+
                         bridge = ChannelBridge(
                             channels={"sendblue": sb_channel},
                             session_store=session_store,
                             bus=bus,
                             agent_manager=manager,
                             deep_research_agent=dr_agent,
+                            taint_tracking=is_tracking(
+                                getattr(
+                                    getattr(request.app.state, "config", None),
+                                    "security",
+                                    None,
+                                )
+                            ),
                         )
                         request.app.state.channel_bridge = bridge
 

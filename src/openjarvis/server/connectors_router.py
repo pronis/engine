@@ -30,6 +30,17 @@ _instances: Dict[str, Any] = {}
 _SYNC_STOP_TIMEOUT_SECONDS = 5.0
 
 
+def _taint_tracking() -> bool:
+    """``security.taint_tracking`` for a sync run; unreadable config = off."""
+    try:
+        from openjarvis.core.config import load_config
+        from openjarvis.security.taint import is_tracking
+
+        return is_tracking(load_config().security)
+    except Exception:  # noqa: BLE001 - a sync must not fail on config errors
+        return False
+
+
 def _knowledge_sources(connector_id: str, connector: Any = None) -> tuple[str, ...]:
     """Return the KnowledgeStore source values owned by a connector."""
     if connector is not None and not isinstance(connector, type):
@@ -364,7 +375,9 @@ def create_connectors_router():
 
                 with KnowledgeStore() as store:
                     with SyncEngine(
-                        pipeline=IngestionPipeline(store=store),
+                        pipeline=IngestionPipeline(
+                            store=store, taint_external=_taint_tracking()
+                        ),
                     ) as engine:
                         engine.sync(instance, cancel_event=cancel_event)
                 final_state = "cancelled" if cancel_event.is_set() else "complete"

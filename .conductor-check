@@ -4,7 +4,7 @@
 set -eu
 unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
-FLOOR=8120   # 2026-09-01: 8110 + 10 from patch #3; raise it when tests are added
+FLOOR=8154   # 2026-09-01: 8120 + 34 from patch #4; raise it when tests are added
 .venv/bin/ruff check src/ tests/
 out="$(.venv/bin/pytest tests/ -n auto -q -p no:cacheprovider -m "not live and not cloud and not hub" \
   --deselect tests/server/test_connectors_router.py::test_connect_news_rss_requires_and_persists_feeds 2>&1 | tail -3)"

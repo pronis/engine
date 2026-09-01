@@ -89,8 +89,10 @@ class IngestionPipeline:
         max_tokens: int = 512,
         attachment_store: Optional[AttachmentStore] = None,
         embedder: Optional[OllamaEmbedder] = None,
+        taint_external: bool = False,
     ) -> None:
         self._store = store
+        self._taint_external = taint_external
         self._chunker = SemanticChunker(max_tokens=max_tokens)
         self._attachment_store = attachment_store
         self._embedder = embedder
@@ -189,6 +191,14 @@ class IngestionPipeline:
             # Merge any extra connector-level metadata (without overwriting
             # the standard provenance fields set above).
             parent_meta.update(doc.metadata)
+            if self._taint_external:
+                # ``security.taint_tracking``: a synced document is external
+                # content, labelled and injection-scanned as it enters.
+                from openjarvis.security.taint import stamp_external
+
+                stamp_external(
+                    parent_meta, doc.content, source=f"connector:{doc.source}"
+                )
 
             # Normalise the timestamp to a string once.
             if hasattr(doc.timestamp, "isoformat"):

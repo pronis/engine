@@ -218,6 +218,21 @@ class JarvisSystem:
 
         def _on_channel_message(cm) -> None:
             session_key = f"{cm.channel}:{cm.conversation_id}"
+            from openjarvis.security.taint import is_tracking, stamp_external
+
+            if is_tracking(_system.config.security):
+                metadata = getattr(cm, "metadata", None)
+                taint = stamp_external(
+                    metadata if isinstance(metadata, dict) else {},
+                    cm.content,
+                    bus=_system.bus,
+                    source=f"channel:{cm.channel}",
+                )
+                # The shared executor is seeded, never cleared: a later
+                # owner query can only be over-tainted, never under-tainted.
+                if _system.tool_executor is not None:
+                    _system.tool_executor.taint_tracking = True
+                    _system.tool_executor.reset_taint(taint)
             session = _system.session_store.get_or_create(
                 session_key,
                 channel=cm.channel,

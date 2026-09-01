@@ -52,6 +52,7 @@ class ChannelBridge:
         system: Any = None,
         agent_manager: Any = None,
         deep_research_agent: Any = None,
+        taint_tracking: bool = False,
     ) -> None:
         self._channels = channels
         self._session_store = session_store
@@ -59,6 +60,7 @@ class ChannelBridge:
         self._system = system
         self._agent_manager = agent_manager
         self._deep_research_agent = deep_research_agent
+        self._taint_tracking = taint_tracking
         self._notification_timestamps: Dict[str, float] = {}
         self._subscribe_notifications()
 
@@ -123,15 +125,32 @@ class ChannelBridge:
     ) -> str:
         self._session_store.get_or_create(sender_id, channel_type)
 
+        taint = None
+        if self._taint_tracking:
+            # Stamped once here, where the message enters; both routes below
+            # hand the labels on (queue row, or the system executor's lane).
+            from openjarvis.security.taint import stamp_external
+
+            taint = stamp_external(
+                metadata if metadata is not None else {},
+                content,
+                bus=self._bus,
+                source=f"channel:{channel_type}",
+            )
+
         # Command routing
         stripped = content.strip()
         if stripped.startswith("/"):
-            result = self._handle_command(sender_id, stripped, channel_type)
+            result = self._handle_command(
+                sender_id, stripped, channel_type, taint=taint
+            )
             if result is not None:
                 return result
 
         # Regular chat — route to JarvisSystem.ask()
-        return self._handle_chat(sender_id, stripped, channel_type, max_length)
+        return self._handle_chat(
+            sender_id, stripped, channel_type, max_length, taint=taint
+        )
 
     # --------------------------------------------------------------
     # Command parsing
@@ -142,6 +161,7 @@ class ChannelBridge:
         sender_id: str,
         content: str,
         channel_type: str,
+        taint: Any = None,
     ) -> Optional[str]:
         parts = content.split(None, 2)
         cmd = parts[0].lower()
@@ -168,7 +188,7 @@ class ChannelBridge:
         if cmd == "/agent" and len(parts) >= 2:
             agent_id = parts[1]
             rest = parts[2] if len(parts) > 2 else "status"
-            return self._handle_agent_command(agent_id, rest)
+            return self._handle_agent_command(agent_id, rest, taint=taint)
 
         # Unknown command — fall through to chat
         return None
@@ -194,7 +214,9 @@ class ChannelBridge:
             lines.append(f"  {name} — {status}")
         return "Running agents:\n" + "\n".join(lines)
 
-    def _handle_agent_command(self, agent_id: str, action: str) -> str:
+    def _handle_agent_command(
+        self, agent_id: str, action: str, taint: Any = None
+    ) -> str:
         if not self._agent_manager:
             return "No agent manager configured."
         action_lower = action.strip().lower()
@@ -212,7 +234,12 @@ class ChannelBridge:
             self._agent_manager.resume_agent(agent_id)
             return f"Agent '{agent_id}' resumed."
         # Treat as a message to the agent
-        result = self._agent_manager.send_message(agent_id, action)
+        if taint:
+            result = self._agent_manager.send_message(
+                agent_id, action, taint=[label.value for label in taint.labels]
+            )
+        else:
+            result = self._agent_manager.send_message(agent_id, action)
         return str(result) if result else f"Message sent to agent '{agent_id}'."
 
     # --------------------------------------------------------------
@@ -238,8 +265,13 @@ class ChannelBridge:
         content: str,
         channel_type: str,
         max_length: int,
+        taint: Any = None,
     ) -> str:
         self._session_store.append_message(sender_id, channel_type, "user", content)
+        executor = getattr(self._system, "tool_executor", None)
+        if taint and executor is not None:
+            executor.taint_tracking = True
+            executor.reset_taint(taint)
 
         # Build context from conversation history
         session = self._session_store.get_or_create(sender_id, channel_type)

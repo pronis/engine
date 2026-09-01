@@ -575,6 +575,21 @@ class AgentExecutor:
             input_text = f"{input_text}\n\nNew instructions:\n{user_msgs}"
             for m in pending:
                 self._manager.mark_message_delivered(m["id"])
+            # Messages stamped at their entry point (a channel bridge) carry
+            # their labels through the queue into this lane's ToolExecutor.
+            from openjarvis.security.taint import (
+                TaintSet,
+                is_tracking,
+                taint_from_metadata,
+            )
+
+            security = getattr(getattr(self._system, "config", None), "security", None)
+            if is_tracking(security) and inner_executor is not None:
+                inbound = TaintSet()
+                for m in pending:
+                    inbound = inbound.union(taint_from_metadata(m))
+                inner_executor.taint_tracking = True
+                inner_executor.reset_taint(inbound)
             logger.info(
                 "Agent %s: delivering %d pending message(s)",
                 agent["name"],

@@ -1430,6 +1430,8 @@ class SecurityConfig:
     )
     enforce_tool_confirmation: bool = True
     approval_timeout_seconds: float = 600.0
+    # Off = upstream: no lane taint, EXTERNAL content drives any tool.
+    taint_tracking: bool = False
     merkle_audit: bool = True
     signing_key_path: str = ""
     ssrf_protection: bool = True

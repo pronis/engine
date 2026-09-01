@@ -19,6 +19,14 @@ from typing import Any, Callable, Dict, List, Optional
 
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import ToolCall, ToolResult
+from openjarvis.security.taint import (
+    EXTERNAL_SINKS,
+    TaintLabel,
+    TaintSet,
+    auto_detect_taint,
+    check_taint,
+    stamp_external,
+)
 
 _MAX_TOOL_WORKERS = 8
 _MAX_PENDING_TOOL_CALLS = 8
@@ -198,6 +206,7 @@ class ToolExecutor:
         capability_policy: Optional[Any] = None,
         agent_id: str = "",
         boundary_guard: Optional[Any] = None,
+        taint_tracking: bool = False,
     ) -> None:
         self._tools: Dict[str, BaseTool] = {t.spec.name: t for t in tools}
         self._bus = bus
@@ -207,9 +216,49 @@ class ToolExecutor:
         self._capability_policy = capability_policy
         self._agent_id = agent_id
         self._boundary_guard = boundary_guard
+        # ``security.taint_tracking``: the lane's running taint set. Entry
+        # points seed it (channel message, pending messages); every tool
+        # result widens it; EXTERNAL_SINKS then need an approval to run.
+        self.taint_tracking = taint_tracking
+        self._taint = TaintSet()
 
-    def execute(self, tool_call: ToolCall) -> ToolResult:
-        """Parse arguments, dispatch to tool, measure latency, emit events."""
+    @property
+    def taint(self) -> TaintSet:
+        """Taint accumulated by the current lane."""
+        return self._taint
+
+    def reset_taint(self, taint: Optional[TaintSet] = None) -> None:
+        """Start a lane with *taint* (a new inbound message) or clean."""
+        self._taint = taint or TaintSet()
+
+    def add_taint(self, taint: TaintSet) -> None:
+        """Widen the lane's taint (content that entered outside a tool call)."""
+        self._taint = self._taint.union(taint)
+
+    def _publish_taint_violation(
+        self, tool: str, violation: str, taint: TaintSet
+    ) -> None:
+        if self._bus:
+            self._bus.publish(
+                EventType.TAINT_VIOLATION,
+                {
+                    "tool": tool,
+                    "violation": violation,
+                    "labels": sorted(label.value for label in taint.labels),
+                    "agent": self._agent_id,
+                },
+            )
+
+    def execute(
+        self, tool_call: ToolCall, *, taint: Optional[TaintSet] = None
+    ) -> ToolResult:
+        """Parse arguments, dispatch to tool, measure latency, emit events.
+
+        *taint* is what the caller knows about the data behind this call; it
+        is checked together with the lane's own running taint. It is an
+        explicit argument (as in the Rust executor) because the JSON
+        arguments can only ever carry plain data, never a ``TaintSet``.
+        """
         tool = self._tools.get(tool_call.name)
         if tool is None:
             return ToolResult(
@@ -287,35 +336,46 @@ class ToolExecutor:
                     )
 
         # Taint checking (sink policy)
-        taint_set = params.get("_taint") if isinstance(params, dict) else None
-        if taint_set is not None:
-            try:
-                from openjarvis.security.taint import TaintSet, check_taint
-
-                if isinstance(taint_set, TaintSet):
-                    violation = check_taint(tool_call.name, taint_set)
-                    if violation:
-                        if self._bus:
-                            self._bus.publish(
-                                EventType.TAINT_VIOLATION,
-                                {
-                                    "tool": tool_call.name,
-                                    "violation": violation,
-                                },
-                            )
-                        return ToolResult(
-                            tool_name=tool_call.name,
-                            content=f"Taint violation: {violation}",
-                            success=False,
-                        )
-            except ImportError:
-                pass
-            # Remove internal taint key before passing to tool
-            if isinstance(params, dict):
-                params.pop("_taint", None)
+        effective = self._taint if taint is None else self._taint.union(taint)
+        confirmed = False
+        if effective:
+            violation = check_taint(tool_call.name, effective)
+            if violation:
+                self._publish_taint_violation(tool_call.name, violation, effective)
+                return ToolResult(
+                    tool_name=tool_call.name,
+                    content=f"Taint violation: {violation}",
+                    success=False,
+                )
+            if (
+                self.taint_tracking
+                and effective.has(TaintLabel.EXTERNAL)
+                and tool_call.name in EXTERNAL_SINKS
+            ):
+                # Same prompt shape as the confirmation below so the
+                # ApprovalGate can parse the tool name out of it.
+                prompt = (
+                    f"Allow execution of tool '{tool_call.name}' with args {params}?"
+                )
+                confirmed = bool(
+                    self._interactive
+                    and self._confirm_callback is not None
+                    and self._confirm_callback(prompt)
+                )
+                if not confirmed:
+                    violation = (
+                        f"External content cannot drive '{tool_call.name}'"
+                        " without an approval."
+                    )
+                    self._publish_taint_violation(tool_call.name, violation, effective)
+                    return ToolResult(
+                        tool_name=tool_call.name,
+                        content=f"Taint violation: {violation}",
+                        success=False,
+                    )
 
         # Confirmation check for sensitive tools
-        if tool.spec.requires_confirmation:
+        if tool.spec.requires_confirmation and not confirmed:
             if not self._interactive or self._confirm_callback is None:
                 return ToolResult(
                     tool_name=tool_call.name,
@@ -391,14 +451,22 @@ class ToolExecutor:
 
         # Auto-detect taints in results
         if result.success:
-            try:
-                from openjarvis.security.taint import auto_detect_taint
-
-                detected = auto_detect_taint(result.content)
-                if detected and detected.labels:
-                    result.metadata["_taint"] = detected
-            except ImportError:
-                pass
+            detected = auto_detect_taint(result.content)
+            if self.taint_tracking and not getattr(tool, "is_local", True):
+                # A remote tool's output is external content entering the
+                # lane: stamp it and scan it here, once, for every such tool.
+                detected = detected.union(
+                    stamp_external(
+                        result.metadata,
+                        result.content,
+                        bus=self._bus,
+                        source=f"tool:{tool_call.name}",
+                    )
+                )
+            if detected:
+                result.metadata["_taint"] = detected
+                if self.taint_tracking:
+                    self._taint = self._taint.union(detected)
 
         # Emit end event
         if self._bus:

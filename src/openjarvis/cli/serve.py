@@ -686,12 +686,15 @@ def serve(
 
             session_store = SessionStore()
             channels = {channel_bridge.channel_id: channel_bridge}
+            from openjarvis.security.taint import is_tracking
+
             channel_bridge = ChannelBridge(
                 channels=channels,
                 session_store=session_store,
                 bus=bus,
                 system=None,
                 agent_manager=agent_manager,
+                taint_tracking=is_tracking(config.security),
             )
         except Exception as exc:
             logger.debug("ChannelBridge init skipped: %s", exc)
