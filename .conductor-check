@@ -1,0 +1,19 @@
+#!/bin/sh
+# conductor gate for the evolve worktree: the CLAUDE.md test gate plus ruff,
+# with the pass-count floor — a patch that lowers it is reverted.
+set -eu
+unset DISPLAY WAYLAND_DISPLAY
+cd "$(dirname "$0")"
+FLOOR=8073   # baseline 2026-08-31 (72033b8e + patch #1); raise it when tests are added
+.venv/bin/ruff check src/ tests/
+out="$(.venv/bin/pytest tests/ -n auto -q -p no:cacheprovider -m "not live and not cloud and not hub" \
+  --deselect tests/server/test_connectors_router.py::test_connect_news_rss_requires_and_persists_feeds 2>&1 | tail -3)"
+echo "$out"
+passed="$(printf '%s\n' "$out" | grep -o '[0-9]* passed' | tail -1 | cut -d' ' -f1)"
+[ -n "$passed" ] || { echo "FAIL: no 'N passed' line — suite did not complete"; exit 1; }
+printf '%s\n' "$out" | grep -q ' failed' && { echo "FAIL: failures above"; exit 1; }
+[ "$passed" -ge "$FLOOR" ] || { echo "FAIL: $passed passed, floor is $FLOOR"; exit 1; }
+if [ -n "$(git status --porcelain)" ]; then
+  echo "FAIL: the gate left the tree dirty — $(git status --porcelain | head -3 | tr '\n' ' ')"; exit 1
+fi
+echo "OK: ruff; $passed passed (floor $FLOOR)"
