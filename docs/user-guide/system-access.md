@@ -95,10 +95,15 @@ That last row catches people out. If `shell_exec` returns "requires
 confirmation but no confirmation callback is available", you're constructing the
 agent yourself and need to pass a `confirm_callback`.
 
-!!! note "`enforce_tool_confirmation` doesn't do anything"
-    The config loader accepts `security.enforce_tool_confirmation`, but nothing
-    on the tool execution path reads it. Setting it won't change confirmation
-    behaviour anywhere. Use the table above instead.
+!!! note "`enforce_tool_confirmation` (EvolveJarvis patch #2)"
+    With `security.enforce_tool_confirmation = true` (the default), every entry
+    point that used to auto-approve — `jarvis ask`, `jarvis agents ask --yes`,
+    the server's managed-agent streams and channel bridges, and scheduled ticks —
+    parks each confirmation-gated call in the approval queue and waits for
+    `POST /v1/approvals/{id}/approve` (or `/deny`). No answer within
+    `security.approval_timeout_seconds` (600) is a denial the agent sees as a
+    tool error. A `permission_memory` rule for `tool_call:<name>` answers
+    without asking. Set the flag to `false` to restore auto-approve.
 
 ---
 

@@ -837,7 +837,12 @@ def ask(agent_id, message, auto_approve):
     # git_*). `executor` is the AgentExecutor; the callback is read in
     # _invoke_agent and propagated to the constructed agent via agent_kwargs.
     if auto_approve:
-        executor._confirm_callback = lambda _prompt: True
+        from openjarvis.security.approval_gate import make_confirm_callback
+
+        executor._confirm_callback = make_confirm_callback(
+            getattr(getattr(system, "config", None), "security", None),
+            bus=getattr(system, "bus", None),
+        )
     else:
         executor._confirm_callback = lambda prompt: click.confirm(
             f"\n{prompt}", default=False

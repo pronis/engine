@@ -187,6 +187,7 @@ class ApplyPatchTool(BaseTool):
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="apply_patch",
+            requires_confirmation=True,
             description=(
                 "Apply a unified diff patch to a file."
                 " Supports standard unified diff format with"

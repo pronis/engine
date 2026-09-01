@@ -196,6 +196,9 @@ class TestOpenHandsPipeline:
             engine,
             "test-model",
             tools=[CodeInterpreterTool()],
+            # code_interpreter is confirmation-gated; this test is about execution
+            interactive=True,
+            confirm_callback=lambda _prompt: True,
         )
         result = agent.run("What is 2+2?")
 

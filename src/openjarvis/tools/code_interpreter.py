@@ -41,6 +41,7 @@ class CodeInterpreterTool(BaseTool):
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="code_interpreter",
+            requires_confirmation=True,
             description=(
                 "Execute Python code and return the output."
                 " Code runs in an isolated subprocess."

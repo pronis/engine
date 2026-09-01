@@ -115,6 +115,7 @@ def agent_setup():
     config.intelligence.default_model = "test-model"
     config.agent.max_turns = 3
     config.traces.enabled = False
+    config.security.enforce_tool_confirmation = False
 
     AgentRegistry.register_value("confirming_agent", _ConfirmingAgent)
     ToolRegistry.register_value("dangerous", _DangerousTool)
@@ -157,6 +158,7 @@ def mock_setup():
 
         config = JarvisConfig()
         config.traces.enabled = False
+        config.security.enforce_tool_confirmation = False
         mock_cfg.return_value = config
         mock_ge.return_value = ("mock", engine)
         mock_de.return_value = [("mock", engine)]
@@ -289,6 +291,34 @@ class TestAskAgentOption:
         assert result.exit_code == 0
         assert "executed!" in result.output
         agent_setup.engine.generate.assert_not_called()
+
+    def test_enforce_tool_confirmation_routes_through_approval_gate(
+        self, runner, agent_setup, tmp_path, monkeypatch
+    ):
+        """Flag on: no approver answers, so the gated tool is denied, not run."""
+        from openjarvis.tools import proactive_tools
+        from openjarvis.tools.approval_store import STATUS_EXPIRED, ApprovalStore
+
+        store = ApprovalStore(str(tmp_path / "approvals.db"))
+        monkeypatch.setattr(proactive_tools, "get_store", lambda: store)
+        agent_setup.config.tools.enabled = "dangerous"
+        agent_setup.config.agent.tools = ""
+        agent_setup.config.security.enforce_tool_confirmation = True
+        agent_setup.config.security.approval_timeout_seconds = 0.2
+
+        result = runner.invoke(
+            cli,
+            ["ask", "--agent", "confirming_agent", "Hello"],
+        )
+
+        assert result.exit_code == 0
+        assert "executed!" not in result.output
+        assert "denied" in result.output
+        rows = store._conn.execute(
+            "SELECT permission_key, status FROM pending_actions"
+        ).fetchall()
+        assert rows == [("tool_call:dangerous", STATUS_EXPIRED)]
+        store.close()
 
 
 class TestAskSkillsAndTraces:
