@@ -5,10 +5,13 @@ Prevents data leakage through tool chains.
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Dict, FrozenSet, Optional, Set
+from typing import Any, Dict, FrozenSet, List, Optional, Set
+
+logger = logging.getLogger(__name__)
 
 
 class TaintLabel(str, Enum):
@@ -51,6 +54,16 @@ SINK_POLICY: Dict[str, Set[TaintLabel]] = {
     "channel_send": {TaintLabel.SECRET},
     "code_interpreter": {TaintLabel.SECRET},
 }
+
+# Sinks that EXTERNAL content (a channel message, a fetched document, a web,
+# browser or MCP tool result) may only drive after an explicit approval.
+EXTERNAL_SINKS: FrozenSet[str] = frozenset(
+    {"channel_send", "shell_exec", "file_write", "git_tool"}
+)
+
+# JSON-safe metadata keys written at ingest points.
+TAINT_KEY = "taint"
+INJECTION_KEY = "injection"
 
 # Patterns for auto-detecting taint in text
 _PII_PATTERNS = [
@@ -126,12 +139,102 @@ def propagate_taint(
     return input_taint.union(output_taint)
 
 
+def is_tracking(security: Any) -> bool:
+    """True only for a real ``taint_tracking = True`` (never a mock)."""
+    return getattr(security, "taint_tracking", False) is True
+
+
+def taint_from_metadata(metadata: Optional[Dict[str, Any]]) -> TaintSet:
+    """Read the labels ``stamp_external`` wrote; unknown names are ignored."""
+    raw = (metadata or {}).get(TAINT_KEY) or ()
+    labels: set[TaintLabel] = set()
+    for name in raw:
+        try:
+            labels.add(TaintLabel(name))
+        except ValueError:
+            continue
+    return TaintSet(labels=frozenset(labels))
+
+
+_injection_scanner: Any = None
+
+
+def _scanner() -> Any:
+    global _injection_scanner
+    if _injection_scanner is None:
+        from openjarvis.security.injection_scanner import InjectionScanner
+
+        _injection_scanner = InjectionScanner()
+    return _injection_scanner
+
+
+def stamp_external(
+    metadata: Dict[str, Any],
+    text: str = "",
+    *,
+    bus: Any = None,
+    source: str = "",
+) -> TaintSet:
+    """Mark *metadata* as EXTERNAL content and scan *text* for injection.
+
+    Called once at every ingest point. The labels land under ``TAINT_KEY`` as
+    plain strings so they survive JSON round-trips (events, SQLite rows); any
+    injection findings land under ``INJECTION_KEY`` and raise a
+    ``SECURITY_ALERT`` on *bus*. Never raises — a scanner failure only means
+    the content is stamped but unscanned.
+    """
+    taint = TaintSet.from_labels(TaintLabel.EXTERNAL).union(auto_detect_taint(text))
+    existing = taint_from_metadata(metadata)
+    taint = taint.union(existing)
+    metadata[TAINT_KEY] = sorted(label.value for label in taint.labels)
+    if not text:
+        return taint
+    try:
+        result = _scanner().scan(text)
+    except Exception:  # noqa: BLE001 - scanning is a defence layer, not a gate
+        logger.debug("Injection scan failed at %s", source, exc_info=True)
+        return taint
+    if result.is_clean:
+        return taint
+    patterns: List[str] = sorted({f.pattern_name for f in result.findings})
+    metadata[INJECTION_KEY] = {
+        "threat_level": result.threat_level.value,
+        "patterns": patterns,
+    }
+    logger.warning(
+        "Injection patterns %s in external content from %s", patterns, source
+    )
+    if bus is not None:
+        try:
+            from openjarvis.core.events import EventType
+
+            bus.publish(
+                EventType.SECURITY_ALERT,
+                {
+                    "source": "injection_scanner",
+                    "origin": source,
+                    "threat_level": result.threat_level.value,
+                    "patterns": patterns,
+                    "content_preview": text[:80],
+                },
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug("Failed to emit security alert event", exc_info=True)
+    return taint
+
+
 __all__ = [
+    "EXTERNAL_SINKS",
+    "INJECTION_KEY",
     "SINK_POLICY",
+    "TAINT_KEY",
     "TaintLabel",
     "TaintSet",
     "auto_detect_taint",
     "check_taint",
     "declassify",
+    "is_tracking",
     "propagate_taint",
+    "stamp_external",
+    "taint_from_metadata",
 ]

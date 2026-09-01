@@ -24,6 +24,9 @@ class MCPToolAdapter(BaseTool):
     """
 
     tool_id = "mcp_adapter"
+    # An MCP server is another process, often another machine: its arguments
+    # cross the device boundary and its output is external content.
+    is_local = False
 
     def __init__(self, client: MCPClient, tool_spec: ToolSpec) -> None:
         self._client = client

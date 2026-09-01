@@ -85,9 +85,11 @@ class ChannelAgent:
         agent: Any,
         *,
         max_workers: int = 2,
+        taint_tracking: bool = False,
     ) -> None:
         self._channel = channel
         self._agent = agent
+        self._taint_tracking = taint_tracking
         self._pool = ThreadPoolExecutor(max_workers=max_workers)
         channel.on_message(self._handle_message)
 
@@ -104,6 +106,22 @@ class ChannelAgent:
         """Classify, run the agent, and reply to the channel."""
         query_type = classify_query(msg.content)
         session_id = msg.session_id or uuid.uuid4().hex[:16]
+
+        if self._taint_tracking:
+            # Whoever wrote this message is not the owner: stamp it at entry
+            # and seed the agent's lane so its tools inherit the label.
+            from openjarvis.security.taint import stamp_external
+
+            taint = stamp_external(
+                msg.metadata,
+                msg.content,
+                bus=getattr(self._agent, "_bus", None),
+                source=f"channel:{msg.channel}",
+            )
+            executor = getattr(self._agent, "_executor", None)
+            if executor is not None:
+                executor.taint_tracking = True
+                executor.reset_taint(taint)
 
         try:
             result = self._agent.run(msg.content)

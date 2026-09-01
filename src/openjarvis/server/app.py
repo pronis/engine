@@ -99,12 +99,19 @@ def _restore_sendblue_bindings(app: FastAPI) -> None:
 
                         bus = EventBus()
 
+                    from openjarvis.security.taint import is_tracking
+
                     app.state.channel_bridge = ChannelBridge(
                         channels={"sendblue": sb},
                         session_store=session_store,
                         bus=bus,
                         agent_manager=mgr,
                         deep_research_agent=dr_agent,
+                        taint_tracking=is_tracking(
+                            getattr(
+                                getattr(app.state, "config", None), "security", None
+                            )
+                        ),
                     )
 
                 logger.info(

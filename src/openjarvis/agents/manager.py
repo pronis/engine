@@ -131,6 +131,8 @@ class AgentManager:
             "ALTER TABLE managed_agents ADD COLUMN output_tokens INTEGER DEFAULT 0",
             # JSON-encoded array of {tool, arguments, result, success, latency}
             "ALTER TABLE agent_messages ADD COLUMN tool_calls TEXT",
+            # JSON-encoded taint labels stamped where the message entered
+            "ALTER TABLE agent_messages ADD COLUMN taint TEXT",
         ]
         for migration in _MIGRATIONS:
             try:
@@ -577,15 +579,33 @@ class AgentManager:
 
     # ── Message queue ─────────────────────────────────────────────
 
-    def send_message(self, agent_id: str, content: str, mode: str = "queued") -> dict:
+    def send_message(
+        self,
+        agent_id: str,
+        content: str,
+        mode: str = "queued",
+        *,
+        taint: list[str] | None = None,
+    ) -> dict:
         msg_id = uuid4().hex[:16]
         now = time.time()
+        taint = sorted(taint) if taint else None
         _sql = (
             "INSERT INTO agent_messages"
-            " (id, agent_id, direction, content, mode, status, created_at)"
-            " VALUES (?, ?, 'user_to_agent', ?, ?, 'pending', ?)"
+            " (id, agent_id, direction, content, mode, status, created_at, taint)"
+            " VALUES (?, ?, 'user_to_agent', ?, ?, 'pending', ?, ?)"
         )
-        self._conn.execute(_sql, (msg_id, agent_id, content, mode, now))
+        self._conn.execute(
+            _sql,
+            (
+                msg_id,
+                agent_id,
+                content,
+                mode,
+                now,
+                json.dumps(taint) if taint else None,
+            ),
+        )
         self._conn.commit()
         return {
             "id": msg_id,
@@ -595,6 +615,7 @@ class AgentManager:
             "mode": mode,
             "status": "pending",
             "created_at": now,
+            "taint": taint,
         }
 
     def store_agent_response(
@@ -688,6 +709,16 @@ class AgentManager:
                 tool_calls = json.loads(raw)
             except (json.JSONDecodeError, TypeError):
                 tool_calls = None
+        taint = None
+        try:
+            raw_taint = row["taint"]
+        except (IndexError, KeyError):
+            raw_taint = None
+        if raw_taint:
+            try:
+                taint = json.loads(raw_taint)
+            except (json.JSONDecodeError, TypeError):
+                taint = None
         return {
             "id": row["id"],
             "agent_id": row["agent_id"],
@@ -697,6 +728,7 @@ class AgentManager:
             "status": row["status"],
             "created_at": row["created_at"],
             "tool_calls": tool_calls,
+            "taint": taint,
         }
 
     # ── Learning log ──────────────────────────────────────────
