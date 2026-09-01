@@ -38,6 +38,7 @@ class DockerCodeInterpreterTool(BaseTool):
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="code_interpreter_docker",
+            requires_confirmation=True,
             description=(
                 "Execute Python code in an isolated Docker container. "
                 "Provides sandboxed execution with resource limits "

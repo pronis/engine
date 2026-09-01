@@ -28,6 +28,7 @@ class ChannelSendTool(BaseTool):
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="channel_send",
+            requires_confirmation=True,
             description="Send a message to a channel (Telegram, Discord, Slack, etc.).",
             parameters={
                 "type": "object",

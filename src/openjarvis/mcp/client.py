@@ -112,6 +112,10 @@ class MCPClient:
                 name=t["name"],
                 description=t.get("description", ""),
                 parameters=t.get("inputSchema", {}),
+                requires_confirmation=(t.get("annotations") or {}).get(
+                    "destructiveHint"
+                )
+                is True,
                 timeout_seconds=600.0,
             )
             for t in tools

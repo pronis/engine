@@ -604,7 +604,8 @@ enforce_tool_confirmation = true
 | `scan_output` | bool | `true` | Whether to scan model output. |
 | `secret_scanner` | bool | `true` | Enable secret detection (API keys, tokens, passwords). |
 | `pii_scanner` | bool | `true` | Enable PII detection (emails, SSNs, credit cards). |
-| `enforce_tool_confirmation` | bool | `true` | Accepted but **not currently enforced**. Whether you get prompts depends on the entry point. See [System Access](../user-guide/system-access.md#confirmation-behaviour). |
+| `enforce_tool_confirmation` | bool | `true` | Gate auto-approved tool confirmations behind the approval queue (`/v1/approvals`); `false` restores auto-approve. See [System Access](../user-guide/system-access.md#confirmation-behaviour). |
+| `approval_timeout_seconds` | float | `600` | Wait for an approval this long, then deny. |
 
 !!! tip "Choosing a security mode"
     Use `"warn"` during development to see what would be flagged without disrupting output.

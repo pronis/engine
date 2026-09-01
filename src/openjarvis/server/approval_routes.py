@@ -28,7 +28,9 @@ _store: Optional[ApprovalStore] = None
 def _get_store() -> ApprovalStore:
     global _store
     if _store is None:
-        _store = ApprovalStore()
+        from openjarvis.tools.proactive_tools import get_store
+
+        _store = get_store()
     return _store
 
 

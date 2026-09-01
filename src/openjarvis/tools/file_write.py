@@ -29,6 +29,7 @@ class FileWriteTool(BaseTool):
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="file_write",
+            requires_confirmation=True,
             description=("Write content to a file. Supports write and append modes."),
             parameters={
                 "type": "object",

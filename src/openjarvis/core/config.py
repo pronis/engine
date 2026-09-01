@@ -1429,6 +1429,7 @@ class SecurityConfig:
         default_factory=lambda: str(get_config_dir() / "audit.db")
     )
     enforce_tool_confirmation: bool = True
+    approval_timeout_seconds: float = 600.0
     merkle_audit: bool = True
     signing_key_path: str = ""
     ssrf_protection: bool = True

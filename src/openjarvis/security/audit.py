@@ -17,6 +17,15 @@ from openjarvis.security.types import (
     ThreatLevel,
 )
 
+_TOOL_EVENT_TYPES = {
+    EventType.TOOL_CALL_START: SecurityEventType.TOOL_CALL,
+    EventType.TOOL_CALL_END: SecurityEventType.TOOL_CALL,
+    EventType.CAPABILITY_DENIED: SecurityEventType.TOOL_BLOCKED,
+    EventType.TAINT_VIOLATION: SecurityEventType.TOOL_BLOCKED,
+    EventType.APPROVAL_REQUESTED: SecurityEventType.TOOL_APPROVAL,
+    EventType.APPROVAL_RESOLVED: SecurityEventType.TOOL_APPROVAL,
+}
+
 
 class AuditLogger:
     """Append-only SQLite audit log for security events.
@@ -61,6 +70,8 @@ class AuditLogger:
             bus.subscribe(EventType.SECURITY_SCAN, self._on_event)
             bus.subscribe(EventType.SECURITY_ALERT, self._on_event)
             bus.subscribe(EventType.SECURITY_BLOCK, self._on_event)
+            for event_type in _TOOL_EVENT_TYPES:
+                bus.subscribe(event_type, self._on_tool_event)
 
     def _migrate_schema(self) -> None:
         """Add row_hash/prev_hash columns if missing (schema migration)."""
@@ -261,6 +272,26 @@ class AuditLogger:
             action_taken=data.get("mode", ""),
         )
         self.log(sec_event)
+
+    def _on_tool_event(self, event: Event) -> None:
+        """Log tool-call, denial and approval events (no findings)."""
+        data = event.data
+        subject = data.get("tool") or data.get("permission_key") or data.get("id")
+        outcome = (
+            data.get("status")
+            or data.get("violation")
+            or data.get("capability")
+            or event.event_type.value
+        )
+        self.log(
+            SecurityEvent(
+                event_type=_TOOL_EVENT_TYPES[event.event_type],
+                timestamp=event.timestamp,
+                findings=[],
+                content_preview=str(subject or "")[:200],
+                action_taken=str(outcome)[:200],
+            )
+        )
 
 
 __all__ = ["AuditLogger"]

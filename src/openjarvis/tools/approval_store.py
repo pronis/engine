@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from openjarvis.core.events import EventType
 from openjarvis.core.paths import get_config_dir
 
 # ---------------------------------------------------------------------------
@@ -147,7 +148,8 @@ class PermissionRule:
 class ApprovalStore:
     """SQLite store for proactive agent action approvals and permission memory."""
 
-    def __init__(self, db_path: str = "") -> None:
+    def __init__(self, db_path: str = "", bus: Any = None) -> None:
+        self.bus = bus
         if not db_path:
             db_path = str(get_config_dir() / "approvals.db")
         self._db_path = db_path
@@ -182,6 +184,14 @@ class ApprovalStore:
                 notes TEXT NOT NULL DEFAULT ''
             );
         """)
+
+    def _publish(self, event_type: EventType, data: Dict[str, Any]) -> None:
+        if self.bus is None:
+            return
+        try:
+            self.bus.publish(event_type, data)
+        except Exception:  # a broken subscriber must not undo a decision
+            pass
 
     # -- Pending actions -------------------------------------------------------
 
@@ -229,6 +239,17 @@ class ApprovalStore:
             ),
         )
         self._conn.commit()
+        self._publish(
+            EventType.APPROVAL_REQUESTED,
+            {
+                "id": action.id,
+                "action_type": action.action_type,
+                "description": action.description,
+                "permission_key": action.permission_key,
+                "tier": action.tier,
+                "expires_at": action.expires_at,
+            },
+        )
         return action
 
     def get_action(self, action_id: str) -> Optional[PendingAction]:
@@ -282,6 +303,10 @@ class ApprovalStore:
                 (status, now, action_id),
             )
         self._conn.commit()
+        self._publish(
+            EventType.APPROVAL_RESOLVED,
+            {"id": action_id, "status": status, "decision_at": now},
+        )
 
     def expire_stale(self) -> int:
         """Mark past-TTL pending actions as expired. Returns count."""

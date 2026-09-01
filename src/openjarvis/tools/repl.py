@@ -164,6 +164,7 @@ class ReplTool(BaseTool):
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="repl",
+            requires_confirmation=True,
             description=(
                 "Execute Python code in a persistent REPL session. "
                 "Variables, functions, and imports persist across calls "

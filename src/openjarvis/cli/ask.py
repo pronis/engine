@@ -405,6 +405,10 @@ def _run_agent(
     skill_catalog_xml = None
     skill_few_shot_examples: list[str] = []
     skill_tools_added = False
+    if accepts_tools:
+        from openjarvis.security.approval_gate import make_confirm_callback
+
+        confirm_callback = make_confirm_callback(config.security, bus=bus)
     if accepts_tools and config.skills.enabled:
         try:
             from pathlib import Path
@@ -418,7 +422,7 @@ def _run_agent(
                 capability_policy=capability_policy,
                 agent_id=getattr(agent_cls, "agent_id", agent_name),
                 interactive=True,
-                confirm_callback=lambda prompt: True,
+                confirm_callback=confirm_callback,
             )
             skill_manager = SkillManager(
                 bus,
@@ -456,7 +460,7 @@ def _run_agent(
         agent_kwargs["tools"] = tools
         agent_kwargs["max_turns"] = config.agent.max_turns
         agent_kwargs["interactive"] = True
-        agent_kwargs["confirm_callback"] = lambda prompt: True
+        agent_kwargs["confirm_callback"] = confirm_callback
     if capability_policy is not None:
         agent_kwargs["capability_policy"] = capability_policy
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re as _re
 import threading
@@ -478,6 +479,13 @@ _SAMPLER_PARAM_KEYS = (
     "frequency_penalty",
     "presence_penalty",
 )
+
+
+def _confirm_callback_for(config: Any, bus: Any):
+    """Gate or auto-approve, per ``security.enforce_tool_confirmation``."""
+    from openjarvis.security.approval_gate import make_confirm_callback
+
+    return make_confirm_callback(getattr(config, "security", None), bus=bus)
 
 
 def _build_managed_system_prompt(system_prompt: str, app_config: Any) -> str:
@@ -984,7 +992,7 @@ async def _stream_managed_agent(
                     max_turns=int(config.get("max_turns", 8)),
                     temperature=float(config.get("temperature", 0.3)),
                     interactive=True,
-                    confirm_callback=lambda _prompt: True,
+                    confirm_callback=_confirm_callback_for(app_config, bus),
                 )
                 if resolved_toolkit.mcp_clients:
                     dr_agent._mcp_clients = resolved_toolkit.mcp_clients
@@ -1253,7 +1261,7 @@ async def _stream_managed_agent(
         tools=resolved_toolkit.instances,
         bus=bus,
         interactive=True,
-        confirm_callback=lambda _prompt: True,
+        confirm_callback=_confirm_callback_for(app_config, bus),
     )
 
     # Forward any per-agent sampler params (repetition_penalty, top_p, …) so
@@ -1444,12 +1452,15 @@ async def _stream_managed_agent(
 
                     try:
                         if tool_name in resolved_by_name:
-                            result = stream_tool_executor.execute(
+                            # Off the loop: a gated tool blocks until
+                            # /v1/approvals answers, which this loop serves.
+                            result = await asyncio.to_thread(
+                                stream_tool_executor.execute,
                                 MsgToolCall(
                                     id=tc["id"],
                                     name=tool_name,
                                     arguments=tool_args,
-                                )
+                                ),
                             )
                             tool_result_content = result.content
                             tool_succeeded = bool(result.success)
@@ -1802,7 +1813,10 @@ def create_agent_manager_router(
                                     model=getattr(engine, "_model", ""),
                                     tools=tools,
                                     interactive=True,
-                                    confirm_callback=lambda _prompt: True,
+                                    confirm_callback=_confirm_callback_for(
+                                        getattr(request.app.state, "config", None),
+                                        getattr(request.app.state, "bus", None),
+                                    ),
                                 )
 
                                 def handler(text: str) -> str:
@@ -1875,7 +1889,10 @@ def create_agent_manager_router(
                                     model=model_name,
                                     tools=tools,
                                     interactive=True,
-                                    confirm_callback=lambda _prompt: True,
+                                    confirm_callback=_confirm_callback_for(
+                                        getattr(request.app.state, "config", None),
+                                        getattr(request.app.state, "bus", None),
+                                    ),
                                 )
                         bus = getattr(request.app.state, "bus", None)
                         if bus is None:

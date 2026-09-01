@@ -419,9 +419,20 @@ class AgentExecutor:
         # Propagate confirmation policy from the AgentExecutor down to the
         # agent's own ToolExecutor. Set by CLI paths like `jarvis agents ask`
         # so non-interactive runs can auto-approve tool execution.
-        if getattr(self, "_confirm_callback", None) is not None:
+        confirm_callback = getattr(self, "_confirm_callback", None)
+        if confirm_callback is None:
+            # Unattended ticks get the approval gate when the flag is on;
+            # off keeps upstream's fail-closed "no callback" behaviour.
+            from openjarvis.security.approval_gate import make_confirm_callback
+
+            confirm_callback = make_confirm_callback(
+                getattr(getattr(self._system, "config", None), "security", None),
+                bus=self._bus,
+                when_off=None,
+            )
+        if confirm_callback is not None:
             agent_kwargs["interactive"] = True
-            agent_kwargs["confirm_callback"] = self._confirm_callback
+            agent_kwargs["confirm_callback"] = confirm_callback
 
         # Wire cross-tick state plumbing into agent classes that accept it.
         # Without this, MonitorOperative/Operative agents have no working
