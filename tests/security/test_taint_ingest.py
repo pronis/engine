@@ -1,4 +1,4 @@
-"""Taint at ingest (PATCHES.md #4).
+"""Taint at ingest (patch #4).
 
 ``security.taint_tracking`` off (upstream) leaves every path alone; on, external
 content is stamped where it enters, survives the background lane, and cannot

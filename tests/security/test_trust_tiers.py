@@ -1,4 +1,4 @@
-"""Sender trust tiers (PATCHES.md #5).
+"""Sender trust tiers (patch #5).
 
 ``channel.identity`` off (upstream) resolves nothing; on, every message gets a
 tier at entry, and a stranger's message is EXTERNAL, cannot drive a high-tier
