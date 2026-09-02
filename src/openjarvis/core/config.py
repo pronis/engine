@@ -1459,6 +1459,38 @@ class ApprovalPolicyConfig:
 
 
 @dataclass(slots=True)
+class ACPPermissionsConfig:
+    """How an ACP agent's permission requests map onto approval tiers.
+
+    Off = patch #8 as is: every ``session/request_permission`` parks at tier
+    ``high``. On, the ACP tool kind (and, for ``execute``, the command in
+    ``rawInput``) is classified read / write / network / install / destructive
+    and judged against the bars in ``[security.approval_policy]`` — the same
+    table ``shell_exec`` uses, so there is one escalation rule, not two.
+    ``kinds`` overrides the built-in kind → class map.
+    """
+
+    enabled: bool = False
+    context: str = "autonomous"
+    kinds: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class ACPConfig:
+    """External Agent Client Protocol agents (``jarvis acp``).
+
+    ``agents`` maps a name to ``{command, args, cwd, env}`` — the process the
+    client spawns and speaks ACP to over stdio.
+    """
+
+    agents: Dict[str, Any] = field(default_factory=dict)
+    permissions: ACPPermissionsConfig = field(
+        default_factory=ACPPermissionsConfig
+    )
+    permission_timeout_seconds: float = 600.0
+
+
+@dataclass(slots=True)
 class SecurityConfig:
     """Security guardrails settings."""
 
@@ -1813,6 +1845,7 @@ class JarvisConfig:
     skills: SkillsConfig = field(default_factory=SkillsConfig)
     digest: DigestConfig = field(default_factory=DigestConfig)
     proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
+    acp: ACPConfig = field(default_factory=ACPConfig)
     mining: Optional["MiningConfig"] = None
 
     @property

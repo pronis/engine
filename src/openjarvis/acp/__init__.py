@@ -8,14 +8,17 @@ from openjarvis.acp.client import (
 )
 from openjarvis.acp.connection import ACPConnection, ACPError
 from openjarvis.acp.permissions import PermissionBridge, select_option
+from openjarvis.acp.policy import ACPPermissionPolicy, resolve_policy
 
 __all__ = [
     "PROTOCOL_VERSION",
     "ACPClient",
+    "ACPPermissionPolicy",
     "ACPConnection",
     "ACPError",
     "PermissionBridge",
     "PromptResult",
+    "resolve_policy",
     "select_option",
     "to_acp_mcp_server",
 ]

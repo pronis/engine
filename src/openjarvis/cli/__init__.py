@@ -98,6 +98,7 @@ def cli(ctx: click.Context, verbose: bool, quiet: bool, pick_model_bare: bool) -
 cli.add_command(scan, "scan")
 if not _DATA_BOUNDARY_BOOTSTRAP:
     from openjarvis.cli._bootstrap import bootstrap_cmd
+    from openjarvis.cli.acp_cmd import acp
     from openjarvis.cli.add_cmd import add
     from openjarvis.cli.agent_cmd import agent
     from openjarvis.cli.ask import ask
@@ -141,6 +142,7 @@ if not _DATA_BOUNDARY_BOOTSTRAP:
     cli.add_command(model, "model")
     cli.add_command(memory, "memory")
     cli.add_command(mcp, "mcp")
+    cli.add_command(acp, "acp")
     cli.add_command(mine, "mine")
     cli.add_command(pearl, "pearl")
     cli.add_command(telemetry, "telemetry")

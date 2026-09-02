@@ -19,6 +19,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Union
 import openjarvis
 from openjarvis.acp.connection import METHOD_NOT_FOUND, ACPConnection, ACPError
 from openjarvis.acp.permissions import DEFAULT_TIMEOUT_SECONDS, PermissionBridge
+from openjarvis.acp.policy import ACPPermissionPolicy
 from openjarvis.core.events import EventBus, EventType, get_event_bus
 from openjarvis.tools.approval_store import ApprovalStore
 
@@ -71,6 +72,7 @@ class ACPClient:
         bus: Optional[EventBus] = None,
         approval_store: Optional[ApprovalStore] = None,
         permission_timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        permission_policy: Optional[ACPPermissionPolicy] = None,
         request_timeout: float = 600.0,
         client_name: str = "openjarvis",
     ) -> None:
@@ -80,6 +82,7 @@ class ACPClient:
         self._permissions = PermissionBridge(
             approval_store if approval_store is not None else _default_store(),
             timeout=permission_timeout,
+            policy=permission_policy,
         )
         self.agent_capabilities: Dict[str, Any] = {}
         self.agent_info: Dict[str, Any] = {}

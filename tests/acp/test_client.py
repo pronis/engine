@@ -246,3 +246,72 @@ def test_agent_exit_fails_pending_request(store, bus):
     with pytest.raises(RuntimeError):
         client.initialize()
     client.close()
+
+
+# -- policy-driven permissions ---------------------------------------------
+
+
+def _policy_client(store, bus, context):
+    from openjarvis.acp.policy import ACPPermissionPolicy
+
+    return ACPClient(FAKE, bus=bus, approval_store=store, permission_timeout=5.0,
+                     request_timeout=20.0,
+                     permission_policy=ACPPermissionPolicy(enabled=True,
+                                                           context=context))
+
+
+def test_policy_auto_approves_a_read_without_parking(store, bus):
+    with _policy_client(store, bus, "interactive") as client:
+        client.initialize()
+        session = client.new_session(".")
+        result = client.prompt(session, "tool")
+    assert result.text == "ran:allow"
+    assert store.list_pending() == []
+    assert store.get_permission("acp_tool_call:execute:Run `ls`") is None
+
+
+def _park(store: ApprovalStore, status: str, seen: list) -> threading.Thread:
+    """Resolve the first parked action with *status*, keeping it in *seen*."""
+
+    def _run() -> None:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            pending = store.list_pending()
+            if pending:
+                seen.append(pending[0])
+                store.update_status(pending[0].id, status)
+                return
+            time.sleep(0.02)
+
+    thread = threading.Thread(target=_run, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_policy_parks_a_destructive_call_at_the_high_tier(store, bus):
+    from openjarvis.tools.approval_store import TIER_HIGH
+
+    seen: list = []
+    thread = _park(store, STATUS_APPROVED, seen)
+    with _policy_client(store, bus, "interactive") as client:
+        client.initialize()
+        session = client.new_session(".")
+        result = client.prompt(session, "rm")
+    thread.join(5)
+    assert result.text == "ran:allow"
+    assert seen[0].tier == TIER_HIGH
+    assert seen[0].payload["class"] == "destructive"
+
+
+def test_a_bar_of_none_parks_a_read_at_its_own_tier(store, bus):
+    from openjarvis.tools.approval_store import TIER_LOW
+
+    seen: list = []
+    thread = _park(store, STATUS_DENIED, seen)
+    with _policy_client(store, bus, "headless") as client:
+        client.initialize()
+        session = client.new_session(".")
+        result = client.prompt(session, "tool")
+    thread.join(5)
+    assert result.text == "refused:reject"
+    assert seen[0].tier == TIER_LOW

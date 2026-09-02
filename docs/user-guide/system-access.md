@@ -107,6 +107,46 @@ agent yourself and need to pass a `confirm_callback`.
 
 ---
 
+## External ACP agents
+
+`jarvis acp run` drives an agent that speaks the [Agent Client
+Protocol](https://agentclientprotocol.com) over stdio. It is a hand, not a
+peer: every `session/request_permission` the agent sends parks in the same
+approval queue as a local tool call, and the agent is only ever answered
+"allow once" or "reject once" — a rule it should be allowed to remember is
+recorded in `permission_memory`, never inside the agent.
+
+```toml
+[acp.agents.omp]
+command = "omp"
+args = ["acp"]
+
+[acp.permissions]
+# Off: every request parks at tier `high`.
+enabled = true
+# Which row of [security.approval_policy] names the auto-approve bar.
+context = "interactive"
+# Optional: override the ACP tool kind → command class map.
+kinds = { fetch = "network" }
+```
+
+The agent's tool kind — and, for `execute`, the command it proposes — is
+classified read / write / network / install / destructive, exactly as
+`shell_exec` is. Anything at or under the context's bar is answered without
+asking; anything above it parks at the tier its class carries, so a `read`
+may be remembered after one approval while a `delete` asks every time.
+`install` always asks.
+
+| ACP kind | Class | Tier |
+|----------|-------|------|
+| `read`, `search`, `think`, `switch_mode` | read | low |
+| `edit`, `move`, `other` | write | medium |
+| `fetch` | network | medium |
+| `execute` | from the command (`ls` reads, `rm -rf` destroys) | that class's tier |
+| `delete` | destructive | high |
+
+---
+
 ## macOS: Full Disk Access
 
 On macOS the operating system is the real boundary, not the config. Shell
