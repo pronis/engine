@@ -16,6 +16,37 @@ from openjarvis.tools._stubs import BaseTool, ToolExecutor
 logger = logging.getLogger(__name__)
 
 
+def _bind_skill_models(
+    config: JarvisConfig,
+    skill_manager: Any,
+    tools: List[BaseTool],
+) -> None:
+    """Let a skill's ``model:``/``tier:`` rebind the model its steps generate on.
+
+    Off by default: without ``[learning.routing] enabled`` a manifest's model
+    binding stays inert, which is upstream behavior.
+    """
+    if not config.learning.routing.enabled:
+        return
+
+    from openjarvis.learning.routing.candidates import candidate_models
+
+    rebindable = [tool for tool in tools if hasattr(tool, "set_model")]
+    if not rebindable:
+        return
+
+    def bind(model: str) -> bool:
+        for tool in rebindable:
+            tool.set_model(model)
+        logger.info("Skill model binding: %s", model or "(default restored)")
+        return True
+
+    skill_manager.set_model_binder(
+        bind,
+        candidates=candidate_models(config, current=config.intelligence.default_model),
+    )
+
+
 def _lane_confirm_kwargs(config: JarvisConfig, bus: EventBus) -> dict:
     from openjarvis.security.approval_gate import make_confirm_callback
     from openjarvis.security.approval_policy import AUTONOMOUS, is_policy_on
@@ -251,6 +282,7 @@ class SystemBuilder:
                 skill_manager.discover(paths=skill_paths)
                 if tool_executor:
                     skill_manager.set_tool_executor(tool_executor)
+                _bind_skill_models(config, skill_manager, tool_list)
                 skill_tools = skill_manager.get_skill_tools(
                     tool_executor=tool_executor,
                 )

@@ -23,7 +23,12 @@ class LLMTool(BaseTool):
         model: str = "",
     ) -> None:
         self._engine = engine
+        self._default_model = model
         self._model = model
+
+    def set_model(self, model: str) -> None:
+        """Generate on *model* until called with "" to restore the default."""
+        self._model = model or self._default_model
 
     @property
     def spec(self) -> ToolSpec:
