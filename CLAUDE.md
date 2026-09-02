@@ -9,4 +9,4 @@
 - Baseline 2026-08-31 on `evolve` (72033b8e + patch #1): 8073 passed, 62 skipped, 33–100 s wall. A change that lowers the pass count is not done.
 - Lint: `uv run ruff check src/ tests/` (CI runs it before tests).
 - Inside a sandboxed conductor child, snap `uv` does not run — use `.venv/bin/pytest` / `.venv/bin/ruff` with the same args (the venv is already built in the worktree), or a standalone `~/.local/bin/uv`.
-- Inside the sandbox 7 tests fail for environment reasons only (whatsapp_baileys npm install on a read-only fs, web_search reaching brave.com, subprocess_runner reading /sys/class/powercap): judge the gate by `N passed` = floor + your new tests; conductor's unsandboxed run is what decides.
+- Inside the sandbox, tests fail for environment reasons only in three classes: reading /sys (powercap), running npm install on a read-only filesystem, and reaching the live network. Judge the gate by `N passed` against the floor plus your own new tests; any failure outside those three classes is real. Don't spell a count here — it rots; conductor's unsandboxed run is what decides.
