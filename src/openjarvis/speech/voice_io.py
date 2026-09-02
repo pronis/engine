@@ -90,11 +90,13 @@ def _frames_to_wav(frames: list[bytes], sample_rate: int) -> bytes:
     return buf.getvalue()
 
 
-def play_wav(audio: bytes, sample_rate: int = 24000) -> None:
+def play_wav(audio: bytes, sample_rate: int = 24000, *, blocking: bool = True) -> None:
     """Play raw WAV bytes through the default output device.
 
     If the bytes are a valid WAV file, sample rate is read from the header;
-    otherwise ``sample_rate`` is used as a fallback.
+    otherwise ``sample_rate`` is used as a fallback. With ``blocking=False``
+    the call returns as soon as playback starts, so ``stop_playback`` can cut
+    it short — the barge-in path.
     """
     try:
         import numpy as np
@@ -120,7 +122,22 @@ def play_wav(audio: bytes, sample_rate: int = 24000) -> None:
         sr = sample_rate
 
     sd.play(data, sr)
-    sd.wait()
+    if blocking:
+        sd.wait()
 
 
-__all__ = ["play_wav", "record_until_silence"]
+def stop_playback() -> None:
+    """Stop playback started by :func:`play_wav`.
+
+    A no-op when nothing is playing, or when the audio stack is not
+    installed — stopping silence is not an error.
+    """
+    try:
+        import sounddevice as sd
+    except ImportError:
+        return
+
+    sd.stop()
+
+
+__all__ = ["play_wav", "record_until_silence", "stop_playback"]
