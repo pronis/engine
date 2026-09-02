@@ -1576,6 +1576,13 @@ class SandboxConfig:
 
 
 @dataclass(slots=True)
+class PluginsConfig:
+    """External modules imported at startup so their registrations run."""
+
+    modules: List[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class SchedulerConfig:
     """Task scheduler settings."""
 
@@ -1783,6 +1790,7 @@ class JarvisConfig:
     channel: ChannelConfig = field(default_factory=ChannelConfig)
     security: SecurityConfig = field(default_factory=SecurityConfig)
     sandbox: SandboxConfig = field(default_factory=SandboxConfig)
+    plugins: PluginsConfig = field(default_factory=PluginsConfig)
     scheduler: SchedulerConfig = field(default_factory=SchedulerConfig)
     workflow: WorkflowConfig = field(default_factory=WorkflowConfig)
     sessions: SessionConfig = field(default_factory=SessionConfig)
@@ -2082,6 +2090,7 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
             "channel",
             "tools",
             "sandbox",
+            "plugins",
             "scheduler",
             "workflow",
             "sessions",

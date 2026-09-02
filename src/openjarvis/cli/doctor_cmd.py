@@ -295,6 +295,26 @@ def _check_security_profile() -> CheckResult:
         )
 
 
+def _check_plugins() -> List[CheckResult]:
+    """Report the ``[plugins] modules`` imports, when any are configured."""
+    from openjarvis.system.plugins import load_plugins, loaded_plugins
+
+    modules = list(_get_config().plugins.modules or [])
+    if not modules:
+        return []
+
+    warnings = load_plugins(modules)
+    loaded = [name for name in loaded_plugins() if name in modules]
+    message = f"{len(loaded)}/{len(modules)} loaded"
+    if loaded:
+        message += f": {', '.join(loaded)}"
+    if warnings:
+        return [
+            CheckResult("Plugin modules", "warn", message, details="; ".join(warnings))
+        ]
+    return [CheckResult("Plugin modules", "ok", message)]
+
+
 def _check_nodejs() -> CheckResult:
     """Check Node.js version for Node-backed integrations."""
     node_path = shutil.which("node")
@@ -354,6 +374,7 @@ def _run_all_checks() -> List[CheckResult]:
     checks.extend(_check_optional_deps())
     checks.append(_check_speech_backend())
     checks.append(_check_nodejs())
+    checks.extend(_check_plugins())
     checks.append(_check_security_profile())
     return checks
 

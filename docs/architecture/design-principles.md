@@ -79,6 +79,21 @@ The `RegistryBase[T]` generic base class provides:
     There is no central registry file to edit, no YAML to update, and no factory to modify.
     The component self-registers simply by being imported.
 
+### Registering components from outside the package
+
+Registration runs at import time, and OpenJarvis only imports its own modules --
+so a component shipped in a separate distribution stays invisible until something
+imports it. List its module under `[plugins]` and the system imports it once at
+startup, before any registry lookup:
+
+```toml
+[plugins]
+modules = ["my_package.register"]
+```
+
+The default is an empty list. A module that fails to import is recorded as a
+startup warning -- shown by `jarvis doctor` -- and never crashes the system.
+
 ---
 
 ## 3. Offline-First
