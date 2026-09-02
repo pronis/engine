@@ -16,7 +16,7 @@ from __future__ import annotations
 import io
 import threading
 from collections import OrderedDict
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 from openjarvis.core.registry import TTSRegistry
 from openjarvis.speech.tts import TTSBackend, TTSResult
@@ -45,6 +45,8 @@ class KokoroTTSBackend(TTSBackend):
     """Kokoro TTS — local open-source voice synthesis, multilingual."""
 
     backend_id = "kokoro"
+    # KPipeline yields one waveform per phrase as it renders them.
+    supports_streaming = True
 
     def __init__(
         self,
@@ -219,6 +221,38 @@ class KokoroTTSBackend(TTSBackend):
             duration_seconds=len(combined) / 24000,
             metadata={"backend": "kokoro", "lang_code": lang_code},
         )
+
+    def synthesize_stream(
+        self,
+        text: str,
+        *,
+        voice_id: str = _DEFAULT_VOICE_ID,
+        speed: float = 1.0,
+        output_format: str = "wav",
+    ) -> Iterator[TTSResult]:
+        """Yield one encoded chunk per Kokoro phrase, as it is rendered."""
+        import numpy as np
+        import soundfile as sf
+
+        lang_code = self._lang_for_voice(voice_id)
+        # Held across the yields for the same reason ``synthesize`` holds it
+        # for the whole call: the pipeline in use must not be evicted and
+        # closed while it is still producing.
+        with self._pipeline_lock:
+            pipeline = self._ensure_pipeline(lang_code)
+            for _, _, audio in pipeline(text, voice=voice_id, speed=speed):
+                samples = np.asarray(audio)
+                buf = io.BytesIO()
+                sf.write(buf, samples, 24000, format=output_format.upper())
+                buf.seek(0)
+                yield TTSResult(
+                    audio=buf.read(),
+                    format=output_format,
+                    voice_id=voice_id,
+                    sample_rate=24000,
+                    duration_seconds=len(samples) / 24000,
+                    metadata={"backend": "kokoro", "lang_code": lang_code},
+                )
 
     def available_voices(self) -> List[str]:
         # Curated subset of Kokoro v1.x voices. The full catalog is larger;

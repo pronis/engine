@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import List, Optional
+from typing import Iterable, Iterator, List, Optional
 
 
 @dataclass
@@ -28,10 +28,21 @@ class TranscriptionResult:
     segments: List[Segment] = field(default_factory=list)
 
 
+def join_audio_chunks(chunks: Iterable[bytes]) -> bytes:
+    """Join streamed audio chunks, tolerating a whole buffer passed as one."""
+    if isinstance(chunks, (bytes, bytearray)):
+        return bytes(chunks)
+    return b"".join(chunks)
+
+
 class SpeechBackend(ABC):
     """Abstract base class for speech-to-text backends."""
 
     backend_id: str = ""
+    # True only where ``transcribe_stream`` is overridden with a decoder that
+    # emits before the whole utterance is decoded; the default wrapper is not
+    # streaming and callers choosing a low-latency path must be able to tell.
+    supports_streaming: bool = False
 
     @abstractmethod
     def transcribe(
@@ -43,6 +54,23 @@ class SpeechBackend(ABC):
     ) -> TranscriptionResult:
         """Transcribe audio bytes to text."""
 
+    def transcribe_stream(
+        self,
+        audio_chunks: Iterable[bytes],
+        *,
+        format: str = "wav",
+        language: Optional[str] = None,
+    ) -> Iterator[TranscriptionResult]:
+        """Yield results as they are decoded, each one a longer transcript.
+
+        The last value yielded always equals ``transcribe`` over the same
+        audio. The default drains the chunks and yields that single
+        whole-buffer result, so a batch-only backend needs no changes.
+        """
+        yield self.transcribe(
+            join_audio_chunks(audio_chunks), format=format, language=language
+        )
+
     @abstractmethod
     def health(self) -> bool:
         """Check if the backend is ready."""
@@ -52,4 +80,9 @@ class SpeechBackend(ABC):
         """Return list of supported audio formats."""
 
 
-__all__ = ["Segment", "SpeechBackend", "TranscriptionResult"]
+__all__ = [
+    "Segment",
+    "SpeechBackend",
+    "TranscriptionResult",
+    "join_audio_chunks",
+]

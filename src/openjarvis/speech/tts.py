@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, Iterator, List
 
 
 @dataclass
@@ -29,6 +29,11 @@ class TTSBackend(ABC):
     """Abstract base class for text-to-speech backends."""
 
     backend_id: str = ""
+    # True only where ``synthesize_stream`` is overridden with a synthesizer
+    # that emits audio before the whole utterance is rendered; the default
+    # wrapper is not streaming and a caller that needs first-audio latency
+    # (or barge-in) must be able to tell.
+    supports_streaming: bool = False
 
     @abstractmethod
     def synthesize(
@@ -40,6 +45,24 @@ class TTSBackend(ABC):
         output_format: str = "mp3",
     ) -> TTSResult:
         """Synthesize text to audio."""
+
+    def synthesize_stream(
+        self,
+        text: str,
+        *,
+        voice_id: str = "",
+        speed: float = 1.0,
+        output_format: str = "mp3",
+    ) -> Iterator[TTSResult]:
+        """Yield audio in the order it is rendered, chunk by chunk.
+
+        Concatenating the chunks gives the same utterance ``synthesize``
+        returns. The default yields that one whole-buffer result, so a
+        batch-only backend needs no changes.
+        """
+        yield self.synthesize(
+            text, voice_id=voice_id, speed=speed, output_format=output_format
+        )
 
     @abstractmethod
     def available_voices(self) -> List[str]:

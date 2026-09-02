@@ -5,10 +5,15 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-from typing import List, Optional
+from typing import Any, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from openjarvis.core.registry import SpeechRegistry
-from openjarvis.speech._stubs import Segment, SpeechBackend, TranscriptionResult
+from openjarvis.speech._stubs import (
+    Segment,
+    SpeechBackend,
+    TranscriptionResult,
+    join_audio_chunks,
+)
 
 try:
     from faster_whisper import WhisperModel
@@ -28,6 +33,8 @@ class FasterWhisperBackend(SpeechBackend):
     """Local speech-to-text using Faster-Whisper (CTranslate2)."""
 
     backend_id = "faster-whisper"
+    # CTranslate2 decodes segment by segment, so partial transcripts are real.
+    supports_streaming = True
 
     def __init__(
         self,
@@ -95,47 +102,52 @@ class FasterWhisperBackend(SpeechBackend):
         self._last_error = None
         return self._model
 
-    def transcribe(
+    def _decode(
         self,
         audio: bytes,
-        *,
-        format: str = "wav",
-        language: Optional[str] = None,
-    ) -> TranscriptionResult:
-        """Transcribe audio bytes using Faster-Whisper."""
+        format: str,
+        language: Optional[str],
+    ) -> Iterator[Tuple[Any, Sequence[Any]]]:
+        """Yield ``(info, segments so far)`` as Faster-Whisper decodes.
+
+        The first value carries the detected language before any segment is
+        ready; each later one appends the segment just decoded. Closing the
+        generator early still removes the temp file.
+        """
+        model = self._ensure_model()
+
+        # Write audio to a temp file (faster-whisper needs a file path).
+        # delete=False + manual unlink: on Windows an open
+        # NamedTemporaryFile holds an exclusive handle, so PyAV's reopen
+        # of tmp.name inside model.transcribe() fails with EACCES.
+        suffix = f".{format}" if not format.startswith(".") else format
+        tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
         try:
-            model = self._ensure_model()
+            with tmp:
+                tmp.write(audio)
 
-            # Write audio to a temp file (faster-whisper needs a file path).
-            # delete=False + manual unlink: on Windows an open
-            # NamedTemporaryFile holds an exclusive handle, so PyAV's reopen
-            # of tmp.name inside model.transcribe() fails with EACCES.
-            suffix = f".{format}" if not format.startswith(".") else format
-            tmp = tempfile.NamedTemporaryFile(suffix=suffix, delete=False)
+            kwargs = {}
+            if language:
+                kwargs["language"] = language
+
+            segments_iter, info = model.transcribe(tmp.name, **kwargs)
+            collected: List[Any] = []
+            yield info, collected
+            for segment in segments_iter:
+                collected.append(segment)
+                yield info, collected
+        finally:
             try:
-                with tmp:
-                    tmp.write(audio)
+                os.unlink(tmp.name)
+            except OSError as unlink_exc:
+                logger.debug(
+                    "Could not remove temp audio file %s: %s",
+                    tmp.name,
+                    unlink_exc,
+                )
 
-                kwargs = {}
-                if language:
-                    kwargs["language"] = language
-
-                segments_iter, info = model.transcribe(tmp.name, **kwargs)
-                segments_list = list(segments_iter)
-            finally:
-                try:
-                    os.unlink(tmp.name)
-                except OSError as unlink_exc:
-                    logger.debug(
-                        "Could not remove temp audio file %s: %s",
-                        tmp.name,
-                        unlink_exc,
-                    )
-        except Exception as exc:
-            self._last_error = str(exc)
-            raise
-
-        # Build result
+    @staticmethod
+    def _build_result(info: Any, segments_list: Sequence[Any]) -> TranscriptionResult:
         text = "".join(seg.text for seg in segments_list).strip()
         segments = [
             Segment(
@@ -146,8 +158,6 @@ class FasterWhisperBackend(SpeechBackend):
             )
             for seg in segments_list
         ]
-
-        self._last_error = None
         return TranscriptionResult(
             text=text,
             language=getattr(info, "language", None),
@@ -155,6 +165,46 @@ class FasterWhisperBackend(SpeechBackend):
             duration_seconds=getattr(info, "duration", 0.0),
             segments=segments,
         )
+
+    def transcribe(
+        self,
+        audio: bytes,
+        *,
+        format: str = "wav",
+        language: Optional[str] = None,
+    ) -> TranscriptionResult:
+        """Transcribe audio bytes using Faster-Whisper."""
+        info: Any = None
+        segments_list: Sequence[Any] = []
+        try:
+            for info, segments_list in self._decode(audio, format, language):
+                pass
+        except Exception as exc:
+            self._last_error = str(exc)
+            raise
+
+        self._last_error = None
+        return self._build_result(info, segments_list)
+
+    def transcribe_stream(
+        self,
+        audio_chunks: Iterable[bytes],
+        *,
+        format: str = "wav",
+        language: Optional[str] = None,
+    ) -> Iterator[TranscriptionResult]:
+        """Yield the transcript so far after each decoded segment."""
+        audio = join_audio_chunks(audio_chunks)
+        decoder = self._decode(audio, format, language)
+        try:
+            for info, segments_list in decoder:
+                self._last_error = None
+                yield self._build_result(info, segments_list)
+        except Exception as exc:
+            self._last_error = str(exc)
+            raise
+        finally:
+            decoder.close()
 
     def health(self) -> bool:
         """Check if model is loaded or loadable."""
