@@ -1157,6 +1157,10 @@ class ServerConfig:
     agent: str = "orchestrator"
     model: str = ""
     workers: int = 1
+    # Opt-in: route stream:true agent turns through AgentStreamBridge so
+    # lifecycle events (agent_turn_start/inference_*/tool_call_*) interleave
+    # with the content chunks. Off = one content chunk after the whole turn.
+    stream_events: bool = False
     cors_origins: list = field(
         default_factory=lambda: [
             "http://localhost:3000",

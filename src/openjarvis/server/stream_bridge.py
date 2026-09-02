@@ -10,7 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import AsyncGenerator
+from contextlib import nullcontext
+from typing import Any, AsyncGenerator, Callable, Optional
 
 from fastapi.responses import StreamingResponse
 
@@ -74,11 +75,41 @@ class AgentStreamBridge:
         bus: EventBus,
         model: str,
         request: ChatCompletionRequest,
+        *,
+        trace_store: Any = None,
+        complexity_info: Any = None,
+        model_lock: Any = None,
+        on_complete: Optional[Callable[[str], None]] = None,
     ) -> None:
+        """Bridge one agent turn onto SSE.
+
+        The keyword arguments carry the per-request extras the non-streaming
+        route already provides, so a caller can swap this bridge in without
+        losing them; all default to None, which is the bare bridge.
+
+        Parameters
+        ----------
+        trace_store:
+            When set, the run is wrapped in a ``TraceCollector`` so the turn
+            records a trace, as ``routes._handle_agent`` does.
+        complexity_info:
+            Attached to the finish chunk under ``complexity``.
+        model_lock:
+            Held across the model override/run/restore cycle; ``agent.run()``
+            reads ``_model`` throughout, so concurrent requests on one agent
+            need it.
+        on_complete:
+            Called with the final content once the stream has emitted it
+            (memory recording for the chat route).
+        """
         self._agent = agent
         self._bus = bus
         self._model = model
         self._request = request
+        self._trace_store = trace_store
+        self._complexity_info = complexity_info
+        self._model_lock = model_lock
+        self._on_complete = on_complete
         self._chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
         self._queue: asyncio.Queue = asyncio.Queue()
         self._callbacks: dict[EventType, object] = {}
@@ -141,13 +172,23 @@ class AgentStreamBridge:
         )
 
         # Override agent model for this request if the caller specified one
-        original_model = self._agent._model
-        if self._model:
-            self._agent._model = self._model
-        try:
-            return self._agent.run(input_text, context=ctx)
-        finally:
-            self._agent._model = original_model
+        with self._model_lock or nullcontext():
+            original_model = self._agent._model
+            if self._model:
+                self._agent._model = self._model
+            try:
+                if self._trace_store is not None:
+                    from openjarvis.traces.collector import TraceCollector
+
+                    collector = TraceCollector(
+                        self._agent,
+                        store=self._trace_store,
+                        bus=self._bus,
+                    )
+                    return collector.run(input_text, context=ctx)
+                return self._agent.run(input_text, context=ctx)
+            finally:
+                self._agent._model = original_model
 
     # ------------------------------------------------------------------
     # Public streaming interface
@@ -299,7 +340,12 @@ class AgentStreamBridge:
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
             ).model_dump()
+            if self._complexity_info is not None:
+                final_data["complexity"] = self._complexity_info.model_dump()
             yield f"data: {json.dumps(final_data)}\n\n"
+
+            if self._on_complete is not None:
+                self._on_complete(content)
 
             yield "data: [DONE]\n\n"
 
@@ -317,9 +363,26 @@ async def create_agent_stream(
     bus: EventBus,
     model: str,
     request: ChatCompletionRequest,
+    *,
+    trace_store: Any = None,
+    complexity_info: Any = None,
+    model_lock: Any = None,
+    on_complete: Optional[Callable[[str], None]] = None,
 ) -> StreamingResponse:
-    """Create an AgentStreamBridge and return a FastAPI StreamingResponse."""
-    bridge = AgentStreamBridge(agent, bus, model, request)
+    """Create an AgentStreamBridge and return a FastAPI StreamingResponse.
+
+    Keyword arguments are passed straight to :class:`AgentStreamBridge`.
+    """
+    bridge = AgentStreamBridge(
+        agent,
+        bus,
+        model,
+        request,
+        trace_store=trace_store,
+        complexity_info=complexity_info,
+        model_lock=model_lock,
+        on_complete=on_complete,
+    )
     return StreamingResponse(
         bridge.stream(),
         media_type="text/event-stream",
