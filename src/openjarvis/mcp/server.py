@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import IO, Any, Dict, List, Optional
 
 from openjarvis.core.types import ToolCall
 from openjarvis.mcp.protocol import (
     INTERNAL_ERROR,
     INVALID_PARAMS,
     METHOD_NOT_FOUND,
+    PARSE_ERROR,
     MCPRequest,
     MCPResponse,
 )
@@ -201,6 +203,47 @@ class MCPServer:
                 METHOD_NOT_FOUND,
                 f"Unknown method: {request.method}",
             )
+
+    def serve_stdio(
+        self,
+        stdin: Optional[IO[str]] = None,
+        stdout: Optional[IO[str]] = None,
+    ) -> None:
+        """Run the server loop over stdio: one JSON-RPC message per line.
+
+        Blocks until *stdin* hits EOF. A line with no ``id`` is a
+        notification per JSON-RPC 2.0 and gets no reply; malformed JSON
+        gets a parse-error response so the peer isn't left hanging.
+        """
+        import sys
+
+        in_stream = stdin if stdin is not None else sys.stdin
+        out_stream = stdout if stdout is not None else sys.stdout
+
+        for line in in_stream:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                parsed = json.loads(line)
+            except (json.JSONDecodeError, ValueError):
+                response = MCPResponse.error_response(0, PARSE_ERROR, "Parse error")
+                out_stream.write(response.to_json() + "\n")
+                out_stream.flush()
+                continue
+
+            is_notification = "id" not in parsed
+            request = MCPRequest(
+                method=parsed.get("method", ""),
+                params=parsed.get("params", {}) or {},
+                id=parsed.get("id", 0),
+                jsonrpc=parsed.get("jsonrpc", "2.0"),
+            )
+            response = self.handle(request)
+            if is_notification:
+                continue
+            out_stream.write(response.to_json() + "\n")
+            out_stream.flush()
 
     def _handle_initialize(self, req: MCPRequest) -> MCPResponse:
         """Handle the initialize handshake."""
