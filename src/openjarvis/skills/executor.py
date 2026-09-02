@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
@@ -10,8 +11,10 @@ from typing import Any, Callable, Dict, List, Optional, Set
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import ToolCall, ToolResult
 from openjarvis.skills.security import validate_capabilities
-from openjarvis.skills.types import SkillManifest
+from openjarvis.skills.types import SkillManifest, SkillStep
 from openjarvis.tools._stubs import ToolExecutor
+
+LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
@@ -20,10 +23,16 @@ class SkillResult:
     success: bool = True
     step_results: List[ToolResult] = field(default_factory=list)
     context: Dict[str, Any] = field(default_factory=dict)
+    # Model the run escalated to after a step failed, "" when it did not.
+    escalated_to: str = ""
 
 
 # Resolver callback: given a skill name and the current context, returns a SkillResult.
 SkillResolver = Callable[[str, Dict[str, Any]], SkillResult]
+
+# Model binder: bind *model* for the steps that follow, returning whether it
+# took effect. Called with "" to restore whatever was bound before the skill.
+ModelBinder = Callable[[str], bool]
 
 
 class SkillExecutor:
@@ -39,10 +48,17 @@ class SkillExecutor:
         *,
         bus: Optional[EventBus] = None,
         allowed_capabilities: Optional[Set[str]] = None,
+        model_binder: Optional[ModelBinder] = None,
+        model_candidates: Optional[List[str]] = None,
     ) -> None:
         self._tool_executor = tool_executor
         self._bus = bus
         self._skill_resolver: Optional[SkillResolver] = None
+        # Without a binder a manifest's model/escalate_to are inert and a
+        # failed step ends the run, which is the behavior skills always had.
+        self._model_binder: Optional[ModelBinder] = model_binder
+        # The models a ``tier:`` binding may resolve to.
+        self._model_candidates: List[str] = list(model_candidates or [])
         # None means "no capability policy" — every skill runs, matching the
         # behavior before capability enforcement existed. Pass a set (even an
         # empty one) to enforce: skills whose required_capabilities are not a
@@ -94,6 +110,9 @@ class SkillExecutor:
 
         ctx: Dict[str, Any] = dict(initial_context or {})
         all_results: List[ToolResult] = []
+        target = self._skill_model(manifest)
+        bound = bool(target) and self._bind(target)
+        escalated_to = ""
 
         if self._bus:
             self._bus.publish(
@@ -101,43 +120,49 @@ class SkillExecutor:
                 {"skill": manifest.name, "steps": len(manifest.steps)},
             )
 
-        for i, step in enumerate(manifest.steps):
-            step_id = step.tool_name or step.skill_name
+        try:
+            for i, step in enumerate(manifest.steps):
+                step_id = step.tool_name or step.skill_name
 
-            # Render template
-            try:
-                rendered = self._render_template(step.arguments_template, ctx)
-            except Exception as exc:
-                result = ToolResult(
-                    tool_name=step_id,
-                    content=f"Template rendering error: {exc}",
-                    success=False,
-                )
+                # Render template
+                try:
+                    rendered = self._render_template(step.arguments_template, ctx)
+                except Exception as exc:
+                    result = ToolResult(
+                        tool_name=step_id,
+                        content=f"Template rendering error: {exc}",
+                        success=False,
+                    )
+                    all_results.append(result)
+                    break
+
+                result = self._run_step(manifest, step, i, rendered, ctx)
+
+                if not result.success and manifest.escalate_to and not escalated_to:
+                    # One escalation per run: a bigger model gets a single
+                    # retry of the step that failed, then the run ends as before.
+                    if self._bind(manifest.escalate_to):
+                        escalated_to = manifest.escalate_to
+                        bound = True
+                        LOGGER.info(
+                            "Skill %s: step %s failed, retrying on %s",
+                            manifest.name,
+                            step_id,
+                            escalated_to,
+                        )
+                        result = self._run_step(manifest, step, i, rendered, ctx)
+
                 all_results.append(result)
-                break
 
-            if step.skill_name:
-                # Delegate to sub-skill resolver
-                result = self._run_sub_skill(
-                    step.skill_name, rendered, ctx, manifest.name, i
-                )
-            else:
-                # Execute via tool executor
-                tool_call = ToolCall(
-                    id=f"skill_{manifest.name}_{i}",
-                    name=step.tool_name,
-                    arguments=rendered,
-                )
-                result = self._tool_executor.execute(tool_call)
+                if not result.success:
+                    break
 
-            all_results.append(result)
-
-            if not result.success:
-                break
-
-            # Store output in context
-            if step.output_key:
-                ctx[step.output_key] = result.content
+                # Store output in context
+                if step.output_key:
+                    ctx[step.output_key] = result.content
+        finally:
+            if bound:
+                self._bind("")
 
         success = all(r.success for r in all_results)
 
@@ -152,7 +177,46 @@ class SkillExecutor:
             success=success,
             step_results=all_results,
             context=ctx,
+            escalated_to=escalated_to,
         )
+
+    def _skill_model(self, manifest: SkillManifest) -> str:
+        """Resolve the manifest's ``model:``/``tier:`` binding, "" when unbound."""
+        if self._model_binder is None:
+            return ""
+        from openjarvis.learning.routing.candidates import resolve_skill_model
+
+        return resolve_skill_model(manifest, self._model_candidates)
+
+    def _bind(self, model: str) -> bool:
+        """Ask the binder for *model*; no binder means no model binding."""
+        if self._model_binder is None:
+            return False
+        try:
+            return bool(self._model_binder(model))
+        except Exception as exc:
+            LOGGER.warning("Model binder rejected %r: %s", model, exc)
+            return False
+
+    def _run_step(
+        self,
+        manifest: SkillManifest,
+        step: SkillStep,
+        index: int,
+        rendered: str,
+        ctx: Dict[str, Any],
+    ) -> ToolResult:
+        """Run one step, delegating to the sub-skill resolver when it names one."""
+        if step.skill_name:
+            return self._run_sub_skill(
+                step.skill_name, rendered, ctx, manifest.name, index
+            )
+        tool_call = ToolCall(
+            id=f"skill_{manifest.name}_{index}",
+            name=step.tool_name,
+            arguments=rendered,
+        )
+        return self._tool_executor.execute(tool_call)
 
     def _run_sub_skill(
         self,
@@ -216,4 +280,4 @@ class SkillExecutor:
         return re.sub(r"\{(\w+)\}", _replace, template)
 
 
-__all__ = ["SkillExecutor", "SkillResolver", "SkillResult"]
+__all__ = ["ModelBinder", "SkillExecutor", "SkillResolver", "SkillResult"]

@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional
 from openjarvis.core.events import EventBus
 from openjarvis.core.paths import get_config_dir
 from openjarvis.skills.dependency import DependencyCycleError, validate_dependencies
-from openjarvis.skills.executor import SkillExecutor, SkillResult
+from openjarvis.skills.executor import ModelBinder, SkillExecutor, SkillResult
 from openjarvis.skills.loader import discover_skills
 from openjarvis.skills.tool_adapter import SkillTool
 from openjarvis.skills.types import SkillManifest
@@ -41,6 +41,8 @@ class SkillManager:
         self._capability_policy = capability_policy
         self._skills: Dict[str, SkillManifest] = {}
         self._tool_executor: Optional[ToolExecutor] = None
+        self._model_binder: Optional[ModelBinder] = None
+        self._model_candidates: List[str] = []
         if overlay_dir is None:
             # Try to read from config first; fall back to the default
             # ~/.openjarvis/learning/skills/ if config can't be loaded.
@@ -196,7 +198,12 @@ class SkillManager:
             if manifest.disable_model_invocation:
                 continue
             real_executor = executor or _NullToolExecutor()
-            skill_exec = SkillExecutor(real_executor, bus=self._bus)
+            skill_exec = SkillExecutor(
+                real_executor,
+                bus=self._bus,
+                model_binder=self._model_binder,
+                model_candidates=self._model_candidates,
+            )
 
             # Wire sub-skill resolver so nested skill_name steps can delegate back
             skill_exec.set_skill_resolver(self._make_resolver())
@@ -214,6 +221,8 @@ class SkillManager:
             skill_exec = SkillExecutor(
                 self._tool_executor or _NullToolExecutor(),
                 bus=self._bus,
+                model_binder=self._model_binder,
+                model_candidates=self._model_candidates,
             )
             skill_exec.set_skill_resolver(_resolver)
             return skill_exec.run(manifest, initial_context=context)
@@ -385,6 +394,8 @@ class SkillManager:
         executor = SkillExecutor(
             self._tool_executor or _NullToolExecutor(),
             bus=self._bus,
+            model_binder=self._model_binder,
+            model_candidates=self._model_candidates,
         )
         executor.set_skill_resolver(self._make_resolver())
         return executor.run(manifest, initial_context=context)
@@ -396,6 +407,21 @@ class SkillManager:
     def set_tool_executor(self, tool_executor: ToolExecutor) -> None:
         """Attach a :class:`ToolExecutor` for running tool steps in skill pipelines."""
         self._tool_executor = tool_executor
+
+    def set_model_binder(
+        self,
+        binder: Optional[ModelBinder],
+        *,
+        candidates: Optional[List[str]] = None,
+    ) -> None:
+        """Attach the callback that binds a skill's model for its steps.
+
+        *candidates* are the models a manifest's ``tier:`` may resolve to.
+        Applies to executors built after this call — ``get_skill_tools`` builds
+        one per skill, so re-run it when the binder changes.
+        """
+        self._model_binder = binder
+        self._model_candidates = list(candidates or [])
 
     # ------------------------------------------------------------------
     # Lifecycle

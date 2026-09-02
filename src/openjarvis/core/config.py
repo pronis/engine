@@ -642,6 +642,14 @@ class RoutingLearningConfig:
 
     policy: str = "heuristic"  # heuristic | learned
     min_samples: int = 5  # Min traces before trusting learned routing
+    # Off: an agent tick offers its router policy the single model it was
+    # already going to use, so the policy can only ever confirm it. On: the
+    # policy chooses from the candidate list below.
+    enabled: bool = False
+    candidates: List[str] = field(default_factory=list)
+    # Path to `llmfit recommend --json` output; its models feed the candidate
+    # list when `candidates` is empty.
+    candidates_file: str = ""
 
 
 @dataclass(slots=True)

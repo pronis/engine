@@ -50,6 +50,9 @@ FIELD_MAPPING: Dict[str, tuple[str, str]] = {
     "required_capabilities": ("field", "required_capabilities"),
     "user_invocable": ("field", "user_invocable"),
     "disable_model_invocation": ("field", "disable_model_invocation"),
+    "model": ("field", "model"),
+    "tier": ("field", "tier"),
+    "escalate_to": ("field", "escalate_to"),
     "platforms": ("openjarvis_meta", "platforms"),
     "prerequisites": ("openjarvis_meta", "prerequisites"),
 }
@@ -209,6 +212,9 @@ class SkillParser:
             "required_capabilities",
             "user_invocable",
             "disable_model_invocation",
+            "model",
+            "tier",
+            "escalate_to",
         ):
             if key in oj_meta:
                 setattr(manifest, key, oj_meta[key])

@@ -270,6 +270,9 @@ update_interval = 100
 [learning.routing]
 policy = "heuristic"
 # min_samples = 5
+# enabled = false
+# candidates = ["qwen3:8b", "gemma4:31b"]
+# candidates_file = "~/.openjarvis/llmfit.json"
 
 # [learning.intelligence]
 # policy = "none"
@@ -298,6 +301,16 @@ policy = "heuristic"
 |-------|------|---------|-------------|
 | `policy` | string | `"heuristic"` | Router policy for model selection. Available: `heuristic`, `learned` (trace-driven), `sft` (supervised fine-tuning), `grpo` (RL stub). |
 | `min_samples` | int | `5` | Minimum number of traces required before trusting a learned routing decision. |
+| `enabled` | bool | `false` | Off, an agent tick offers its router policy only the model it was already going to use, so the policy can only confirm it. On, the policy chooses from the candidate list, and a skill's `model:`/`tier:` binding takes effect. |
+| `candidates` | list | `[]` | Models the router may choose between. Empty falls back to `candidates_file`, then to every model `[intelligence]` names. |
+| `candidates_file` | string | `""` | Path to `llmfit recommend --json` output; its `models[].name` entries become the candidate list. |
+
+A skill manifest can bind itself to a model with `model = "..."` (an exact key),
+`tier = "small"`/`"large"` (smallest or largest candidate by parameter count), and
+`escalate_to = "..."` — the model a failed step is retried once on. The three
+fields are read from `skill.toml` and from `SKILL.md` frontmatter, and are covered
+by the manifest signature only when set, so manifests written before they existed
+still verify.
 
 **`[learning.intelligence]` — Intelligence learning policy:**
 

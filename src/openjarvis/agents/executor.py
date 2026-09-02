@@ -310,21 +310,42 @@ class AgentExecutor:
         if router_policy_key and self._system:
             try:
                 from openjarvis.core.registry import RouterPolicyRegistry
+                from openjarvis.learning.routing.candidates import candidate_models
                 from openjarvis.learning.routing.router import (
                     build_routing_context,
                 )
 
+                available = candidate_models(
+                    getattr(self._system, "config", None),
+                    current=model,
+                )
                 policy = RouterPolicyRegistry.create(
                     router_policy_key,
-                    available_models=[model],
+                    available_models=available,
                 )
                 instruction = config.get("instruction", "")
                 ctx = build_routing_context(instruction)
                 selected = policy.select_model(ctx)
+                logger.info(
+                    "Agent %s: router %s chose %s from %d candidate(s) %s",
+                    agent["name"],
+                    router_policy_key,
+                    selected or model,
+                    len(available),
+                    available,
+                )
                 if selected:
                     model = selected
-            except Exception:
-                pass  # Fall back to configured model
+            except Exception as exc:
+                # A router that cannot answer must not end the tick — but the
+                # silence here hid every misconfigured policy key until now.
+                logger.warning(
+                    "Agent %s: router %s failed, keeping model %s: %s",
+                    agent["name"],
+                    router_policy_key,
+                    model,
+                    exc,
+                )
 
         mcp_tools: list[Any] = []
         mcp_clients: list[Any] = []

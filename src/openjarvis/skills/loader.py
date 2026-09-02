@@ -103,6 +103,9 @@ def load_skill(
         depends=skill_data.get("depends", []),
         user_invocable=skill_data.get("user_invocable", True),
         disable_model_invocation=skill_data.get("disable_model_invocation", False),
+        model=skill_data.get("model", ""),
+        tier=skill_data.get("tier", ""),
+        escalate_to=skill_data.get("escalate_to", ""),
     )
 
     # Verify signature if requested
@@ -199,6 +202,9 @@ def load_skill_markdown(path: str | Path) -> SkillManifest:
                 frontmatter.get("disable_model_invocation", False)
             ),
             markdown_content=markdown_content,
+            model=str(frontmatter.get("model", "") or ""),
+            tier=str(frontmatter.get("tier", "") or ""),
+            escalate_to=str(frontmatter.get("escalate_to", "") or ""),
         )
 
 
@@ -242,6 +248,9 @@ def load_skill_directory(path: str | Path) -> SkillManifest:
                 user_invocable=manifest.user_invocable,
                 disable_model_invocation=manifest.disable_model_invocation,
                 markdown_content=md_manifest.markdown_content,
+                model=manifest.model,
+                tier=manifest.tier,
+                escalate_to=manifest.escalate_to,
             )
     else:
         # Only markdown present

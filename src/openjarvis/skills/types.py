@@ -33,6 +33,11 @@ class SkillManifest:
     user_invocable: bool = True
     disable_model_invocation: bool = False
     markdown_content: str = ""  # loaded from SKILL.md
+    # Model binding. ``model`` names one outright; ``tier`` picks by size from
+    # the router's candidates; ``escalate_to`` is retried once after a step fails.
+    model: str = ""
+    tier: str = ""
+    escalate_to: str = ""
 
     def manifest_bytes(self) -> bytes:
         """Serialize the manifest (excluding signature) for signing/verification."""
@@ -56,6 +61,12 @@ class SkillManifest:
             "tags": self.tags,
             "depends": self.depends,
         }
+        # Only signed when used, so a manifest written before the model
+        # binding existed still verifies against its stored signature.
+        for key in ("model", "tier", "escalate_to"):
+            value = getattr(self, key)
+            if value:
+                data[key] = value
         return json.dumps(data, sort_keys=True).encode()
 
 
