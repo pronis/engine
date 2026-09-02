@@ -4,7 +4,7 @@
 set -eu
 unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
-FLOOR=8376   # 2026-09-02: 8349 + 27 router-candidate/skill-binding tests; raise it when tests are added
+FLOOR=8377   # 2026-09-02: 8376 + 1 jarvis-mcp-serve stdio handshake test; raise it when tests are added
 .venv/bin/ruff check src/ tests/
 out="$(.venv/bin/pytest tests/ -n auto -q -p no:cacheprovider -m "not live and not cloud and not hub" \
   --deselect tests/server/test_connectors_router.py::test_connect_news_rss_requires_and_persists_feeds 2>&1 | tail -3)"
