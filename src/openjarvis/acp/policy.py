@@ -11,10 +11,12 @@ command classes the approval policy already uses::
 and the bars in ``[security.approval_policy]`` — one table, no second
 escalation rule — name the highest class each execution context approves
 without asking. ``execute`` is classified from ``rawInput.command`` when the
-agent sends one, so ``ls`` is a read and ``rm -rf`` is destructive. The class
-also picks the tier the parked action carries, which is what decides whether
-an approval may be remembered at all: ``low`` asks once, ``high`` never
-auto-remembers.
+agent sends one, so ``ls`` is a read and ``rm -rf`` is destructive; an agent
+that sends a command under some other kind — or, like ``claude-code-acp``,
+under no kind at all — gets whichever of the two classes is stricter. The
+class also picks the tier the parked action carries, which is what decides
+whether an approval may be remembered at all: ``low`` asks once, ``high``
+never auto-remembers.
 
 Everything auto-approved here is still answered ``allow_once``: the store
 stays the only place a rule is written.
@@ -28,6 +30,7 @@ from typing import Any, Dict, Mapping, Optional
 
 from openjarvis.security.approval_policy import (
     AUTONOMOUS,
+    CLASSES,
     CONTEXTS,
     DESTRUCTIVE,
     INSTALL,
@@ -37,6 +40,7 @@ from openjarvis.security.approval_policy import (
     WRITE,
     auto_approved,
     classify_command,
+    rank,
 )
 from openjarvis.tools.approval_store import (
     TIER_HIGH,
@@ -76,19 +80,24 @@ def classify_request(
 ) -> str:
     """Class of one ``session/request_permission``.
 
-    An ``execute`` kind is judged by the command the agent proposes; without
-    one it stays at its mapped class.
+    An ``execute`` kind is judged by the command the agent proposes; any other
+    kind carrying one takes the stricter of the two classes. Without a command
+    the request stays at its mapped class.
     """
     tool_call = params.get("toolCall") or {}
     kind = str(tool_call.get("kind") or "other")
     cls = kinds.get(kind, KIND_CLASSES.get(kind, WRITE))
-    if kind != "execute":
-        return cls
     raw = tool_call.get("rawInput")
     command = raw.get("command") if isinstance(raw, Mapping) else None
     if not isinstance(command, str) or not command.strip():
         return cls
-    return classify_command(command)
+    from_command = classify_command(command)
+    if kind == "execute":
+        return from_command
+    # claude-code-acp sends no `kind` at all on a permission request, so the
+    # command is the only thing that tells an `rm -rf` from an `ls`; a kind
+    # that disagrees with it never lowers the class.
+    return CLASSES[max(rank(cls), rank(from_command))]
 
 
 def tier_for(cls: str) -> str:

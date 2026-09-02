@@ -121,6 +121,11 @@ recorded in `permission_memory`, never inside the agent.
 command = "omp"
 args = ["acp"]
 
+[acp.agents.claude]
+command = "claude-code-acp"
+# Claude Code refuses to start inside another Claude Code session.
+env = { CLAUDECODE = "" }
+
 [acp.permissions]
 # Off: every request parks at tier `high`.
 enabled = true
@@ -144,6 +149,47 @@ may be remembered after one approval while a `delete` asks every time.
 | `fetch` | network | medium |
 | `execute` | from the command (`ls` reads, `rm -rf` destroys) | that class's tier |
 | `delete` | destructive | high |
+
+An agent that sends a command under some other kind — or under no kind at all
+— is classified by whichever of the two is stricter, so a `rm` never arrives
+as a plain write.
+
+### Dialects
+
+Both agents speak protocol 1 and the same client drives them, but what they put
+on the wire differs. Verified 2026-09-02 by handshaking each one.
+
+| | `omp acp` (oh-my-pi 17.3.5) | `claude-code-acp` (0.16.2) |
+|---|---|---|
+| `agentInfo.name` | `oh-my-pi` | `@zed-industries/claude-code-acp` |
+| `authMethods` | `agent` — the provider keys already under `~/.omp` | `claude-login` — "Run `claude /login`" |
+| MCP transports | http and sse | http and sse |
+| `sessionCapabilities` | list, fork, resume, close | list, fork, resume |
+| `session/new` result | `sessionId` (needs a configured provider to open one) | `sessionId`, the model list, and the permission modes `default` / `acceptEdits` / `plan` / `dontAsk` / `bypassPermissions` |
+| Extra `session/update` kinds | not observed (no session opened here) | `available_commands_update`, `current_mode_update`, `agent_thought_chunk`, `plan` |
+
+Two `claude-code-acp` habits contradict what the schema suggests, and the
+client is built for both:
+
+- **A permission request carries no `kind`.** Its `toolCall` is only
+  `toolCallId`, `title` and `rawInput`, so the kind table above sees `other`
+  and the command in `rawInput` is the one thing that separates an `rm` from
+  an `ls`. That is why a command found under a non-`execute` kind raises the
+  class rather than being ignored.
+- **`allow_always` is offered first.** The client picks the `allow_once`
+  option whatever the order, and never `allow_always`: the remembered rule
+  belongs to the store.
+
+`session/prompt` comes back with a `stopReason` and nothing else — no `usage`
+— so a turn's token cost is not visible to the client.
+
+`claude-code-acp` also settles most calls itself — its own permission layer
+reads the user `settings.json` and the session mode — so only what it cannot
+settle ever reaches ACP. Its environment needs `CLAUDECODE` empty or unset
+(the Claude Code CLI refuses to start inside another session), and its
+`CLAUDE_CONFIG_DIR` — `~/.claude` unless set — must be writable: the Agent SDK
+appends to `<config>/debug/`, and an `ENOENT` there kills the adapter
+mid-session.
 
 ---
 
