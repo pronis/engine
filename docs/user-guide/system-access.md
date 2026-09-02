@@ -191,6 +191,21 @@ settle ever reaches ACP. Its environment needs `CLAUDECODE` empty or unset
 appends to `<config>/debug/`, and an `ENOENT` there kills the adapter
 mid-session.
 
+**DeepSeek Harness (`dsh`) has no dialect entry above — checked
+2026-09-02, blocked before a handshake.** `dsh`'s own `acp` profile composes
+(`dsh plugin --profile acp add @deepseek-ai/dsh-acp`) but never answers
+`initialize`: `@deepseek-ai/dsh-acp`'s package.json carries no `dsh.bundle`,
+so the plugin installer adds it as a plain dependency rather than a profile
+layer, and nothing in the composed tree ever starts it — a JSON-RPC
+`initialize` line on stdin gets no reply and no stderr. The package meant to
+run it as a bin, `@deepseek-ai/dsh-acp-demo`, cannot be installed at all: its
+published `0.0.1-rc.1` manifest depends on `@deepseek-ai/dsh-workspace-context`
+and, once that name is aliased to the package it likely meant
+(`@deepseek-ai/dsh-workspace`), on `@deepseek-ai/dsh-paths` — both a bare
+`404` from `registry.npmjs.org` directly, not a sandbox artifact. See
+`tests/acp/test_dsh_harness.py`, which stays skipped until a working `dsh`
+ACP command exists to record the real dialect against.
+
 ---
 
 ## macOS: Full Disk Access
