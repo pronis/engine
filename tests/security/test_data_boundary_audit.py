@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 
 import pytest
@@ -302,6 +303,88 @@ def test_connector_json_basename_redacted_by_default(tmp_path):
     assert "alice-personal-gmail" not in str(redacted)
     assert "secret-value" not in str(shown)
     assert token_file.name in str(shown)
+
+
+def test_connector_credential_evidence_documents_storage_and_rotation(tmp_path):
+    config = _low_noise_config()
+    connector_dir = tmp_path / "connectors"
+    connector_dir.mkdir()
+    token_file = connector_dir / "google.json"
+    token_file.write_text('{"refresh_token":"secret-value"}', encoding="utf-8")
+    if os.name != "nt":
+        token_file.chmod(0o600)
+
+    report = build_data_boundary_report(config, tmp_path)
+
+    digest = hashlib.sha256(token_file.name.encode("utf-8")).hexdigest()[:8]
+    findings = {finding.id: finding for finding in report.findings}
+    evidence = findings[f"connector-token-{digest}"].evidence
+    assert "0o600" in evidence
+    assert "not encrypted at rest" in evidence
+    assert "not in the OS keyring" in evidence
+    assert "revocation is unknown" in evidence
+    assert f"connector-token-permissions-{digest}" not in findings
+    assert "secret-value" not in str(report.to_dict(show_paths=True))
+
+
+def test_connector_credential_wrong_mode_warns(tmp_path):
+    if os.name == "nt":
+        pytest.skip("Unix permission bits are not checked on Windows")
+
+    config = _low_noise_config()
+    connector_dir = tmp_path / "connectors"
+    connector_dir.mkdir()
+    token_file = connector_dir / "slack.json"
+    token_file.write_text('{"token":"xoxb-secret"}', encoding="utf-8")
+    token_file.chmod(0o644)
+
+    report = build_data_boundary_report(config, tmp_path)
+    payload = report.to_dict(show_paths=True)
+
+    digest = hashlib.sha256(token_file.name.encode("utf-8")).hexdigest()[:8]
+    findings = {finding.id: finding for finding in report.findings}
+    permission_finding = findings[f"connector-token-permissions-{digest}"]
+    assert permission_finding.status == "warn"
+    assert "group/other access is present" in permission_finding.evidence
+    assert "slack.json" not in str(report.to_dict())
+    assert "xoxb-secret" not in str(payload)
+
+
+def test_fake_home_with_multiple_wrong_mode_connector_credentials(tmp_path):
+    """A temp home with several fake connector credential files at bad modes.
+
+    Each bad-mode file gets its own permissions finding, none leak a filename
+    or credential value through the default (redacted) report.
+    """
+    if os.name == "nt":
+        pytest.skip("Unix permission bits are not checked on Windows")
+
+    config = _low_noise_config()
+    connector_dir = tmp_path / "connectors"
+    connector_dir.mkdir()
+    fake_creds = {
+        "google.json": '{"refresh_token":"fake-google-refresh"}',
+        "notion.json": '{"token":"fake-notion-token"}',
+        "dropbox.json": '{"access_token":"fake-dropbox-token"}',
+    }
+    for name, contents in fake_creds.items():
+        credential_file = connector_dir / name
+        credential_file.write_text(contents, encoding="utf-8")
+        credential_file.chmod(0o644)
+
+    report = build_data_boundary_report(config, tmp_path)
+    redacted = str(report.to_dict())
+
+    permission_findings = [
+        finding
+        for finding in report.findings
+        if finding.id.startswith("connector-token-permissions-")
+    ]
+    assert len(permission_findings) == len(fake_creds)
+    assert {finding.status for finding in permission_findings} == {"warn"}
+    for name, contents in fake_creds.items():
+        assert name not in redacted
+        assert contents.split('"')[-2] not in redacted
 
 
 def test_spec_search_cloud_teacher_is_fail_only_when_enabled(tmp_path):

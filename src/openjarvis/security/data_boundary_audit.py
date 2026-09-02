@@ -4,6 +4,22 @@ The report builder intentionally limits itself to configuration values,
 environment-key presence, and file existence. It never reads private user
 content from connector credential files, memory files, trace databases, logs, or
 other local runtime stores.
+
+Every connector credential this tree can hold lands as a JSON file under
+``connectors/*.json`` (``connectors.oauth.save_tokens`` /
+``security.file_utils.secure_write_json``), the tool/channel credential store
+at ``credentials.toml`` (``core.credentials``), or the vault key at
+``.vault_key`` — all owner-only files (0o600) on the local filesystem, none
+encrypted at rest, none in the OS keyring. Rotation, where it exists, is an
+automatic access-token refresh against a stored ``refresh_token``
+(``connectors.oauth``/``connectors.google_auth``); provider-side revocation is
+unknown — this codebase does not call a revoke endpoint, ``disconnect()``
+only deletes the local file.
+
+Upgrade path (not built here): NanoClaw's OneCLI pattern injects real
+credentials at a proxy so the agent process only ever holds placeholders, and
+a spawn aborts if the credential vault is down — stronger than the file-mode
+and location auditing this module does.
 """
 
 from __future__ import annotations
@@ -1152,14 +1168,37 @@ def _audit_connector_credentials(root: Path, builder: _FindingBuilder) -> None:
             status="info",
             title="Connector credential file is present",
             potential_data_path="connector OAuth/API credentials -> local file",
-            evidence="credential file exists under connectors/*.json",
+            evidence=(
+                "credential file exists under connectors/*.json; stored as "
+                "plain JSON (secure_write_json, 0o600), not encrypted at rest, "
+                "not in the OS keyring; rotation is an automatic access-token "
+                "refresh against a stored refresh_token where the provider "
+                "returned one; provider-side revocation is unknown -- "
+                "disconnect() only deletes this local file"
+            ),
             recommendation=(
                 "This audit did not read the file contents. Use --show-paths for "
-                "local debugging, and review account scopes and token rotation."
+                "local debugging, and review account scopes and token rotation "
+                "with the provider directly."
             ),
             location="connectors/<redacted>.json",
             absolute_location=str(path),
         )
+        permission_note = _permission_note(path)
+        if permission_note:
+            builder.add(
+                finding_id=f"connector-token-permissions-{digest}",
+                status="warn",
+                title="Connector credential file permissions need review",
+                potential_data_path="connector OAuth/API credentials -> local file",
+                evidence=permission_note,
+                recommendation=(
+                    "Restrict this credential file to the current user (0o600) "
+                    "before storing provider tokens."
+                ),
+                location="connectors/<redacted>.json",
+                absolute_location=str(path),
+            )
 
 
 def _audit_environment_credentials(
