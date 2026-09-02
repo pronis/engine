@@ -14,9 +14,12 @@ from openjarvis.cli.doctor_cmd import (
     _check_config_exists,
     _check_default_model,
     _check_nodejs,
+    _check_plugins,
     _check_python_version,
     _check_speech_backend,
 )
+from openjarvis.core.config import JarvisConfig
+from openjarvis.system.plugins import reset_plugins
 
 
 class TestDoctorHelp:
@@ -193,6 +196,40 @@ class TestCheckSpeechBackend:
         assert result.status == "warn"
         assert result.details is not None
         assert "uv sync --extra desktop" in result.details
+
+
+class TestCheckPlugins:
+    def test_no_plugins_configured_adds_no_row(self) -> None:
+        config = JarvisConfig()
+        with patch("openjarvis.cli.doctor_cmd.load_config", return_value=config):
+            assert _check_plugins() == []
+
+    def test_loaded_modules_are_listed(self) -> None:
+        config = JarvisConfig()
+        config.plugins.modules = ["json", "textwrap"]
+        reset_plugins()
+        try:
+            with patch("openjarvis.cli.doctor_cmd.load_config", return_value=config):
+                (result,) = _check_plugins()
+        finally:
+            reset_plugins()
+        assert result.status == "ok"
+        assert "2/2 loaded" in result.message
+        assert "json" in result.message and "textwrap" in result.message
+
+    def test_missing_module_is_a_warning_naming_it(self) -> None:
+        config = JarvisConfig()
+        config.plugins.modules = ["json", "openjarvis_no_such_plugin"]
+        reset_plugins()
+        try:
+            with patch("openjarvis.cli.doctor_cmd.load_config", return_value=config):
+                (result,) = _check_plugins()
+        finally:
+            reset_plugins()
+        assert result.status == "warn"
+        assert "1/2 loaded" in result.message
+        assert result.details is not None
+        assert "openjarvis_no_such_plugin" in result.details
 
 
 class TestCheckNodejs:

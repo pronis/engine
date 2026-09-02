@@ -10,6 +10,7 @@ from openjarvis.core.events import EventBus, get_event_bus
 from openjarvis.core.paths import get_config_dir
 from openjarvis.engine._stubs import InferenceEngine
 from openjarvis.system.core import JarvisSystem
+from openjarvis.system.plugins import load_plugins
 from openjarvis.tools._stubs import BaseTool, ToolExecutor
 
 logger = logging.getLogger(__name__)
@@ -153,6 +154,10 @@ class SystemBuilder:
         """Build one system using fresh, build-local MCP discovery state."""
         config = self._config
         bus = self._bus or get_event_bus()
+
+        # Before any registry lookup: an external channel / memory backend /
+        # tool only exists once its module has been imported.
+        load_plugins(config.plugins.modules)
 
         engine, engine_key = self._resolve_engine(config)
         model = self._resolve_model(config, engine)

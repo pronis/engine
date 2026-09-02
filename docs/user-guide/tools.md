@@ -552,6 +552,17 @@ After registration, use the tool with an agent:
 jarvis ask --agent orchestrator --tools my_tool "Process this data"
 ```
 
+A tool defined outside the `openjarvis` package is only registered once its
+module is imported. Name that module under `[plugins]` in `~/.openjarvis/config.toml`:
+
+```toml
+[plugins]
+modules = ["my_package.tools"]
+```
+
+`jarvis doctor` lists the plugin modules loaded, and warns about any that failed
+to import.
+
 ---
 
 ## Using Tools with Agents
