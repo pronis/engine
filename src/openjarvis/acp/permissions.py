@@ -13,6 +13,11 @@ Permission keys, checked coarse then fine::
     acp_tool_call:<kind>:<title>    e.g. acp_tool_call:execute:Run `ls`
 
 ``POST /v1/approvals/{id}/approve {"always": true}`` remembers the fine key.
+
+With an :class:`~openjarvis.acp.policy.ACPPermissionPolicy` the tier the
+request parks at follows its class, and a class at or under the context's bar
+is answered ``allow_once`` without parking at all; without one every request
+parks at ``high``, which is patch #8's behaviour unchanged.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import threading
 import time
 from typing import Any, Dict, List, Optional
 
+from openjarvis.acp.policy import ACPPermissionPolicy
 from openjarvis.tools.approval_store import (
     DECISION_ALWAYS_APPROVE,
     DECISION_ALWAYS_DENY,
@@ -65,10 +71,12 @@ class PermissionBridge:
         *,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
         poll_interval: float = 0.5,
+        policy: Optional[ACPPermissionPolicy] = None,
     ) -> None:
         self._store = store
         self._timeout = max(0.0, float(timeout))
         self._poll = max(0.01, float(poll_interval))
+        self._policy = policy
 
     @property
     def store(self) -> ApprovalStore:
@@ -83,6 +91,14 @@ class PermissionBridge:
         title = tool_call.get("title") or str(tool_call.get("toolCallId", ""))
         coarse_key = f"{ACTION_TYPE}:{kind}"
         fine_key = f"{coarse_key}:{title}"
+        tier = TIER_HIGH
+        if self._policy is not None:
+            if self._policy.auto_allow(params):
+                logger.info("ACP %r auto-approved: %s under the %s bar",
+                            title, self._policy.classify(params),
+                            self._policy.context)
+                return select_option(options, True)
+            tier = self._policy.tier(params)
 
         for key in (coarse_key, fine_key):
             rule = self._store.get_permission(key)
@@ -99,6 +115,7 @@ class PermissionBridge:
                 "tool_call_id": tool_call.get("toolCallId"),
                 "kind": kind,
                 "title": title,
+                "class": self._policy.classify(params) if self._policy else None,
                 "raw_input": tool_call.get("rawInput"),
                 "options": [
                     {k: o.get(k) for k in ("optionId", "name", "kind")}
@@ -106,7 +123,7 @@ class PermissionBridge:
                 ],
             },
             permission_key=fine_key,
-            tier=TIER_HIGH,
+            tier=tier,
             ttl_hours=max(1, math.ceil(self._timeout / 3600)),
         )
         deadline = time.monotonic() + self._timeout

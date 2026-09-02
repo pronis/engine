@@ -3,6 +3,7 @@
 ``hello``  → two agent_message_chunks, end_turn.
 ``tool``   → tool_call, session/request_permission, then a tool_call_update
              and a chunk echoing the chosen optionId (or ``cancelled``).
+``rm``     → the same, with a ``delete``-kind tool call.
 ``fs``     → asks the client for fs/read_text_file and echoes the error code.
 Anything else → refusal.
 """
@@ -67,16 +68,19 @@ def _prompt(request_id, params: dict) -> None:
         _chunk(session_id, "world")
         _reply(request_id, {"stopReason": "end_turn"})
         return
-    if text == "tool":
+    if text in ("tool", "rm"):
+        kind = "execute" if text == "tool" else "delete"
+        title = "Run `ls`" if text == "tool" else "Delete build/"
+        raw = {"command": "ls"} if text == "tool" else {"path": "build/"}
         _update(session_id, {
             "sessionUpdate": "tool_call", "toolCallId": "call-1",
-            "title": "Run `ls`", "kind": "execute", "status": "pending",
-            "rawInput": {"command": "ls"},
+            "title": title, "kind": kind, "status": "pending",
+            "rawInput": raw,
         })
         answer = _ask("session/request_permission", {
             "sessionId": session_id,
-            "toolCall": {"toolCallId": "call-1", "title": "Run `ls`",
-                         "kind": "execute", "rawInput": {"command": "ls"}},
+            "toolCall": {"toolCallId": "call-1", "title": title,
+                         "kind": kind, "rawInput": raw},
             "options": [
                 {"optionId": "allow", "name": "Allow", "kind": "allow_once"},
                 {"optionId": "always", "name": "Always", "kind": "allow_always"},
