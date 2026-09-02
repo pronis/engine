@@ -306,6 +306,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 trace_store=getattr(request.app.state, "trace_store", None),
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
+                app_config=config,
             )
         return await _handle_stream(
             engine,
@@ -680,6 +681,7 @@ async def _handle_agent_stream(
     trace_store=None,
     bus=None,
     memory_service=None,
+    app_config=None,
 ):
     """Run the configured agent and return its result as an SSE response.
 
@@ -691,6 +693,13 @@ async def _handle_agent_stream(
 
     Requests that explicitly supply OpenAI ``tools`` continue to use
     ``_handle_stream_tools`` so their raw tool-call deltas are preserved.
+
+    With ``server.stream_events`` on (default off), the turn is handed to
+    ``stream_bridge.create_agent_stream`` instead: the client then receives
+    the named lifecycle events (``agent_turn_start``, ``inference_start`` /
+    ``inference_end``, ``tool_call_start`` / ``tool_call_end``) as they
+    happen, interleaved with the content chunks, rather than one content
+    chunk after the whole turn has finished.
     """
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
     query_text = ""
@@ -698,6 +707,30 @@ async def _handle_agent_stream(
         if message.role == "user" and message.content:
             query_text = message.content
             break
+
+    server_cfg = getattr(app_config, "server", None)
+    if bus is not None and getattr(server_cfg, "stream_events", False):
+        from openjarvis.server.stream_bridge import create_agent_stream
+
+        def _on_complete(content: str) -> None:
+            _record_completed_exchange(
+                memory_service,
+                query_text,
+                content,
+                bus=bus,
+                source="server.chat.stream",
+            )
+
+        return await create_agent_stream(
+            agent,
+            bus,
+            model,
+            req,
+            trace_store=trace_store,
+            complexity_info=complexity_info,
+            model_lock=_get_agent_model_lock(agent),
+            on_complete=_on_complete,
+        )
 
     async def generate():
         first_chunk = ChatCompletionChunk(
