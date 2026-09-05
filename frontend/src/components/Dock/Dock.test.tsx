@@ -20,6 +20,10 @@ const storeState: Record<string, unknown> = {
   recordApprovalDecision: vi.fn(),
   approvalHistory: [],
   streamState: { isStreaming: false },
+  notifications: [],
+  unreadCount: 0,
+  markRead: vi.fn(),
+  activity: [],
 };
 vi.mock('../../lib/store', () => ({
   useAppStore: (selector: (s: Record<string, unknown>) => unknown) => selector(storeState),
@@ -29,6 +33,8 @@ import { SystemTab } from './SystemTab';
 import { ApprovalsTab } from './ApprovalsTab';
 import { ApprovalsTab as CockpitApprovalsTab } from '../Cockpit/ApprovalsTab';
 import { StatusRibbon } from '../StatusRibbon';
+import { NowTab } from './NowTab';
+import type { Notification } from '../../lib/notifications';
 
 const render = (el: React.ReactElement) => renderToStaticMarkup(<MemoryRouter>{el}</MemoryRouter>);
 
@@ -148,5 +154,42 @@ describe('ribbon approvals count', () => {
     expect(html).not.toContain('data-approvals-count');
     expect(html).toContain('data-source-chip="approvals"');
     expect(html).toContain('Failed: 503');
+  });
+});
+
+const note = (id: string, read = false): Notification => ({ id, level: 'error', title: `${id} is offline`, body: 'unreachable', ts: 1700000000000, read, action: { label: 'Fix', to: '/settings' } });
+
+describe('notifications', () => {
+  it('ribbon: the unread badge count matches the store and is absent at zero', () => {
+    statuses.clear();
+    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    storeState.unreadCount = 0;
+    expect(render(<StatusRibbon />)).not.toContain('data-notifications-unread');
+    storeState.unreadCount = 3;
+    const html = render(<StatusRibbon />);
+    expect(html).toContain('data-notifications-unread');
+    expect(html).toContain('>3<');
+  });
+
+  it('dock Now: the section above the live slice, unread bold, read dimmed, with the action', () => {
+    setSource('agents-ws', { state: 'offline', label: 'Agent event stream', detail: 'WebSocket failed' });
+    storeState.notifications = [note('source:api:offline:1'), note('source:speech:offline:1', true)];
+    storeState.unreadCount = 1;
+    const html = render(<NowTab />);
+    expect(html.indexOf('data-notifications')).toBeLessThan(html.indexOf('data-surface="agents-ws"'));
+    expect(html).toContain('1 unread');
+    expect(html).toContain('data-notifications-read-all');
+    expect(html).toContain('data-notification="source:api:offline:1" data-level="error" data-read="false"');
+    expect(html).toContain('data-notification="source:speech:offline:1" data-level="error" data-read="true"');
+    expect(html).toContain('href="/settings"');
+    expect(html).toContain('data-source-chip="agents-ws"');
+  });
+
+  it('dock Now: empty feed is a sentence, not nothing', () => {
+    storeState.notifications = [];
+    storeState.unreadCount = 0;
+    const html = render(<NowTab />);
+    expect(html).toContain('Nothing yet. A pending approval');
+    expect(html).not.toContain('data-notifications-read-all');
   });
 });

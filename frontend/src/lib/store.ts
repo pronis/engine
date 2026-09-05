@@ -19,6 +19,8 @@ import type { ManagedAgent, PendingApproval } from './api';
 import { appendActivity, toActivityRow } from './activity';
 import type { ActivityInput, ActivityRow } from './activity';
 import { isEmbedOnlyModel } from './model-capabilities';
+import { appendNotification, toNotification, unreadCount } from './notifications';
+import type { Notification, NotificationInput } from './notifications';
 import { serializeToolCallArguments } from './tool-call';
 
 export interface CachedConnector {
@@ -285,6 +287,13 @@ interface AppState {
   pushActivity: (input: ActivityInput) => void;
   addLogEntry: (entry: LogEntry) => void;
   clearActivity: () => void;
+
+  // Notifications — newest first, one per id, capped; `unreadCount` follows the read flags
+  notifications: Notification[];
+  unreadCount: number;
+  pushNotification: (input: NotificationInput) => void;
+  /** one id, or every notification when called without one */
+  markRead: (id?: string) => void;
 
   // Model loading
   modelLoading: boolean;
@@ -623,12 +632,30 @@ export const useAppStore = create<AppState>((set, get) => {
 
     // ── Activity ────────────────────────────────────────────────────
     activity: [],
-    pushActivity: (input) => set((s) => {
-      const row = toActivityRow(input, s.activity);
-      return row ? { activity: appendActivity(s.activity, row) } : {};
-    }),
+    pushActivity: (input) => {
+      set((s) => {
+        const row = toActivityRow(input, s.activity);
+        return row ? { activity: appendActivity(s.activity, row) } : {};
+      });
+      // the one agent socket feeds both: a finished run is a row and a notification
+      if (input.source === 'agent') get().pushNotification({ source: 'run', event: input.event });
+    },
     addLogEntry: (entry) => get().pushActivity({ source: 'log', entry, id: generateId() }),
     clearActivity: () => set({ activity: [] }),
+
+    // ── Notifications ───────────────────────────────────────────────
+    notifications: [],
+    unreadCount: 0,
+    pushNotification: (input) => set((s) => {
+      const n = toNotification(input);
+      if (!n) return {};
+      const notifications = appendNotification(s.notifications, n);
+      return notifications === s.notifications ? {} : { notifications, unreadCount: unreadCount(notifications) };
+    }),
+    markRead: (id) => set((s) => {
+      const notifications = s.notifications.map((n) => (n.read || (id && n.id !== id) ? n : { ...n, read: true }));
+      return { notifications, unreadCount: unreadCount(notifications) };
+    }),
 
     // ── Model loading ───────────────────────────────────────────────
     modelLoading: false,

@@ -118,6 +118,15 @@ class Cdp {
       dockBodies[tab] = body.state;
     }
     if (await cdp.eval(`!!document.querySelector('[data-approvals-count]')`)) return fail('ribbon shows an approvals count while the approvals source is down');
+    // Notifications: the app's own api-offline entry is in the feed, unread, and the ribbon badge counts it.
+    await cdp.eval(`document.querySelector('[data-dock-tab="now"]').click()`);
+    await sleep(300);
+    const feed = await cdp.eval(`(() => { const n = document.querySelector('[data-dock-body] [data-notifications] [data-notification^="source:api:offline:"]'); return n ? { read: n.getAttribute('data-read'), text: n.textContent.trim() } : null; })()`);
+    if (!feed) return fail('no api-offline notification in the dock Now feed with the backend down');
+    const badge = await cdp.eval(`document.querySelector('[data-ribbon] [data-notifications-unread]')?.textContent.trim() || ''`);
+    if (!badge || badge === '0') return fail(`ribbon carries no unread notifications badge (got ${JSON.stringify(badge)})`);
+    const unreadFeed = await cdp.eval(`document.querySelector('[data-notifications]')?.getAttribute('data-unread')`);
+    if (unreadFeed !== badge) return fail(`ribbon badge ${badge} does not match the feed's unread count ${unreadFeed}`);
     const approvalsChip = await cdp.eval(`!!document.querySelector('[data-source-chip="approvals"]')`);
     if (!approvalsChip) return fail('ribbon carries no approvals chip with the backend down');
     // The avatar: both orbs in the DOM, grey offline with no backend, and a real click on the ribbon one opens the cockpit.
@@ -197,7 +206,7 @@ class Cdp {
     fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
     const chatBytes = fs.statSync(chatPath).size;
     if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
-    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();

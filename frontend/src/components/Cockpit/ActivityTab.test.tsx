@@ -11,7 +11,7 @@ vi.mock('../../lib/sources', async (importOriginal) => ({
   useSourceRegistry: () => [...statuses.values()],
 }));
 
-const storeState: Record<string, unknown> = { activity: [], clearActivity: vi.fn() };
+const storeState: Record<string, unknown> = { activity: [], clearActivity: vi.fn(), notifications: [], unreadCount: 0, markRead: vi.fn() };
 vi.mock('../../lib/store', () => ({
   useAppStore: (selector: (s: Record<string, unknown>) => unknown) => selector(storeState),
 }));
