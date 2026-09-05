@@ -227,6 +227,12 @@ interface AppState {
   deepResearch: boolean;
   setDeepResearch: (on: boolean) => void;
 
+  // Composer draft — store-backed so a finished transcription can land in it
+  // as editable text without anything sending it
+  composerDraft: string;
+  setComposerDraft: (text: string | ((prev: string) => string)) => void;
+  acceptTranscript: (text: string) => void;
+
   // Actions: models & server
   setModels: (models: ModelInfo[]) => void;
   setModelsLoading: (loading: boolean) => void;
@@ -504,6 +510,16 @@ export const useAppStore = create<AppState>((set, get) => {
     // ── Deep Research ─────────────────────────────────────────────
     deepResearch: false,
     setDeepResearch: (on: boolean) => set({ deepResearch: on }),
+
+    // ── Composer draft ────────────────────────────────────────────
+    composerDraft: '',
+    setComposerDraft: (text) =>
+      set((s) => ({ composerDraft: typeof text === 'function' ? text(s.composerDraft) : text })),
+    acceptTranscript: (text) => {
+      const t = text.trim();
+      if (!t) return;
+      set((s) => ({ composerDraft: s.composerDraft ? `${s.composerDraft} ${t}` : t }));
+    },
 
     // ── Models & server ────────────────────────────────────────────
 
