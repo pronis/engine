@@ -187,6 +187,53 @@ class Cdp {
       if (!custom.chip) return fail('corrupt ui.json raised no ui-config chip on the ribbon');
       layout = `corrupt -> baseline DOM unchanged, chip ${JSON.stringify(custom.chip)}`;
     }
+    // Settings → Interface: both files shown as held; a bad paste names its path, not a stack; a valid paste
+    // reshapes the dock with no reload; reset restores the DOM the file gave — the baseline exactly when the file is corrupt.
+    await cdp.goto(`http://127.0.0.1:${port}/settings`);
+    await cdp.eval(`window.__ojSameDocument = 1`);
+    const dockNow = () => cdp.eval(`[...document.querySelectorAll('[data-dock-tab]')].map((e) => e.getAttribute('data-dock-tab') + ':' + e.textContent.trim()).join(',')`);
+    const chipNow = () => cdp.eval(`!!document.querySelector('[data-source-chip="ui-config"]')`);
+    if (await dockNow() !== custom.dock) return fail(`settings page dock differs from the cockpit's: ${await dockNow()} vs ${custom.dock}`);
+    const shown = await cdp.eval(`(() => { try { return { layout: JSON.parse(document.querySelector('[data-ui-current="layout"]').textContent), catalog: JSON.parse(document.querySelector('[data-ui-current="catalog"]').textContent), on: document.querySelector('[data-ui-custom-switch]')?.getAttribute('data-on') }; } catch (e) { return { error: String(e) }; } })()`);
+    if (shown.layout?.slots?.length !== 8 || !shown.catalog?.stat || shown.on !== 'true') return fail(`Settings → Interface does not show the files as held: ${JSON.stringify(shown).slice(0, 300)}`);
+    const paste = async (kind, text) => {
+      await cdp.eval(`(() => { const ta = document.querySelector('[data-ui-paste="${kind}"]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, ${JSON.stringify(text)}); ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+      await sleep(200);
+      return cdp.eval(`(() => { const r = document.querySelector('[data-ui-result="${kind}"]'); return { ok: r.getAttribute('data-ok'), text: r.textContent }; })()`);
+    };
+    const badPaste = await paste('layout', '{"slots":[{"id":"dock-now","tab":"Bad Tab"}]}');
+    if (badPaste.ok !== 'false' || !badPaste.text.startsWith('/slots/0/tab') || /\n\s+at /.test(badPaste.text)) return fail(`bad paste did not name its path: ${JSON.stringify(badPaste)}`);
+    const cutPaste = await paste('layout', '{"slots":[{"id":"dock-now"');
+    if (cutPaste.ok !== 'false' || !cutPaste.text.startsWith('line 1, column ')) return fail(`cut-off paste did not name its position: ${JSON.stringify(cutPaste)}`);
+    const goodPaste = await paste('layout', '{"slots":[{"id":"dock-approvals","order":-1,"title":"Queue"},{"id":"dock-system","hidden":true}]}');
+    if (goodPaste.ok !== 'true') return fail(`valid paste rejected: ${JSON.stringify(goodPaste)}`);
+    await cdp.eval(`document.querySelector('[data-ui-apply="layout"]').click()`);
+    await sleep(300);
+    const pastedDock = await dockNow();
+    if (pastedDock !== 'approvals:Queue,now:Now') return fail(`pasted ui.json did not reshape the dock: ${pastedDock}`);
+    if (await chipNow()) return fail('a valid pasted layout left the ui-config chip up');
+    const settingsShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    const settingsPath = process.env.SHOT.replace('cockpit', 'settings');
+    fs.writeFileSync(settingsPath, Buffer.from(settingsShot.data, 'base64'));
+    const settingsBytes = fs.statSync(settingsPath).size;
+    if (settingsBytes < 50000) return fail(`settings screenshot is ${settingsBytes} bytes — a blank render (${settingsPath})`);
+    await cdp.eval(`document.querySelector('[data-ui-reset="layout"]').click()`);
+    await sleep(300);
+    const resetDock = await dockNow();
+    if (resetDock !== custom.dock) return fail(`reset did not restore the dock the file gave: ${resetDock} vs ${custom.dock}`);
+    if (process.env.UI_MODE === 'corrupt' && (resetDock !== off.dock || !(await chipNow()))) return fail(`reset did not restore the baseline exactly: ${resetDock}, chip ${await chipNow()}`);
+    if (await cdp.eval(`window.__ojSameDocument`) !== 1 || await cdp.eval(`location.pathname`) !== '/settings') return fail('the settings page reloaded or navigated while pasting');
+    if (await cdp.eval(`document.querySelector('[data-ui-paste="layout"]').value`) !== '') return fail('reset did not clear the paste box');
+    const catPaste = await paste('catalog', '{"panel":{"tag":"div","class":"pasted-panel"}}');
+    if (catPaste.ok !== 'true') return fail(`valid catalog paste rejected: ${JSON.stringify(catPaste)}`);
+    await cdp.eval(`document.querySelector('[data-ui-apply="catalog"]').click()`);
+    await sleep(300);
+    const catalogText = () => cdp.eval(`document.querySelector('[data-ui-file="catalog"]').textContent`);
+    if (!/pasted-panel/.test(await catalogText()) || !/a pasted catalog/.test(await catalogText())) return fail('pasted catalog is not the one shown as held');
+    await cdp.eval(`document.querySelector('[data-ui-reset="catalog"]').click()`);
+    await sleep(300);
+    if (/pasted-panel/.test(await catalogText()) || !/a2ui-stat/.test(await catalogText()) || !/the served file/.test(await catalogText())) return fail('catalog reset did not return to the served file');
+
     // Authored pages: two extra tabs after the built-in five; the System page renders through the catalog
     // with every binding a dash (no feed); the broken page's card sits in its own tab only, and a real
     // click on the Overview tab and on the System tab still lands their content.
@@ -278,7 +325,7 @@ class Cdp {
     fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
     const chatBytes = fs.statSync(chatPath).size;
     if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
-    console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')} + authored ${authored.join('/')} (System ${system.stats} stats/${system.dashes} dashes, ${pageBytes} bytes; broken -> card in its tab only, ${brokenBytes} bytes, Overview and System clicks land), active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')} + authored ${authored.join('/')} (System ${system.stats} stats/${system.dashes} dashes, ${pageBytes} bytes; broken -> card in its tab only, ${brokenBytes} bytes, Overview and System clicks land), settings: bad paste ${JSON.stringify(badPaste.text.split(' — ')[0])}, paste -> dock ${pastedDock}, reset -> ${resetDock}${process.env.UI_MODE === 'corrupt' ? ' (= baseline)' : ''}, catalog paste/reset round trip, no reload (${settingsBytes} bytes); active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();

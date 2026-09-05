@@ -48,26 +48,28 @@ export interface LayoutEntry {
   hidden?: boolean;
 }
 
-export type LayoutCheck = { ok: true; entries: LayoutEntry[] } | { ok: false; error: string };
+/** `path` is the JSON pointer of the offending value, so a settings box can point at it. */
+export type LayoutCheck = { ok: true; entries: LayoutEntry[] } | { ok: false; error: string; path: string };
 
 // Tab keys land in URLs (`?tab=`) and data attributes, so they stay plain.
 const TAB_KEY = /^[a-z][a-z0-9-]*$/;
 
 /** `{ "slots": [...] }`; keys starting with `_` are documentation. One bad entry rejects the file. */
 export function validateLayout(raw: unknown): LayoutCheck {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'layout is not an object' };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'layout is not an object', path: '/' };
   const slots = (raw as Record<string, unknown>).slots;
-  if (!Array.isArray(slots)) return { ok: false, error: 'layout has no "slots" list' };
+  if (!Array.isArray(slots)) return { ok: false, error: 'layout has no "slots" list', path: '/slots' };
   const entries: LayoutEntry[] = [];
   for (const [i, item] of slots.entries()) {
     const at = `slots[${i}]`;
-    if (!item || typeof item !== 'object' || Array.isArray(item)) return { ok: false, error: `${at} is not an object` };
+    const path = `/slots/${i}`;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return { ok: false, error: `${at} is not an object`, path };
     const e = item as Record<string, unknown>;
-    if (typeof e.id !== 'string' || !e.id) return { ok: false, error: `${at} has no id` };
-    if (e.title !== undefined && typeof e.title !== 'string') return { ok: false, error: `${at} title is not a string` };
-    if (e.tab !== undefined && (typeof e.tab !== 'string' || !TAB_KEY.test(e.tab))) return { ok: false, error: `${at} tab is not a plain key` };
-    if (e.order !== undefined && typeof e.order !== 'number') return { ok: false, error: `${at} order is not a number` };
-    if (e.hidden !== undefined && typeof e.hidden !== 'boolean') return { ok: false, error: `${at} hidden is not a boolean` };
+    if (typeof e.id !== 'string' || !e.id) return { ok: false, error: `${at} has no id`, path: `${path}/id` };
+    if (e.title !== undefined && typeof e.title !== 'string') return { ok: false, error: `${at} title is not a string`, path: `${path}/title` };
+    if (e.tab !== undefined && (typeof e.tab !== 'string' || !TAB_KEY.test(e.tab))) return { ok: false, error: `${at} tab is not a plain key`, path: `${path}/tab` };
+    if (e.order !== undefined && typeof e.order !== 'number') return { ok: false, error: `${at} order is not a number`, path: `${path}/order` };
+    if (e.hidden !== undefined && typeof e.hidden !== 'boolean') return { ok: false, error: `${at} hidden is not a boolean`, path: `${path}/hidden` };
     entries.push({ id: e.id, title: e.title as string | undefined, tab: e.tab as string | undefined, order: e.order as number | undefined, hidden: e.hidden as boolean | undefined });
   }
   return { ok: true, entries };
@@ -138,6 +140,8 @@ export interface LayoutStore {
   load(): Promise<LayoutResult>;
   get(): LayoutResult;
   subscribe(listener: () => void): () => void;
+  /** A pasted layout shown in place of the file, in memory only; null drops it and the file's result is back. */
+  override(next: LayoutResult | null): void;
 }
 
 /**
@@ -146,24 +150,30 @@ export interface LayoutStore {
  * never answers leaves the baseline in place.
  */
 export function createLayoutStore(load: () => Promise<LayoutResult>, enabled: () => boolean = customLayerEnabled, base: SurfaceSlot[] = SLOTS): LayoutStore {
-  let state: LayoutResult = { slots: base, status: null };
+  let loaded: LayoutResult = { slots: base, status: null };
+  let pasted: LayoutResult | null = null;
   let loading: Promise<LayoutResult> | null = null;
   const listeners = new Set<() => void>();
+  const notify = () => listeners.forEach((l) => l());
   const start = () => {
     if (!loading) {
       loading = enabled()
         ? load().then((next) => {
-            state = next;
-            listeners.forEach((l) => l());
-            return state;
+            loaded = next;
+            notify();
+            return loaded;
           })
-        : Promise.resolve(state);
+        : Promise.resolve(loaded);
     }
     return loading;
   };
   return {
     load: start,
-    get: () => state,
+    get: () => pasted ?? loaded,
+    override(next) {
+      pasted = next;
+      notify();
+    },
     subscribe(listener) {
       listeners.add(listener);
       void start();

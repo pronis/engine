@@ -154,7 +154,7 @@ describe('a2ui render', () => {
 
 describe('a2ui catalog', () => {
   it('rejects a rule naming an unsafe tag or a bad attr key', () => {
-    expect(validateCatalog({ x: { tag: 'script', class: 'a' } })).toEqual({ ok: false, error: 'rule "x" tag "script" is not allowed' });
+    expect(validateCatalog({ x: { tag: 'script', class: 'a' } })).toEqual({ ok: false, error: 'rule "x" tag "script" is not allowed', path: '/x/tag' });
     expect(validateCatalog({ x: { tag: 'div', class: 'a', attrs: ['on click'] } }).ok).toBe(false);
     expect(validateCatalog({ 'bad name': { tag: 'div', class: 'a' } }).ok).toBe(false);
     expect(validateCatalog([]).ok).toBe(false);
