@@ -13,7 +13,16 @@ CHROME="${CHROME:-$(echo "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/
 node_modules/.bin/tsc -p tsconfig.json --noEmit
 node_modules/.bin/vite build --outDir "$DIST" --emptyOutDir --logLevel warn
 
-CHROME="$CHROME" DIST="$DIST" SHOT="$TMP/oj-check-cockpit.png" node - <<'JS'
+# Twice: once with a ui.json that moves surfaces (the move must take effect),
+# once with a corrupt one (the baseline must not change). Both runs also load
+# ?ui=off and assert the kill switch renders the baseline exactly.
+for UI_MODE in move corrupt; do
+if [ "$UI_MODE" = move ]; then
+  printf '%s' '{"slots":[{"id":"cockpit-replay","order":-1,"title":"Sessions"},{"id":"dock-system","order":-1}]}' > "$DIST/ui.json"
+else
+  printf '%s' '{"slots":[{"id":"cockpit-replay","order":-1' > "$DIST/ui.json"
+fi
+CHROME="$CHROME" DIST="$DIST" UI_MODE="$UI_MODE" SHOT="$TMP/oj-check-cockpit-$UI_MODE.png" node - <<'JS' || exit 1
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -153,6 +162,27 @@ class Cdp {
     if (tabs.length !== 5) return fail(`expected 5 cockpit tab headers, got ${JSON.stringify(tabs)}`);
     const frame = await cdp.eval(`document.querySelector('[data-surface]')?.getAttribute('data-state')`);
     if (!frame) return fail('no [data-surface] frame on /cockpit');
+    // The layout file: the layout-bearing DOM under ui.json versus under ?ui=off.
+    const layoutDom = () => cdp.eval(`({ cockpit: document.querySelector('[data-cockpit-tabs]').outerHTML, dock: [...document.querySelectorAll('[data-dock-tab]')].map((e) => e.getAttribute('data-dock-tab') + ':' + e.textContent.trim()).join(','), chip: document.querySelector('[data-source-chip="ui-config"]')?.getAttribute('title') ?? document.querySelector('[data-source-chip="ui-config"] [title]')?.getAttribute('title') ?? null })`);
+    const custom = await layoutDom();
+    await cdp.goto(`http://127.0.0.1:${port}/cockpit?ui=off`);
+    const off = await layoutDom();
+    const offTabs = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]')].map((e) => e.getAttribute('data-cockpit-tab'))`);
+    if (offTabs.join('/') !== 'overview/activity/approvals/senses/replay') return fail(`?ui=off did not render the baseline tabs: ${offTabs.join('/')}`);
+    if (off.dock !== 'now:Now,approvals:Approvals,system:System') return fail(`?ui=off did not render the baseline dock tabs: ${off.dock}`);
+    if (off.chip !== null) return fail('?ui=off still raised a ui-config chip');
+    let layout;
+    if (process.env.UI_MODE === 'move') {
+      if (tabs.join('/') !== 'Sessions/Overview/Activity/Approvals/Senses') return fail(`ui.json move did not take effect: ${tabs.join('/')}`);
+      if (custom.dock !== 'system:System,now:Now,approvals:Approvals') return fail(`ui.json dock move did not take effect: ${custom.dock}`);
+      if (custom.chip !== null) return fail(`a valid ui.json raised a chip: ${custom.chip}`);
+      layout = `moved -> tabs ${tabs.join('/')}, dock ${custom.dock}; ?ui=off -> baseline`;
+    } else {
+      if (custom.cockpit !== off.cockpit || custom.dock !== off.dock) return fail(`corrupt ui.json changed the baseline DOM: ${JSON.stringify({ custom, off })}`);
+      if (!custom.chip) return fail('corrupt ui.json raised no ui-config chip on the ribbon');
+      layout = `corrupt -> baseline DOM unchanged, chip ${JSON.stringify(custom.chip)}`;
+    }
+    await cdp.goto(`http://127.0.0.1:${port}/cockpit`);
 
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(process.env.SHOT, Buffer.from(shot.data, 'base64'));
@@ -206,7 +236,7 @@ class Cdp {
     fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
     const chatBytes = fs.statSync(chatPath).size;
     if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
-    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();
@@ -214,3 +244,4 @@ class Cdp {
   }
 })().catch((e) => { console.log(`FAIL: ${e.message}`); process.exitCode = 1; });
 JS
+done

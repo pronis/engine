@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { slotsIn } from '../../lib/surfaces';
+import { groupTabs, useSlots } from '../../lib/surfaces';
+import type { SurfaceSlot } from '../../lib/surfaces';
 import { SurfaceFrame } from '../SurfaceFrame';
 import { ActivityTab } from './ActivityTab';
 import { ApprovalsTab } from './ApprovalsTab';
@@ -12,34 +13,47 @@ interface TabSpec {
   body: string;
 }
 
-// Tabs with a body of their own.
+// Slots with a body of their own, by slot id: the tab key is the layout's to change.
 const BUILT: Record<string, ComponentType> = {
-  overview: OverviewTab,
-  activity: ActivityTab,
-  approvals: ApprovalsTab,
+  'cockpit-overview': OverviewTab,
+  'cockpit-activity': ActivityTab,
+  'cockpit-approvals': ApprovalsTab,
 };
 
 // The rest: which source each answers to, and what would put something there.
 const TABS: Record<string, TabSpec> = {
-  senses: {
+  'cockpit-senses': {
     source: 'gateway',
     empty: 'A sense event from the gateway puts a row here.',
     body: 'The sense feed lands here.',
   },
-  replay: {
+  'cockpit-replay': {
     source: 'api',
     empty: 'A finished session puts a replay here.',
     body: 'Session replay lands here.',
   },
 };
 
+function CockpitSlot({ slot }: { slot: SurfaceSlot }) {
+  const Built = BUILT[slot.id];
+  if (Built) return <Built />;
+  const spec = TABS[slot.id];
+  if (!spec) return null;
+  return (
+    <SurfaceFrame source={spec.source} title={slot.title} empty={spec.empty}>
+      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+        {spec.body}
+      </p>
+    </SurfaceFrame>
+  );
+}
+
 export function CockpitTabs() {
   const [params] = useSearchParams();
-  const tabs = slotsIn('cockpit');
+  // Overview is never removable, so there is always a first tab.
+  const tabs = groupTabs(useSlots('cockpit'));
   const requested = params.get('tab');
   const active = tabs.find((t) => t.tab === requested) ?? tabs[0];
-  const Built = BUILT[active.tab];
-  const spec = TABS[active.tab];
 
   return (
     <div className="flex flex-col gap-4">
@@ -48,7 +62,7 @@ export function CockpitTabs() {
           const isActive = t.tab === active.tab;
           return (
             <Link
-              key={t.id}
+              key={t.tab}
               to={`/cockpit?tab=${t.tab}`}
               data-cockpit-tab={t.tab}
               aria-current={isActive ? 'page' : undefined}
@@ -64,15 +78,9 @@ export function CockpitTabs() {
           );
         })}
       </nav>
-      {Built ? (
-        <Built />
-      ) : (
-        <SurfaceFrame source={spec.source} title={active.title} empty={spec.empty}>
-          <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-            {spec.body}
-          </p>
-        </SurfaceFrame>
-      )}
+      {active.slots.map((s) => (
+        <CockpitSlot key={s.id} slot={s} />
+      ))}
     </div>
   );
 }
