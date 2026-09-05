@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Optional
 if TYPE_CHECKING:
     from openjarvis.core.types import ToolSpec  # noqa: F401
     from openjarvis.mcp.client import MCPClient
+    from openjarvis.security.secret_proxy import SecretProxy  # noqa: F401
     from openjarvis.tools._stubs import BaseTool
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ def load_mcp_tools_from_config(
     mcp_cfg: Any,
     *,
     allowed_names: Optional[set[str]] = None,
+    secret_proxy: Optional["SecretProxy"] = None,
 ) -> tuple[list["BaseTool"], list["MCPClient"]]:
     """Load tools from every server in ``mcp_cfg.servers``.
 
@@ -75,7 +77,15 @@ def load_mcp_tools_from_config(
     # client stack until something actually wants to discover tools.
     from openjarvis.mcp.client import MCPClient
     from openjarvis.mcp.transport import StdioTransport, StreamableHTTPTransport
+    from openjarvis.security.secret_proxy import proxy_kwargs
     from openjarvis.tools.mcp_adapter import MCPToolProvider
+
+    # Loud and before anything spawns: a config that references secrets the
+    # vault cannot answer must not start a server on placeholders, and this
+    # deliberately sits outside the per-server try below, which would
+    # otherwise downgrade the abort to "one server skipped".
+    if secret_proxy is not None:
+        secret_proxy.preflight(server_list)
 
     tools: list["BaseTool"] = []
     clients: list["MCPClient"] = []
@@ -90,9 +100,14 @@ def load_mcp_tools_from_config(
             args = cfg.get("args", [])
 
             if url:
-                transport = StreamableHTTPTransport(url=url, token=token)
+                transport = StreamableHTTPTransport(
+                    url=url, token=token, **proxy_kwargs(secret_proxy)
+                )
             elif command:
-                transport = StdioTransport(command=[command] + args)
+                transport = StdioTransport(
+                    command=[command] + args,
+                    **proxy_kwargs(secret_proxy, cfg),
+                )
             else:
                 logger.warning(
                     "MCP server '%s' has neither 'url' nor 'command' — skipping",

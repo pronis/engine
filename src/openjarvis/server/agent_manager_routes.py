@@ -708,6 +708,7 @@ def _get_mcp_tools_locked(
 
     from openjarvis.mcp.client import MCPClient
     from openjarvis.mcp.transport import StdioTransport, StreamableHTTPTransport
+    from openjarvis.security.secret_proxy import proxy_from_config, proxy_kwargs
     from openjarvis.tools.mcp_adapter import MCPToolProvider
 
     try:
@@ -718,6 +719,12 @@ def _get_mcp_tools_locked(
     except (OSError, UnicodeError, ValueError, TypeError) as exc:
         logger.warning("Failed to parse MCP server config: %s", exc)
         return openai_tools, adapters_by_name
+
+    # An unreachable vault is not a per-server hiccup: raise before the loop
+    # so the caller sees the abort rather than an agent with no MCP tools.
+    secret_proxy = proxy_from_config(app_config)
+    if secret_proxy is not None:
+        secret_proxy.preflight(server_list)
 
     for server_cfg in server_list:
         cfg = server_cfg
@@ -731,9 +738,14 @@ def _get_mcp_tools_locked(
         client = None
         try:
             if url:
-                transport = StreamableHTTPTransport(url=url, token=token)
+                transport = StreamableHTTPTransport(
+                    url=url, token=token, **proxy_kwargs(secret_proxy)
+                )
             elif command:
-                transport = StdioTransport(command=[command] + args)
+                transport = StdioTransport(
+                    command=[command] + args,
+                    **proxy_kwargs(secret_proxy, cfg),
+                )
             else:
                 logger.warning(
                     "MCP server '%s' has neither 'url' nor 'command' — skipping",

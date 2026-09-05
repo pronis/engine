@@ -1459,6 +1459,23 @@ class ApprovalPolicyConfig:
 
 
 @dataclass(slots=True)
+class SecretProxyConfig:
+    """Placeholder credentials substituted at the request boundary (PRD).
+
+    Off = upstream: a config value is the credential. On, a value written
+    ``{{oj:secret:NAME}}`` stays that string everywhere on the agent side and
+    the real value is fetched from the vault only as the request leaves the
+    process; a spawn whose placeholders the vault cannot answer aborts.
+    Empty paths fall back to the ``jarvis vault`` store beside
+    ``[security] vault_key_path``.
+    """
+
+    enabled: bool = False
+    vault_path: str = ""
+    key_path: str = ""
+
+
+@dataclass(slots=True)
 class ACPPermissionsConfig:
     """How an ACP agent's permission requests map onto approval tiers.
 
@@ -1521,6 +1538,7 @@ class SecurityConfig:
         default_factory=lambda: str(get_config_dir() / ".vault_key")
     )
     capabilities: CapabilitiesConfig = field(default_factory=CapabilitiesConfig)
+    secret_proxy: SecretProxyConfig = field(default_factory=SecretProxyConfig)
 
 
 # ---------------------------------------------------------------------------
@@ -2459,6 +2477,7 @@ __all__ = [
     "BlueBubblesChannelConfig",
     "BrowserConfig",
     "CapabilitiesConfig",
+    "SecretProxyConfig",
     "ChannelConfig",
     "ConfigurationError",
     "DEFAULT_CONFIG_DIR",

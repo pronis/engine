@@ -307,8 +307,11 @@ def serve(
     mcp_clients: list = []
     try:
         from openjarvis.mcp.loader import load_mcp_tools_from_config
+        from openjarvis.security.secret_proxy import proxy_from_config
 
-        managed_mcp_tools, mcp_clients = load_mcp_tools_from_config(config.tools.mcp)
+        managed_mcp_tools, mcp_clients = load_mcp_tools_from_config(
+            config.tools.mcp, secret_proxy=proxy_from_config(config)
+        )
     except Exception as exc:
         logger.warning("Managed-agent MCP tools failed to load: %s", exc)
 

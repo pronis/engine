@@ -150,6 +150,42 @@ Used when the `command` field is set. OpenJarvis spawns the command as a subproc
 !!! info "SSETransport alias"
     `SSETransport` is provided as a backward-compatible alias for `StreamableHTTPTransport`. Both refer to the same implementation.
 
+## Keeping Credentials Out of the Config
+
+By default a server's `token` — or a secret in a stdio server's `env` — is the
+real value, written in the config file and held in memory for as long as
+OpenJarvis runs. Turn on the secret proxy to keep only a placeholder there:
+
+```toml
+[security.secret_proxy]
+enabled = true
+# vault_path / key_path default to the `jarvis vault` store beside
+# [security] vault_key_path.
+```
+
+```json
+[
+  {
+    "name": "homeassistant",
+    "url": "http://172.16.3.1:9583/mcp",
+    "token": "{{oj:secret:HOME_ASSISTANT_TOKEN}}"
+  }
+]
+```
+
+Store the value once with `jarvis vault set HOME_ASSISTANT_TOKEN <value>`. The
+placeholder is what the config file, the transport object, an agent's saved MCP
+grant and any log line ever carry; the real value is read from the vault only
+while the outgoing request is built, and is not cached.
+
+For a stdio server, an `env` object is passed to the child process the same way
+— and only when this flag is on, since OpenJarvis otherwise ignores that field.
+
+If the vault cannot be read, or holds no entry for a name a server references,
+startup fails with `VaultUnavailableError` naming the vault file, rather than
+launching servers whose credentials will fail later inside a tool call. This is
+the one MCP failure that is not "skip that server and carry on".
+
 ## Error Handling
 
 OpenJarvis handles MCP server failures gracefully:

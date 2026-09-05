@@ -525,14 +525,25 @@ class SystemBuilder:
         if config.tools.mcp.enabled and config.tools.mcp.servers:
             try:
                 from openjarvis.core.config import resolve_mcp_servers
+                from openjarvis.security.secret_proxy import (
+                    proxy_from_config,
+                    proxy_kwargs,
+                )
 
                 server_list = resolve_mcp_servers(
                     config.tools.mcp.servers,
                     config._config_dir,
                 )
+                # Outside the per-server try below on purpose: an unreachable
+                # vault aborts the build rather than quietly dropping servers.
+                secret_proxy = proxy_from_config(config)
+                if secret_proxy is not None:
+                    secret_proxy.preflight(server_list)
                 for server_cfg in server_list:
                     try:
-                        external_tools = self._discover_external_mcp(server_cfg)
+                        external_tools = self._discover_external_mcp(
+                            server_cfg, **proxy_kwargs(secret_proxy)
+                        )
                         self._mcp_tools.extend(external_tools)
                         if tool_names:
                             external_tools = [
@@ -694,7 +705,9 @@ class SystemBuilder:
             logger.warning("Failed to set up learning orchestrator: %s", exc)
             return None
 
-    def _discover_external_mcp(self, server_cfg) -> List[BaseTool]:
+    def _discover_external_mcp(
+        self, server_cfg, *, secret_proxy=None
+    ) -> List[BaseTool]:
         """Discover tools from an external MCP server configuration.
 
         Supports both stdio (command + args) and Streamable HTTP (url)
@@ -705,6 +718,7 @@ class SystemBuilder:
 
         from openjarvis.mcp.client import MCPClient
         from openjarvis.mcp.transport import StdioTransport, StreamableHTTPTransport
+        from openjarvis.security.secret_proxy import proxy_kwargs
         from openjarvis.tools.mcp_adapter import MCPToolProvider
 
         cfg = json.loads(server_cfg) if isinstance(server_cfg, str) else server_cfg
@@ -717,9 +731,14 @@ class SystemBuilder:
         args = cfg.get("args", [])
 
         if url:
-            transport = StreamableHTTPTransport(url=url, token=token)
+            transport = StreamableHTTPTransport(
+                url=url, token=token, **proxy_kwargs(secret_proxy)
+            )
         elif command:
-            transport = StdioTransport(command=[command] + args)
+            transport = StdioTransport(
+                command=[command] + args,
+                **proxy_kwargs(secret_proxy, cfg),
+            )
         else:
             logger.warning(
                 "MCP server '%s' has neither 'url' nor 'command' — skipping",
