@@ -15,6 +15,8 @@ import type {
   TokenUsage,
 } from '../types';
 import type { ManagedAgent, PendingApproval } from './api';
+import { appendActivity, toActivityRow } from './activity';
+import type { ActivityInput, ActivityRow } from './activity';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -24,12 +26,6 @@ export interface CachedConnector {
   connected: boolean;
   chunks: number;
   auth_type: string;
-}
-
-export interface AgentEvent {
-  type: string;
-  timestamp: number;
-  data: Record<string, unknown>;
 }
 
 // ── localStorage persistence ──────────────────────────────────────────
@@ -270,20 +266,17 @@ interface AppState {
   setManagedAgentsLoading: (loading: boolean) => void;
   setSelectedAgentId: (id: string | null) => void;
 
-  // Agent events (live stream)
-  agentEvents: AgentEvent[];
-  addAgentEvent: (event: AgentEvent) => void;
-  clearAgentEvents: () => void;
-
   // Actions: opt-in sharing
   setOptIn: (enabled: boolean, displayName: string, email: string) => void;
   setOptInModalOpen: (open: boolean) => void;
   markOptInModalSeen: () => void;
 
-  // Logs
-  logEntries: LogEntry[];
+  // Activity — one ring buffer for agent frames, chat tool calls and log lines
+  activity: ActivityRow[];
+  /** Normalizes and appends, or amends the row that already carries the id. */
+  pushActivity: (input: ActivityInput) => void;
   addLogEntry: (entry: LogEntry) => void;
-  clearLogs: () => void;
+  clearActivity: () => void;
 
   // Model loading
   modelLoading: boolean;
@@ -608,18 +601,14 @@ export const useAppStore = create<AppState>((set, get) => {
     setManagedAgentsLoading: (loading) => set({ managedAgentsLoading: loading }),
     setSelectedAgentId: (id) => set({ selectedAgentId: id }),
 
-    agentEvents: [],
-    addAgentEvent: (event) => set((s) => ({
-      agentEvents: [...s.agentEvents.slice(-99), event],
-    })),
-    clearAgentEvents: () => set({ agentEvents: [] }),
-
-    // ── Logs ────────────────────────────────────────────────────────
-    logEntries: [],
-    addLogEntry: (entry) => set((s) => ({
-      logEntries: [...s.logEntries.slice(-499), entry],
-    })),
-    clearLogs: () => set({ logEntries: [] }),
+    // ── Activity ────────────────────────────────────────────────────
+    activity: [],
+    pushActivity: (input) => set((s) => {
+      const row = toActivityRow(input, s.activity);
+      return row ? { activity: appendActivity(s.activity, row) } : {};
+    }),
+    addLogEntry: (entry) => get().pushActivity({ source: 'log', entry, id: generateId() }),
+    clearActivity: () => set({ activity: [] }),
 
     // ── Model loading ───────────────────────────────────────────────
     modelLoading: false,

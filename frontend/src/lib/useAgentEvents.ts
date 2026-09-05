@@ -20,12 +20,15 @@ function utf8ToBase64Url(value: string): string {
     .replace(/=+$/, '');
 }
 
+/** Subscribes to every agent's events: the server filters only when `agent_id` is set. */
+export const ALL_AGENTS = '*';
+
 export function buildWsUrl(agentId?: string): string {
   const base = getBase();
   const url = new URL('/v1/agents/events', base || window.location.origin);
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
 
-  if (agentId) url.searchParams.set('agent_id', agentId);
+  if (agentId && agentId !== ALL_AGENTS) url.searchParams.set('agent_id', agentId);
 
   return url.toString();
 }

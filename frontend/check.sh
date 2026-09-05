@@ -130,7 +130,20 @@ class Cdp {
     fs.writeFileSync(process.env.SHOT, Buffer.from(shot.data, 'base64'));
     const bytes = fs.statSync(process.env.SHOT).size;
     if (bytes < 50000) return fail(`screenshot is ${bytes} bytes — a blank render (${process.env.SHOT})`);
-    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, screenshot ${bytes} bytes at ${process.env.SHOT}`);
+
+    // The activity tab: the frame over the agent stream, not ok with no backend, its controls and its sentence in place.
+    await cdp.goto(`http://127.0.0.1:${port}/cockpit?tab=activity`);
+    const activity = await cdp.eval(`(() => { const f = document.querySelector('[data-surface="agents-ws"]'); return f ? { state: f.getAttribute('data-state'), text: f.textContent.trim(), controls: !!f.querySelector('[data-activity-copy]') && !!f.querySelector('[data-activity-clear]'), filters: f.querySelectorAll('[data-activity-filter]').length } : null; })()`);
+    if (!activity || !activity.text) return fail('/cockpit?tab=activity renders no [data-surface="agents-ws"] frame');
+    if (activity.state === 'ok') return fail('activity frame claims ok with the backend down');
+    if (!activity.controls || activity.filters < 2) return fail(`activity frame is missing its controls (${JSON.stringify(activity)})`);
+    if (!activity.text.includes('Nothing yet.')) return fail(`activity frame carries no empty sentence: ${JSON.stringify(activity.text)}`);
+    const activityShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    const activityPath = process.env.SHOT.replace('cockpit', 'activity');
+    fs.writeFileSync(activityPath, Buffer.from(activityShot.data, 'base64'));
+    const activityBytes = fs.statSync(activityPath).size;
+    if (activityBytes < 50000) return fail(`activity screenshot is ${activityBytes} bytes — a blank render (${activityPath})`);
+    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();

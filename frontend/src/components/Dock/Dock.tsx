@@ -4,23 +4,12 @@ import { useAppStore } from '../../lib/store';
 import type { DockTab } from '../../lib/store';
 import { slotsIn } from '../../lib/surfaces';
 import { AvatarOrb } from '../Avatar/AvatarOrb';
-import { SurfaceFrame } from '../SurfaceFrame';
 import { ApprovalsTab } from './ApprovalsTab';
+import { NowTab } from './NowTab';
 import { SystemTab } from './SystemTab';
 
 const DOCK_WIDTH = 300;
 const RAIL_WIDTH = 40;
-
-/** Until the activity normalizer lands, Now is the honest frame over the agent stream. */
-function NowTab() {
-  return (
-    <SurfaceFrame source="agents-ws" title="Now" empty="A running agent or a tool call puts a row here.">
-      <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-        Live runs, steps and tool calls land here.
-      </p>
-    </SurfaceFrame>
-  );
-}
 
 const BODIES: Record<DockTab, ComponentType> = {
   now: NowTab,
