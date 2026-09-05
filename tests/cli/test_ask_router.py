@@ -88,10 +88,11 @@ class TestAskModelResolution:
         assert result.exit_code == 0
         assert "Hello!" in result.output
 
-    def test_fallback_to_engine_models(self) -> None:
+    def test_fallback_to_engine_models(self, tmp_path) -> None:
         """When default_model is empty, falls back to first engine model."""
         engine = _mock_engine()
         patches = _patch_engine(engine)
+        audit_db = tmp_path / "audit.db"
         with (
             patches[0],
             patches[1],
@@ -112,13 +113,16 @@ class TestAskModelResolution:
             cfg.intelligence.max_tokens = 1024
             cfg.agent.context_from_memory = False
             cfg.agent.default_agent = ""
+            cfg.security.audit_log_path = str(audit_db)
             result = CliRunner().invoke(cli, ["ask", "Hello"])
         assert result.exit_code == 0
+        assert audit_db.exists()
 
-    def test_fallback_to_fallback_model(self) -> None:
+    def test_fallback_to_fallback_model(self, tmp_path) -> None:
         """When default_model is empty and no engine models, uses fallback_model."""
         engine = _mock_engine()
         patches = _patch_engine(engine)
+        audit_db = tmp_path / "audit.db"
         # Override discover_models to return empty list
         with (
             patches[0],
@@ -144,5 +148,7 @@ class TestAskModelResolution:
             cfg.intelligence.max_tokens = 1024
             cfg.agent.context_from_memory = False
             cfg.agent.default_agent = ""
+            cfg.security.audit_log_path = str(audit_db)
             result = CliRunner().invoke(cli, ["ask", "Hello"])
         assert result.exit_code == 0
+        assert audit_db.exists()
