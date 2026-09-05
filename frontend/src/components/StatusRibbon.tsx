@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Bell } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import { fetchManagedAgents } from '../lib/api';
 import { useSource, useSourceRegistry } from '../lib/sources';
@@ -30,7 +31,9 @@ const PULSE_CONFIG: Record<PulseState, { color: string; animation: string; label
  */
 export function StatusRibbon() {
   const isStreaming = useAppStore((s) => s.streamState.isStreaming);
+  const openDock = useAppStore((s) => s.openDock);
   const api = useSource('api');
+  const approvals = useSource('approvals');
   const statuses = useSourceRegistry();
   const [hasRunningAgent, setHasRunningAgent] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -61,12 +64,17 @@ export function StatusRibbon() {
   const config = PULSE_CONFIG[state];
   const isTravel = state === 'agent-active';
   const impaired = statuses.filter((s) => s.state === 'offline' || s.state === 'absent');
+  // A count only when the queue is readable; otherwise its chip above is the answer,
+  // so a hidden queue never reads as an empty one.
+  const pendingCount = approvals.state === 'ok' || approvals.state === 'empty'
+    ? (Array.isArray(approvals.data) ? approvals.data.length : 0)
+    : null;
 
   return (
     <div
       data-ribbon
       data-pulse={state}
-      className="relative shrink-0 z-20 flex items-center gap-3 px-3 pr-14 h-9 text-xs"
+      className="relative shrink-0 z-20 flex items-center gap-3 px-3 h-9 text-xs"
       style={{
         background: 'var(--color-sidebar)',
         borderBottom: '1px solid var(--color-border)',
@@ -95,6 +103,22 @@ export function StatusRibbon() {
           impaired.map((s) => <SourceChip key={s.id} status={s} now={now} />)
         )}
       </div>
+      {pendingCount !== null && (
+        <button
+          data-approvals-count
+          onClick={() => openDock('approvals')}
+          className="flex items-center gap-1 px-2 py-0.5 rounded-full shrink-0 cursor-pointer"
+          title={`${pendingCount} pending approval${pendingCount === 1 ? '' : 's'} — open the dock`}
+          style={{
+            color: pendingCount > 0 ? 'var(--color-text)' : 'var(--color-text-secondary)',
+            background: pendingCount > 0 ? 'color-mix(in srgb, var(--color-error) 12%, transparent)' : 'transparent',
+            border: `1px solid ${pendingCount > 0 ? 'color-mix(in srgb, var(--color-error) 30%, transparent)' : 'var(--color-border)'}`,
+          }}
+        >
+          <Bell size={11} />
+          <span>{pendingCount > 99 ? '99+' : pendingCount}</span>
+        </button>
+      )}
       {/* Reserved for the avatar orb. */}
       <div data-ribbon-avatar className="shrink-0 w-6 h-6" />
     </div>

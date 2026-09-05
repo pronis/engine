@@ -17,7 +17,7 @@ export function SourceChip({ status, now }: { status: SourceStatus; now?: number
     <span
       data-source-chip={status.id}
       data-state={state}
-      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs whitespace-nowrap shrink-0"
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs whitespace-nowrap shrink-0 max-w-full min-w-0"
       style={{
         color: 'var(--color-text)',
         background: `color-mix(in srgb, ${STATE_COLOR[state]} 12%, transparent)`,
@@ -27,7 +27,7 @@ export function SourceChip({ status, now }: { status: SourceStatus; now?: number
       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: STATE_COLOR[state] }} />
       <span>{status.label}</span>
       <span
-        className="truncate max-w-[16rem]"
+        className="truncate min-w-0 max-w-[16rem]"
         title={status.detail}
         style={{ color: 'var(--color-text-secondary)' }}
       >
@@ -69,7 +69,7 @@ export function SurfaceFrame({ source, title, empty, children }: SurfaceFramePro
       className="flex flex-col gap-3 rounded-xl p-4"
       style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
     >
-      <header className="flex items-center justify-between gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
           {title}
         </h2>

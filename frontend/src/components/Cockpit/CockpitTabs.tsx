@@ -1,6 +1,9 @@
+import type { ComponentType } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { slotsIn } from '../../lib/surfaces';
 import { SurfaceFrame } from '../SurfaceFrame';
+import { ApprovalsTab } from './ApprovalsTab';
+import { OverviewTab } from './OverviewTab';
 
 interface TabSpec {
   source: string;
@@ -8,22 +11,18 @@ interface TabSpec {
   body: string;
 }
 
-// Which source each tab answers to, and what would put something there.
+// Tabs with a body of their own.
+const BUILT: Record<string, ComponentType> = {
+  overview: OverviewTab,
+  approvals: ApprovalsTab,
+};
+
+// The rest: which source each answers to, and what would put something there.
 const TABS: Record<string, TabSpec> = {
-  overview: {
-    source: 'savings',
-    empty: 'A chat turn through the local model puts energy, cost and the run ledger here.',
-    body: 'Energy, cost and the run ledger land here.',
-  },
   activity: {
     source: 'agents-ws',
     empty: 'A running agent or a tool call puts a row here.',
     body: 'Runs, steps and tool calls land here.',
-  },
-  approvals: {
-    source: 'approvals',
-    empty: 'A tool call that needs sign-off puts a row here.',
-    body: 'The approval queue and its history land here.',
   },
   senses: {
     source: 'gateway',
@@ -42,6 +41,7 @@ export function CockpitTabs() {
   const tabs = slotsIn('cockpit');
   const requested = params.get('tab');
   const active = tabs.find((t) => t.tab === requested) ?? tabs[0];
+  const Built = BUILT[active.tab];
   const spec = TABS[active.tab];
 
   return (
@@ -67,11 +67,15 @@ export function CockpitTabs() {
           );
         })}
       </nav>
-      <SurfaceFrame source={spec.source} title={active.title} empty={spec.empty}>
-        <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-          {spec.body}
-        </p>
-      </SurfaceFrame>
+      {Built ? (
+        <Built />
+      ) : (
+        <SurfaceFrame source={spec.source} title={active.title} empty={spec.empty}>
+          <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+            {spec.body}
+          </p>
+        </SurfaceFrame>
+      )}
     </div>
   );
 }

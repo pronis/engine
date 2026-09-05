@@ -1,0 +1,150 @@
+import { useState } from 'react';
+import { CheckCircle, ChevronDown, ChevronUp, Clock, XCircle } from 'lucide-react';
+import { approveAction, denyAction } from '../../lib/api';
+import type { PendingApproval } from '../../lib/api';
+import { registry, useSource } from '../../lib/sources';
+import { useAppStore } from '../../lib/store';
+import { SurfaceFrame } from '../SurfaceFrame';
+
+const TIER_STYLES: Record<string, { label: string; color: string; bg: string }> = {
+  trivial: { label: 'Trivial', color: 'var(--color-text-secondary)', bg: 'color-mix(in srgb, var(--color-text-secondary) 10%, transparent)' },
+  low:     { label: 'Low',     color: '#3b82f6',                    bg: 'rgba(59,130,246,0.12)' },
+  medium:  { label: 'Medium',  color: 'var(--color-warning)',       bg: 'color-mix(in srgb, var(--color-warning) 12%, transparent)' },
+  high:    { label: 'High',    color: 'var(--color-error)',         bg: 'color-mix(in srgb, var(--color-error) 12%, transparent)' },
+};
+
+export function timeAgo(iso: string, now: number = Date.now()): string {
+  const m = Math.floor((now - new Date(iso).getTime()) / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+export const APPROVALS_EMPTY = 'A tool call that needs sign-off puts a row here.';
+
+/** The pending list the shared `approvals` poll brought back. */
+export function usePendingApprovals(): PendingApproval[] {
+  const status = useSource('approvals');
+  return Array.isArray(status.data) ? (status.data as PendingApproval[]) : [];
+}
+
+function ApprovalRow({ action, last }: { action: PendingApproval; last: boolean }) {
+  const recordDecision = useAppStore((s) => s.recordApprovalDecision);
+  const [expanded, setExpanded] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const tier = TIER_STYLES[action.tier] ?? TIER_STYLES.medium;
+  const hasPayload = Object.keys(action.payload ?? {}).length > 0;
+
+  const decide = async (decision: 'approved' | 'denied') => {
+    setBusy(true);
+    try {
+      await (decision === 'approved' ? approveAction(action.id) : denyAction(action.id));
+      recordDecision(action, decision);
+      // Re-probe so every consumer of the list — ribbon count included — drops the row now.
+      await registry.refresh('approvals');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <li data-approval={action.id} className="py-3" style={{ borderBottom: last ? 'none' : '1px solid var(--color-border)' }}>
+      <div className="flex items-center justify-between mb-1.5">
+        <span className="text-[11px] font-mono font-semibold" style={{ color: 'var(--color-accent)' }}>
+          {action.action_type}
+        </span>
+        <div className="flex items-center gap-2">
+          <span
+            className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded"
+            style={{ background: tier.bg, color: tier.color }}
+          >
+            {tier.label}
+          </span>
+          <span className="text-[10px] flex items-center gap-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+            <Clock size={9} />
+            {timeAgo(action.created_at)}
+          </span>
+        </div>
+      </div>
+      <p className="text-[13px] mb-2.5 leading-snug" style={{ color: 'var(--color-text)' }}>
+        {action.description}
+      </p>
+      {hasPayload && (
+        <button
+          className="flex items-center gap-1 text-[11px] mb-2 cursor-pointer"
+          style={{ color: 'var(--color-text-secondary)' }}
+          onClick={() => setExpanded((e) => !e)}
+        >
+          {expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+          {expanded ? 'Hide details' : 'View details'}
+        </button>
+      )}
+      {expanded && (
+        <pre
+          className="text-[10px] rounded-lg p-2.5 mb-2.5 overflow-x-auto"
+          style={{
+            background: 'var(--color-bg-tertiary)',
+            color: 'var(--color-text-secondary)',
+            fontFamily: 'monospace',
+            whiteSpace: 'pre-wrap',
+            wordBreak: 'break-all',
+            lineHeight: '1.5',
+          }}
+        >
+          {JSON.stringify(action.payload, null, 2)}
+        </pre>
+      )}
+      <div className="flex gap-2">
+        <button
+          onClick={() => decide('approved')}
+          disabled={busy}
+          className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-opacity cursor-pointer disabled:opacity-40"
+          style={{
+            background: 'color-mix(in srgb, var(--color-success) 12%, transparent)',
+            color: 'var(--color-success)',
+            border: '1px solid color-mix(in srgb, var(--color-success) 22%, transparent)',
+          }}
+        >
+          <CheckCircle size={12} />
+          Approve
+        </button>
+        <button
+          onClick={() => decide('denied')}
+          disabled={busy}
+          className="flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-lg text-xs font-semibold transition-opacity cursor-pointer disabled:opacity-40"
+          style={{
+            background: 'color-mix(in srgb, var(--color-error) 12%, transparent)',
+            color: 'var(--color-error)',
+            border: '1px solid color-mix(in srgb, var(--color-error) 22%, transparent)',
+          }}
+        >
+          <XCircle size={12} />
+          Deny
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/** The pending queue, one row per action. `maxHeight` caps the dock's slice; the cockpit passes none. */
+export function ApprovalList({ actions, maxHeight }: { actions: PendingApproval[]; maxHeight?: number }) {
+  return (
+    <ul data-approval-list className="overflow-y-auto" style={maxHeight ? { maxHeight } : undefined}>
+      {actions.map((a, i) => (
+        <ApprovalRow key={a.id} action={a} last={i === actions.length - 1} />
+      ))}
+    </ul>
+  );
+}
+
+/** The dock's live slice: what is waiting for a decision right now. */
+export function ApprovalsTab() {
+  const pending = usePendingApprovals();
+  return (
+    <SurfaceFrame source="approvals" title={pending.length ? `Approvals · ${pending.length} pending` : 'Approvals'} empty={APPROVALS_EMPTY}>
+      <ApprovalList actions={pending} maxHeight={480} />
+    </SurfaceFrame>
+  );
+}

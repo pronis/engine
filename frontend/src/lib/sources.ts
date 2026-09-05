@@ -19,11 +19,14 @@ export interface SourceStatus {
   detail?: string;
   /** route to the place it is configured */
   fix?: string;
+  /** what the last successful probe brought back, for consumers that show the rows */
+  data?: unknown;
 }
 
 export interface ProbeResult {
   state: SourceState;
   detail?: string;
+  data?: unknown;
 }
 
 export interface SourceDef {
@@ -89,12 +92,16 @@ export function createSourceRegistry(defs: SourceDef[], now: () => number = Date
 
   const set = (entry: Entry, result: ProbeResult) => {
     const prev = entry.status;
-    const changed = prev.state !== result.state || prev.detail !== result.detail;
+    const changed =
+      prev.state !== result.state ||
+      prev.detail !== result.detail ||
+      JSON.stringify(prev.data) !== JSON.stringify(result.data);
     if (!changed) return;
     entry.status = {
       ...prev,
       state: result.state,
       detail: result.detail,
+      data: result.data,
       since: prev.state === result.state ? prev.since : now(),
     };
     rebuild();
@@ -210,7 +217,10 @@ export const SOURCES: SourceDef[] = [
     label: 'Approvals',
     fix: '/settings',
     intervalMs: 10000,
-    probe: async () => ({ state: (await fetchPendingApprovals()).length ? 'ok' : 'empty' }),
+    probe: async () => {
+      const pending = await fetchPendingApprovals();
+      return { state: pending.length ? 'ok' : 'empty', data: pending };
+    },
   },
   {
     id: 'speech',

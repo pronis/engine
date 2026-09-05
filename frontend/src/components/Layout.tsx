@@ -1,5 +1,5 @@
 import { Outlet } from 'react-router';
-import { ApprovalBell } from './ApprovalBell';
+import { Dock } from './Dock/Dock';
 import { Sidebar } from './Sidebar/Sidebar';
 import { StatusRibbon } from './StatusRibbon';
 import { useAppStore } from '../lib/store';
@@ -11,7 +11,6 @@ export function Layout() {
     <div className="flex flex-col h-full w-full overflow-hidden relative">
       <div className="hud-backdrop" aria-hidden="true" />
       <StatusRibbon />
-      <ApprovalBell />
 
       <div className="flex flex-1 min-h-0 relative z-10">
         <Sidebar />
@@ -26,6 +25,7 @@ export function Layout() {
             <Outlet />
           </div>
         </main>
+        <Dock />
       </div>
     </div>
   );
