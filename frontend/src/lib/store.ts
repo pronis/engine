@@ -14,7 +14,7 @@ import type {
   ToolCallInfo,
   TokenUsage,
 } from '../types';
-import type { ManagedAgent } from './api';
+import type { ManagedAgent, PendingApproval } from './api';
 import { isEmbedOnlyModel } from './model-capabilities';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -41,6 +41,29 @@ const OPTIN_NAME_KEY = 'openjarvis-display-name';
 const OPTIN_EMAIL_KEY = 'openjarvis-email';
 const OPTIN_ANONID_KEY = 'openjarvis-anon-id';
 const OPTIN_SEEN_KEY = 'openjarvis-optin-seen';
+const DOCK_KEY = 'openjarvis-dock';
+
+export type DockTab = 'now' | 'approvals' | 'system';
+
+export interface ApprovalDecision {
+  action: PendingApproval;
+  decision: 'approved' | 'denied';
+  decidedAt: number;
+}
+
+function loadDock(): { open: boolean; tab: DockTab } {
+  try {
+    const raw = localStorage.getItem(DOCK_KEY);
+    if (raw) return { open: true, tab: 'now', ...JSON.parse(raw) };
+  } catch {
+    // fall through to the default
+  }
+  return { open: true, tab: 'now' };
+}
+
+function saveDock(open: boolean, tab: DockTab): void {
+  localStorage.setItem(DOCK_KEY, JSON.stringify({ open, tab }));
+}
 
 interface ConversationStore {
   version: 1;
@@ -167,8 +190,11 @@ interface AppState {
   // Sidebar
   sidebarOpen: boolean;
 
-  // System panel
+  // Dock — the right-hand panel; `systemPanelOpen` is its open/collapsed state
   systemPanelOpen: boolean;
+  dockTab: DockTab;
+  /** Approve/deny outcomes from this session, newest first — the cockpit's history. */
+  approvalHistory: ApprovalDecision[];
 
   // Opt-in sharing
   optInEnabled: boolean;
@@ -226,6 +252,9 @@ interface AppState {
   setSidebarOpen: (open: boolean) => void;
   toggleSystemPanel: () => void;
   setSystemPanelOpen: (open: boolean) => void;
+  setDockTab: (tab: DockTab) => void;
+  openDock: (tab: DockTab) => void;
+  recordApprovalDecision: (action: PendingApproval, decision: ApprovalDecision['decision']) => void;
 
   // Data sources (cached between visits to avoid empty-state flicker)
   cachedConnectors: CachedConnector[] | null;
@@ -261,6 +290,8 @@ interface AppState {
   setModelLoading: (loading: boolean) => void;
 }
 
+const dock = loadDock();
+
 export const useAppStore = create<AppState>((set, get) => {
   const initial = loadConversations();
   const convList = Object.values(initial.conversations).sort(
@@ -286,7 +317,9 @@ export const useAppStore = create<AppState>((set, get) => {
 
     commandPaletteOpen: false,
     sidebarOpen: true,
-    systemPanelOpen: true,
+    systemPanelOpen: dock.open,
+    dockTab: dock.tab,
+    approvalHistory: [],
 
     optInEnabled: localStorage.getItem(OPTIN_KEY) === 'true',
     optInDisplayName: localStorage.getItem(OPTIN_NAME_KEY) || '',
@@ -549,8 +582,21 @@ export const useAppStore = create<AppState>((set, get) => {
     setCommandPaletteOpen: (open: boolean) => set({ commandPaletteOpen: open }),
     toggleSidebar: () => set((s) => ({ sidebarOpen: !s.sidebarOpen })),
     setSidebarOpen: (open: boolean) => set({ sidebarOpen: open }),
-    toggleSystemPanel: () => set((s) => ({ systemPanelOpen: !s.systemPanelOpen })),
-    setSystemPanelOpen: (open: boolean) => set({ systemPanelOpen: open }),
+    toggleSystemPanel: () => get().setSystemPanelOpen(!get().systemPanelOpen),
+    setSystemPanelOpen: (open: boolean) => {
+      saveDock(open, get().dockTab);
+      set({ systemPanelOpen: open });
+    },
+    setDockTab: (tab: DockTab) => {
+      saveDock(get().systemPanelOpen, tab);
+      set({ dockTab: tab });
+    },
+    openDock: (tab: DockTab) => {
+      saveDock(true, tab);
+      set({ systemPanelOpen: true, dockTab: tab });
+    },
+    recordApprovalDecision: (action, decision) =>
+      set((s) => ({ approvalHistory: [{ action, decision, decidedAt: Date.now() }, ...s.approvalHistory].slice(0, 200) })),
 
     // ── Agents ─────────────────────────────────────────────────────
 

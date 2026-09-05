@@ -71,10 +71,44 @@ class Cdp {
     await cdp.send('Runtime.enable');
 
     await cdp.goto(`http://127.0.0.1:${port}/`);
+    // The first-visit opt-in modal would cover the shell in the screenshots.
+    await cdp.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'No Thanks')?.click()`);
+    await sleep(300);
     const ribbon = await cdp.eval(`(document.querySelector('[data-ribbon]')?.textContent || '').trim()`);
     if (!ribbon) return fail('no non-empty [data-ribbon] element on /');
     const apiChip = await cdp.eval(`!!document.querySelector('[data-source-chip="api"][data-state="offline"]')`);
     if (!apiChip) return fail(`ribbon carries no offline api chip with the backend down (ribbon text: ${JSON.stringify(ribbon)})`);
+
+    // The dock: open (or opened by its toggle), three tab headers, each body an honest placeholder.
+    let dockOpen = await cdp.eval(`document.querySelector('[data-dock]')?.getAttribute('data-open')`);
+    if (dockOpen !== 'true') {
+      await cdp.eval(`document.querySelector('[data-dock-toggle]')?.click()`);
+      await sleep(300);
+      dockOpen = await cdp.eval(`document.querySelector('[data-dock]')?.getAttribute('data-open')`);
+    }
+    if (dockOpen !== 'true') return fail(`dock did not open (data-open=${dockOpen})`);
+    const dockTabs = await cdp.eval(`[...document.querySelectorAll('[data-dock-tab]')].map((e) => e.getAttribute('data-dock-tab'))`);
+    if (dockTabs.length !== 3) return fail(`expected 3 dock tab headers, got ${JSON.stringify(dockTabs)}`);
+    const dockBodies = {};
+    for (const tab of dockTabs) {
+      await cdp.eval(`document.querySelector('[data-dock-tab="${tab}"]').click()`);
+      await sleep(300);
+      const body = await cdp.eval(`(() => { const f = document.querySelector('[data-dock-body] [data-surface]'); return f ? { state: f.getAttribute('data-state'), text: f.textContent.trim() } : null; })()`);
+      if (!body || !body.text) return fail(`dock tab ${tab} renders no [data-surface] body`);
+      if (body.state === 'ok') return fail(`dock tab ${tab} claims ok with the backend down`);
+      dockBodies[tab] = body.state;
+    }
+    if (await cdp.eval(`!!document.querySelector('[data-approvals-count]')`)) return fail('ribbon shows an approvals count while the approvals source is down');
+    const approvalsChip = await cdp.eval(`!!document.querySelector('[data-source-chip="approvals"]')`);
+    if (!approvalsChip) return fail('ribbon carries no approvals chip with the backend down');
+    const dockShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(process.env.SHOT.replace('cockpit', 'dock'), Buffer.from(dockShot.data, 'base64'));
+
+    await cdp.goto(`http://127.0.0.1:${port}/dashboard`);
+    const landed = await cdp.eval(`location.pathname + location.search`);
+    if (landed !== '/cockpit?tab=overview') return fail(`/dashboard landed on ${landed}, expected /cockpit?tab=overview`);
+    const strip = await cdp.eval(`document.querySelectorAll('[data-impairment-strip] [data-source-chip]').length`);
+    if (!strip) return fail('overview tab has no impairment strip chips');
 
     await cdp.goto(`http://127.0.0.1:${port}/cockpit`);
     const tabs = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]')].map((e) => e.textContent.trim())`);
@@ -86,7 +120,7 @@ class Cdp {
     fs.writeFileSync(process.env.SHOT, Buffer.from(shot.data, 'base64'));
     const bytes = fs.statSync(process.env.SHOT).size;
     if (bytes < 50000) return fail(`screenshot is ${bytes} bytes — a blank render (${process.env.SHOT})`);
-    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, tabs ${tabs.join('/')}, active frame ${frame}, screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();
