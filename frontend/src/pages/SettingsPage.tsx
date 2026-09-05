@@ -34,6 +34,8 @@ import {
   type InferenceSource,
 } from '../lib/api';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
+import { CUSTOM_LAYER_KEY, SLOTS, layoutStore, mergeLayout, useLayout, validateLayout, type LayoutStore, type SurfaceSlot } from '../lib/surfaces';
+import { catalogStore, useA2uiCatalog, validateCatalog, type A2uiCatalog, type CatalogStore } from '../lib/a2ui/catalog';
 
 const CLOUD_KEY_STATUS_CHANGED = 'openjarvis-cloud-key-status-changed';
 
@@ -224,6 +226,164 @@ function SettingRow({ label, description, children }: { label: string; descripti
       </div>
       <div>{children}</div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Settings → Interface: the owner's view of ui.json and the catalog
+// ---------------------------------------------------------------------------
+
+export type UiFileKind = 'layout' | 'catalog';
+
+/** A pasted file: accepted, or the first error with the JSON pointer (or line:column) it sits at. */
+export type PasteCheck =
+  | { ok: true; kind: 'layout'; slots: SurfaceSlot[] }
+  | { ok: true; kind: 'catalog'; catalog: A2uiCatalog }
+  | { ok: false; path: string; message: string };
+
+// The engine names a byte offset; the owner reads lines.
+function syntaxPath(text: string, message: string): string {
+  const m = /position (\d+)/.exec(message);
+  if (!m) return 'document';
+  const before = text.slice(0, Number(m[1]));
+  const line = before.split('\n').length;
+  const column = before.length - before.lastIndexOf('\n');
+  return `line ${line}, column ${column}`;
+}
+
+export function checkPaste(kind: UiFileKind, text: string): PasteCheck {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { ok: false, path: syntaxPath(text, message), message };
+  }
+  if (kind === 'layout') {
+    const check = validateLayout(raw);
+    return check.ok ? { ok: true, kind, slots: mergeLayout(SLOTS, check.entries) } : { ok: false, path: check.path, message: check.error };
+  }
+  const check = validateCatalog(raw);
+  return check.ok ? { ok: true, kind, catalog: check.catalog } : { ok: false, path: check.path, message: check.error };
+}
+
+/** The current layout written back as a ui.json: what the file would say to reproduce it. */
+export function layoutAsFile(slots: SurfaceSlot[]): string {
+  const present = new Map(slots.map((s) => [s.id, s]));
+  const entries = SLOTS.map((base) => {
+    const s = present.get(base.id);
+    return s ? { id: s.id, title: s.title, tab: s.tab, order: s.order } : { id: base.id, hidden: true };
+  });
+  return JSON.stringify({ slots: entries }, null, 2);
+}
+
+function customLayerPersisted(): boolean {
+  try {
+    return localStorage.getItem(CUSTOM_LAYER_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+const monoBox = { background: 'var(--color-bg-secondary)', color: 'var(--color-text-secondary)', border: '1px solid var(--color-border)' };
+const smallButton = 'px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default';
+
+function UiFile({ kind, name, current, sourceLabel, onApply, onReset }: {
+  kind: UiFileKind;
+  name: string;
+  current: string;
+  sourceLabel: string;
+  onApply: (check: PasteCheck & { ok: true }) => void;
+  onReset: () => void;
+}) {
+  const [text, setText] = useState('');
+  const check = text.trim() ? checkPaste(kind, text) : null;
+  return (
+    <div className="py-3" data-ui-file={kind} style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
+      <div className="flex items-center justify-between">
+        <div>
+          <div className="text-sm" style={{ color: 'var(--color-text)' }}>{name}</div>
+          <div className="text-xs mt-0.5" style={{ color: 'var(--color-text-tertiary)' }}>{sourceLabel}</div>
+        </div>
+        <button data-ui-reset={kind} onClick={() => { setText(''); onReset(); }} className={smallButton} style={monoBox}>
+          Reset to default
+        </button>
+      </div>
+      <pre data-ui-current={kind} className="mt-2 p-3 rounded-lg text-xs overflow-auto max-h-48" style={monoBox}>{current}</pre>
+      <textarea
+        data-ui-paste={kind}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={`Paste a replacement ${name} here; it is checked as you type and applied in memory until the next load.`}
+        rows={4}
+        spellCheck={false}
+        className="mt-2 w-full p-3 rounded-lg text-xs font-mono outline-none resize-y"
+        style={monoBox}
+      />
+      <div className="flex items-center justify-between mt-2 gap-3">
+        <div data-ui-result={kind} data-ok={check ? String(check.ok) : undefined} className="text-xs min-w-0 truncate" style={{ color: check && !check.ok ? 'var(--color-error)' : 'var(--color-text-tertiary)' }}>
+          {check === null ? 'Nothing pasted.' : check.ok ? 'Valid.' : `${check.path} — ${check.message}`}
+        </div>
+        <button data-ui-apply={kind} disabled={!check?.ok} onClick={() => { if (check?.ok) onApply(check); }} className={smallButton} style={monoBox}>
+          Apply
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Shows the two files as the app holds them, checks a paste, applies it live, and drops it on reset. */
+export function InterfaceSection({ layout = layoutStore, catalog = catalogStore }: { layout?: LayoutStore; catalog?: CatalogStore }) {
+  const layoutNow = useLayout(layout);
+  const catalogNow = useA2uiCatalog(catalog);
+  const [customOn, setCustomOn] = useState(customLayerPersisted);
+  const toggleCustom = () => {
+    const next = !customOn;
+    try {
+      if (next) localStorage.removeItem(CUSTOM_LAYER_KEY);
+      else localStorage.setItem(CUSTOM_LAYER_KEY, 'off');
+    } catch {
+      // storage denied: the switch still reads what the page will do on the next load
+    }
+    setCustomOn(next);
+  };
+  const layoutLabel = layoutNow.status ? `file rejected: ${layoutNow.status.detail ?? 'unreadable'} — built-in layout shown` : 'the layout in effect, written as the file';
+  const catalogLabel = { pending: 'loading the served file', file: 'the served file', fallback: `file rejected: ${catalogNow.detail ?? 'unreadable'} — built-in vocabulary shown`, pasted: 'a pasted catalog, in memory until the next load' }[catalogNow.source];
+  return (
+    <Section title="Interface">
+      <SettingRow label="Custom layer" description="ui.json, authored pages and the catalog, like ?ui=off when off. Applies on the next load.">
+        <button
+          data-ui-custom-switch
+          data-on={String(customOn)}
+          role="switch"
+          aria-checked={customOn}
+          onClick={toggleCustom}
+          className={smallButton}
+          style={{ ...monoBox, color: customOn ? 'var(--color-text)' : 'var(--color-text-tertiary)' }}
+        >
+          {customOn ? 'On' : 'Off'}
+        </button>
+      </SettingRow>
+      <UiFile
+        kind="layout"
+        name="ui.json"
+        current={layoutAsFile(layoutNow.slots)}
+        sourceLabel={layoutLabel}
+        onApply={(check) => { if (check.kind === 'layout') layout.override({ slots: check.slots, status: null }); }}
+        onReset={() => layout.override(null)}
+      />
+      <UiFile
+        kind="catalog"
+        name="a2ui-catalog.json"
+        current={JSON.stringify(catalogNow.catalog, null, 2)}
+        sourceLabel={catalogLabel}
+        onApply={(check) => { if (check.kind === 'catalog') catalog.override(check.catalog); }}
+        onReset={() => catalog.override(null)}
+      />
+      <p className="text-xs pt-3" style={{ color: 'var(--color-text-tertiary)' }}>
+        The format, the rule keys and the closed vocabulary are described in <a href="/README-ui.md" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)' }}>README-ui.md</a>, next to the files.
+      </p>
+    </Section>
   );
 }
 
@@ -435,6 +595,8 @@ export function SettingsPage() {
               </select>
             </SettingRow>
           </Section>
+
+          <InterfaceSection />
 
           {/* Connection */}
           <Section title="Connection">

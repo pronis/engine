@@ -36,34 +36,38 @@ export const FALLBACK_CATALOG: A2uiCatalog = {
   badge: { tag: 'span', class: 'a2ui-badge', text: 'text' },
 };
 
-export type CatalogCheck = { ok: true; catalog: A2uiCatalog } | { ok: false; error: string };
+/** `path` is the JSON pointer of the offending value, so a settings box can point at it. */
+export type CatalogCheck = { ok: true; catalog: A2uiCatalog } | { ok: false; error: string; path: string };
+
+const pointer = (key: string) => '/' + key.replace(/~/g, '~0').replace(/\//g, '~1');
 
 /** Keys starting with `_` are documentation, as in the shared file. One bad rule rejects the file. */
 export function validateCatalog(raw: unknown): CatalogCheck {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'catalog is not an object' };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: 'catalog is not an object', path: '/' };
   const catalog: A2uiCatalog = {};
   for (const [name, rule] of Object.entries(raw as Record<string, unknown>)) {
     if (name.startsWith('_')) continue;
-    if (!NAME.test(name)) return { ok: false, error: `bad component name "${name}"` };
-    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return { ok: false, error: `rule "${name}" is not an object` };
+    const path = pointer(name);
+    if (!NAME.test(name)) return { ok: false, error: `bad component name "${name}"`, path };
+    if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return { ok: false, error: `rule "${name}" is not an object`, path };
     const r = rule as Record<string, unknown>;
-    if (typeof r.tag !== 'string' || !SAFE_TAGS.has(r.tag)) return { ok: false, error: `rule "${name}" tag ${JSON.stringify(r.tag)} is not allowed` };
-    if (typeof r.class !== 'string') return { ok: false, error: `rule "${name}" has no class` };
-    if (r.text !== undefined && typeof r.text !== 'string') return { ok: false, error: `rule "${name}" text is not a string` };
-    if (r.each !== undefined && typeof r.each !== 'string') return { ok: false, error: `rule "${name}" each is not a string` };
+    if (typeof r.tag !== 'string' || !SAFE_TAGS.has(r.tag)) return { ok: false, error: `rule "${name}" tag ${JSON.stringify(r.tag)} is not allowed`, path: `${path}/tag` };
+    if (typeof r.class !== 'string') return { ok: false, error: `rule "${name}" has no class`, path: `${path}/class` };
+    if (r.text !== undefined && typeof r.text !== 'string') return { ok: false, error: `rule "${name}" text is not a string`, path: `${path}/text` };
+    if (r.each !== undefined && typeof r.each !== 'string') return { ok: false, error: `rule "${name}" each is not a string`, path: `${path}/each` };
     if (r.attrs !== undefined && (!Array.isArray(r.attrs) || !r.attrs.every((a) => typeof a === 'string' && NAME.test(a)))) {
-      return { ok: false, error: `rule "${name}" attrs must be a list of attribute names` };
+      return { ok: false, error: `rule "${name}" attrs must be a list of attribute names`, path: `${path}/attrs` };
     }
     catalog[name] = { tag: r.tag, class: r.class, text: r.text as string | undefined, attrs: r.attrs as string[] | undefined, each: r.each as string | undefined };
   }
-  if (Object.keys(catalog).length === 0) return { ok: false, error: 'catalog defines no components' };
+  if (Object.keys(catalog).length === 0) return { ok: false, error: 'catalog defines no components', path: '/' };
   return { ok: true, catalog };
 }
 
 export interface CatalogState {
   catalog: A2uiCatalog;
-  /** `pending` until the first fetch settles; `fallback` is the chip-raising state */
-  source: 'pending' | 'file' | 'fallback';
+  /** `pending` until the first fetch settles; `fallback` is the chip-raising state; `pasted` is a settings override */
+  source: 'pending' | 'file' | 'fallback' | 'pasted';
   /** the load error, verbatim */
   detail?: string;
   since: number;
@@ -73,11 +77,14 @@ export interface CatalogStore {
   load(): Promise<CatalogState>;
   get(): CatalogState;
   subscribe(listener: () => void): () => void;
+  /** A pasted catalog shown in place of the file, in memory only; null drops it and the file's result is back. */
+  override(next: A2uiCatalog | null): void;
 }
 
 /** Fetches the catalog once; every subscriber shares the result. */
 export function createCatalogStore(fetchImpl: () => Promise<Response>, now: () => number = Date.now): CatalogStore {
   let state: CatalogState = { catalog: FALLBACK_CATALOG, source: 'pending', since: now() };
+  let pasted: CatalogState | null = null;
   let loading: Promise<CatalogState> | null = null;
   const listeners = new Set<() => void>();
   const set = (next: Omit<CatalogState, 'since'>) => {
@@ -103,7 +110,11 @@ export function createCatalogStore(fetchImpl: () => Promise<Response>, now: () =
   };
   return {
     load,
-    get: () => state,
+    get: () => pasted ?? state,
+    override(next) {
+      pasted = next ? { catalog: next, source: 'pasted', since: now() } : null;
+      listeners.forEach((l) => l());
+    },
     subscribe(listener) {
       listeners.add(listener);
       void load();

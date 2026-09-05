@@ -75,9 +75,9 @@ describe('validateLayout / mergeLayout', () => {
   it('accepts only the four changeable keys', () => {
     const check = validateLayout({ slots: [{ id: 'dock-now', title: 'Live', tab: 'live', order: 9, hidden: false, zone: 'cockpit', optional: false }] });
     expect(check).toEqual({ ok: true, entries: [{ id: 'dock-now', title: 'Live', tab: 'live', order: 9, hidden: false }] });
-    expect(validateLayout({ slots: [{}] })).toEqual({ ok: false, error: 'slots[0] has no id' });
-    expect(validateLayout({ slots: [{ id: 'x', hidden: 'yes' }] })).toEqual({ ok: false, error: 'slots[0] hidden is not a boolean' });
-    expect(validateLayout({})).toEqual({ ok: false, error: 'layout has no "slots" list' });
+    expect(validateLayout({ slots: [{}] })).toEqual({ ok: false, error: 'slots[0] has no id', path: '/slots/0/id' });
+    expect(validateLayout({ slots: [{ id: 'x', hidden: 'yes' }] })).toEqual({ ok: false, error: 'slots[0] hidden is not a boolean', path: '/slots/0/hidden' });
+    expect(validateLayout({})).toEqual({ ok: false, error: 'layout has no "slots" list', path: '/slots' });
   });
 
   it('merge never changes zone or optional and leaves untouched slots as they were', () => {
