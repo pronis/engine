@@ -127,6 +127,17 @@ export interface ChatMessage {
   usage?: TokenUsage;
   telemetry?: MessageTelemetry;
   audio?: { url: string };
+  /** generated blocks (`event: ui` frames) shown between the tool calls and the text */
+  uiBlocks?: A2uiNode[];
+}
+
+// --- Generative UI ---
+
+/** One node of a generated block: a closed-catalog component name, its props, its children. */
+export interface A2uiNode {
+  component: string;
+  props?: Record<string, unknown>;
+  children?: A2uiNode[];
 }
 
 export interface Conversation {

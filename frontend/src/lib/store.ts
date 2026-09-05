@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  A2uiNode,
   Conversation,
   ChatMessage,
   LiveEnergyMetrics,
@@ -217,6 +218,7 @@ interface AppState {
     audio?: { url: string },
     researchTraces?: ResearchSearchTrace[],
     researchSources?: ResearchSource[],
+    uiBlocks?: A2uiNode[],
   ) => void;
   setStreamState: (state: Partial<StreamState>) => void;
   resetStream: () => void;
@@ -468,6 +470,7 @@ export const useAppStore = create<AppState>((set, get) => {
       audio?: { url: string },
       researchTraces?: ResearchSearchTrace[],
       researchSources?: ResearchSource[],
+      uiBlocks?: A2uiNode[],
     ) => {
       const store = loadConversations();
       const conv = store.conversations[conversationId];
@@ -481,6 +484,7 @@ export const useAppStore = create<AppState>((set, get) => {
         if (audio) lastMsg.audio = audio;
         if (researchTraces) lastMsg.researchTraces = researchTraces;
         if (researchSources) lastMsg.researchSources = researchSources;
+        if (uiBlocks) lastMsg.uiBlocks = uiBlocks;
         conv.updatedAt = Date.now();
         saveConversations(store);
         if (get().activeId === conversationId) {

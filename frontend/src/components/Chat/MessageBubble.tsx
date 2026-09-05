@@ -11,6 +11,7 @@ import { ToolCallCard } from './ToolCallCard';
 import { ResearchTimeline } from './ResearchTimeline';
 import { rehypeCitations } from '../../lib/rehype-citations';
 import { XRayFooter } from './XRayFooter';
+import { UiBlocks } from '../../lib/a2ui/render';
 import type { ChatMessage } from '../../types';
 
 function stripThinkTags(text: string): string {
@@ -159,6 +160,9 @@ export function MessageBubble({ message, isLive = false }: Props) {
           ))}
         </div>
       )}
+
+      {/* Generated blocks — between the tool calls and the text they belong to */}
+      {message.uiBlocks && message.uiBlocks.length > 0 && <UiBlocks blocks={message.uiBlocks} />}
 
       {/* Audio player (e.g. morning digest) */}
       {message.audio?.url && <AudioPlayer src={message.audio.url} />}
