@@ -13,6 +13,7 @@ import {
 import { MicButton } from './MicButton';
 import { useSpeech } from '../../hooks/useSpeech';
 import type {
+  A2uiNode,
   ChatMessage,
   MessageTelemetry,
   ResearchSearchTrace,
@@ -225,6 +226,7 @@ export function InputArea() {
     let complexity: { score: number; tier: string; suggested_max_tokens: number } | undefined;
     let routedEngine: string | undefined;
     const toolCalls: ToolCallInfo[] = [];
+    const uiBlocks: A2uiNode[] = [];
     const researchTraces: ResearchSearchTrace[] = [];
     const researchSourcesByRef = new Map<number, ResearchSource>();
     const flushSources = () =>
@@ -425,6 +427,25 @@ export function InputArea() {
             });
             updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
           } catch {}
+        } else if (eventName === 'ui') {
+          // A generated block joins the turn as data; the renderer decides what it becomes.
+          try {
+            const data = JSON.parse(sseEvent.data);
+            if (data?.name === 'a2ui.panel') {
+              uiBlocks.push(data.value as A2uiNode);
+              updateLastAssistant(
+                convId,
+                accumulatedContent,
+                toolCalls.length > 0 ? [...toolCalls] : undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                undefined,
+                [...uiBlocks],
+              );
+            }
+          } catch {}
         } else {
           try {
             const data = JSON.parse(sseEvent.data);
@@ -516,6 +537,7 @@ export function InputArea() {
         audioMeta,
         researchTraces.length > 0 ? researchTraces : undefined,
         researchSourcesByRef.size > 0 ? flushSources() : undefined,
+        uiBlocks.length > 0 ? uiBlocks : undefined,
       );
       if (timerRef.current) {
         clearInterval(timerRef.current);

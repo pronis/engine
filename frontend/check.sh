@@ -24,12 +24,31 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// One stubbed turn: a model list so the composer enables, and a chat completion
+// whose SSE carries a `ui` frame — a heading, a <script>-bearing text, an unknown
+// component and an each-loop — so the renderer's DOM is asserted end to end.
+const UI_FRAME = { name: 'a2ui.panel', value: { component: 'panel', children: [
+  { component: 'heading', props: { text: 'Stubbed panel' } },
+  { component: 'text', props: { text: '<script>alert(1)</script>', onclick: 'alert(2)' } },
+  { component: 'widget' },
+  { component: 'list', props: { each: [{ name: 'one' }, { name: 'two' }] }, children: [{ component: 'listItem', children: [{ component: 'badge', props: { text: { path: 'name' } } }] }] },
+] } };
+const SSE_TURN = [
+  `event: ui\ndata: ${JSON.stringify(UI_FRAME)}\n`,
+  `data: ${JSON.stringify({ choices: [{ delta: { content: 'Here is the panel.' } }] })}\n`,
+  `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n`,
+  'data: [DONE]\n',
+].join('\n') + '\n';
+
 // Static server with SPA fallback: /cockpit must land on index.html.
-// Anything under /v1 or /health answers 503 so the app sees a dead backend, not the SPA shell.
+// Anything under /v1 or /health answers 503 so the app sees a dead backend, not the SPA shell —
+// except the two routes the stubbed turn needs; /health stays 503 so every source still reads offline.
 function serve(dist, port) {
   return new Promise((res) => {
     const srv = http.createServer((req, resp) => {
       const url = new URL(req.url, 'http://x');
+      if (req.method === 'GET' && url.pathname === '/v1/models') { resp.writeHead(200, { 'content-type': 'application/json' }); resp.end(JSON.stringify({ object: 'list', data: [{ id: 'stub-model', object: 'model', created: 0, owned_by: 'check' }] })); return; }
+      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') { resp.writeHead(200, { 'content-type': 'text/event-stream' }); resp.end(SSE_TURN); return; }
       if (/^\/(v1|health|api)(\/|$)/.test(url.pathname)) { resp.writeHead(503); resp.end(); return; }
       let file = path.join(dist, url.pathname);
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
@@ -143,7 +162,38 @@ class Cdp {
     fs.writeFileSync(activityPath, Buffer.from(activityShot.data, 'base64'));
     const activityBytes = fs.statSync(activityPath).size;
     if (activityBytes < 50000) return fail(`activity screenshot is ${activityBytes} bytes — a blank render (${activityPath})`);
-    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    // The chat turn: type, send, and the stubbed ui frame becomes DOM inside the assistant bubble —
+    // catalog tags, text as text, no script and no handler, the unknown component a visible placeholder.
+    await cdp.goto(`http://127.0.0.1:${port}/`);
+    for (let i = 0; i < 50 && await cdp.eval(`!document.querySelector('button[title="Send message"]')`); i++) await sleep(100);
+    await cdp.eval(`(() => { const ta = document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'show me a panel'); ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    await sleep(200);
+    const sent = await cdp.eval(`(() => { const b = document.querySelector('button[title="Send message"]'); if (!b || b.disabled) return false; b.click(); return true; })()`);
+    if (!sent) return fail('the composer never enabled with the stubbed model list');
+    let blocks = null;
+    for (let i = 0; i < 50 && !blocks; i++) { await sleep(100); blocks = await cdp.eval(`document.querySelector('[data-a2ui-blocks]') ? true : null`); }
+    if (!blocks) return fail('no [data-a2ui-blocks] rendered after the stubbed turn');
+    const ui = await cdp.eval(`(() => { const b = document.querySelector('[data-a2ui-blocks]'); return {
+      heading: b.querySelector('.a2ui-panel > .a2ui-heading')?.textContent,
+      text: b.querySelector('.a2ui-text')?.textContent,
+      scripts: b.querySelectorAll('script').length, handlers: b.querySelectorAll('[onclick]').length,
+      unknown: b.querySelector('[data-unknown-component="widget"]')?.textContent,
+      badges: [...b.querySelectorAll('.a2ui-list .a2ui-badge')].map((e) => e.textContent),
+      chip: !!b.querySelector('[data-source-chip]'),
+      body: !!b.closest('.group')?.querySelector('.prose'),
+    }; })()`);
+    if (ui.heading !== 'Stubbed panel') return fail(`ui frame heading not rendered: ${JSON.stringify(ui)}`);
+    if (ui.text !== '<script>alert(1)</script>' || ui.scripts || ui.handlers) return fail(`ui frame rendered markup, not text: ${JSON.stringify(ui)}`);
+    if (!ui.unknown) return fail(`unknown component left no placeholder: ${JSON.stringify(ui)}`);
+    if (ui.badges.join(',') !== 'one,two') return fail(`each loop did not bind its items: ${JSON.stringify(ui)}`);
+    if (ui.chip) return fail('catalog chip raised although /a2ui-catalog.json is served from dist');
+    if (!ui.body) return fail('blocks rendered outside the assistant bubble that carries the text');
+    const chatShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    const chatPath = process.env.SHOT.replace('cockpit', 'chat');
+    fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
+    const chatBytes = fs.statSync(chatPath).size;
+    if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
+    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();
