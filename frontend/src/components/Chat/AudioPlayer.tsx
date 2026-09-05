@@ -1,5 +1,6 @@
 import { useRef, useState, useEffect, useCallback } from 'react';
 import { Play, Pause, Volume2 } from 'lucide-react';
+import { reportSpeaking } from '../Avatar/useAvatarState';
 
 interface AudioPlayerProps {
   src: string;
@@ -48,6 +49,13 @@ export function AudioPlayer({ src }: AudioPlayerProps) {
       el.removeEventListener('ended', onEnded);
     };
   }, []);
+
+  // The avatar shows "speaking" while any player is playing.
+  useEffect(() => {
+    if (!playing) return;
+    reportSpeaking(true);
+    return () => reportSpeaking(false);
+  }, [playing]);
 
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0;
 

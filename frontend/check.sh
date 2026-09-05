@@ -101,8 +101,18 @@ class Cdp {
     if (await cdp.eval(`!!document.querySelector('[data-approvals-count]')`)) return fail('ribbon shows an approvals count while the approvals source is down');
     const approvalsChip = await cdp.eval(`!!document.querySelector('[data-source-chip="approvals"]')`);
     if (!approvalsChip) return fail('ribbon carries no approvals chip with the backend down');
+    // The avatar: both orbs in the DOM, grey offline with no backend, and a real click on the ribbon one opens the cockpit.
+    const orbs = await cdp.eval(`[...document.querySelectorAll('[data-avatar-ring]')].map((e) => e.getAttribute('data-avatar-state'))`);
+    if (orbs.length !== 2) return fail(`expected 2 avatar orbs (ribbon + dock), got ${JSON.stringify(orbs)}`);
+    if (!orbs.every((s) => s === 'offline')) return fail(`avatar not offline with the backend down: ${JSON.stringify(orbs)}`);
     const dockShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(process.env.SHOT.replace('cockpit', 'dock'), Buffer.from(dockShot.data, 'base64'));
+
+    const orbBox = await cdp.eval(`(() => { const r = document.querySelector('[data-ribbon] [data-avatar-state="offline"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: orbBox.x, y: orbBox.y, button: 'left', clickCount: 1 });
+    await sleep(500);
+    const afterClick = await cdp.eval(`location.pathname`);
+    if (afterClick !== '/cockpit') return fail(`clicking the avatar landed on ${afterClick}, expected /cockpit`);
 
     await cdp.goto(`http://127.0.0.1:${port}/dashboard`);
     const landed = await cdp.eval(`location.pathname + location.search`);
@@ -120,7 +130,7 @@ class Cdp {
     fs.writeFileSync(process.env.SHOT, Buffer.from(shot.data, 'base64'));
     const bytes = fs.statSync(process.env.SHOT).size;
     if (bytes < 50000) return fail(`screenshot is ${bytes} bytes — a blank render (${process.env.SHOT})`);
-    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();

@@ -4,6 +4,7 @@ import { useAppStore } from '../lib/store';
 import { fetchManagedAgents } from '../lib/api';
 import { useSource, useSourceRegistry } from '../lib/sources';
 import { SourceChip } from './SurfaceFrame';
+import { AvatarOrb } from './Avatar/AvatarOrb';
 
 type PulseState = 'idle' | 'inferencing' | 'agent-active';
 
@@ -119,8 +120,9 @@ export function StatusRibbon() {
           <span>{pendingCount > 99 ? '99+' : pendingCount}</span>
         </button>
       )}
-      {/* Reserved for the avatar orb. */}
-      <div data-ribbon-avatar className="shrink-0 w-6 h-6" />
+      <div data-ribbon-avatar className="shrink-0 flex items-center">
+        <AvatarOrb size="small" />
+      </div>
     </div>
   );
 }

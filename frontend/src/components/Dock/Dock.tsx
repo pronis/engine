@@ -3,6 +3,7 @@ import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useAppStore } from '../../lib/store';
 import type { DockTab } from '../../lib/store';
 import { slotsIn } from '../../lib/surfaces';
+import { AvatarOrb } from '../Avatar/AvatarOrb';
 import { SurfaceFrame } from '../SurfaceFrame';
 import { ApprovalsTab } from './ApprovalsTab';
 import { SystemTab } from './SystemTab';
@@ -64,8 +65,6 @@ export function Dock() {
         </button>
         {open && (
           <>
-            {/* Reserved for the large avatar orb. */}
-            <div data-dock-avatar className="w-8 h-8 shrink-0" />
             <nav data-dock-tabs className="flex items-center gap-1 flex-1 min-w-0">
               {tabs.map((t) => {
                 const isActive = t.tab === activeTab;
@@ -90,6 +89,11 @@ export function Dock() {
           </>
         )}
       </div>
+      {open && (
+        <div data-dock-avatar className="flex justify-center py-3 shrink-0" style={{ borderBottom: '1px solid var(--color-border)' }}>
+          <AvatarOrb size="large" />
+        </div>
+      )}
       {open && (
         <div data-dock-body className="flex-1 min-h-0 overflow-y-auto p-3">
           <Body />
