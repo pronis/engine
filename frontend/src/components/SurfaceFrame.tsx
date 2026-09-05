@@ -54,13 +54,15 @@ interface SurfaceFrameProps {
   /** the one sentence saying what would put something here */
   empty: string;
   children?: ReactNode;
+  /** rendered in every state — history a disconnect must not clear */
+  keep?: ReactNode;
 }
 
 /**
  * Every surface renders inside this. The title row is always there; the
  * children only on `ok`; otherwise the honest placeholder for the state.
  */
-export function SurfaceFrame({ source, title, empty, children }: SurfaceFrameProps) {
+export function SurfaceFrame({ source, title, empty, children, keep }: SurfaceFrameProps) {
   const status = useSource(source);
   return (
     <section
@@ -91,6 +93,7 @@ export function SurfaceFrame({ source, title, empty, children }: SurfaceFramePro
           {status.label} is not configured in this install.
         </p>
       )}
+      {keep}
     </section>
   );
 }

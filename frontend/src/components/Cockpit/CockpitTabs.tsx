@@ -2,6 +2,7 @@ import type { ComponentType } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { slotsIn } from '../../lib/surfaces';
 import { SurfaceFrame } from '../SurfaceFrame';
+import { ActivityTab } from './ActivityTab';
 import { ApprovalsTab } from './ApprovalsTab';
 import { OverviewTab } from './OverviewTab';
 
@@ -14,16 +15,12 @@ interface TabSpec {
 // Tabs with a body of their own.
 const BUILT: Record<string, ComponentType> = {
   overview: OverviewTab,
+  activity: ActivityTab,
   approvals: ApprovalsTab,
 };
 
 // The rest: which source each answers to, and what would put something there.
 const TABS: Record<string, TabSpec> = {
-  activity: {
-    source: 'agents-ws',
-    empty: 'A running agent or a tool call puts a row here.',
-    body: 'Runs, steps and tool calls land here.',
-  },
   senses: {
     source: 'gateway',
     empty: 'A sense event from the gateway puts a row here.',

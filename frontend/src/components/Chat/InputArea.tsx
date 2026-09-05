@@ -404,10 +404,7 @@ export function InputArea() {
               activeToolCalls: [...toolCalls],
             });
             updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
-            useAppStore.getState().addLogEntry({
-              timestamp: Date.now(), level: 'info', category: 'tool',
-              message: `Calling ${data.tool}(${serializeToolCallArguments(data.arguments)})`,
-            });
+            useAppStore.getState().pushActivity({ source: 'tool', call: { ...tc } });
           } catch {}
         } else if (eventName === 'tool_call_end') {
           try {
@@ -419,6 +416,8 @@ export function InputArea() {
               tc.status = data.success ? 'success' : 'error';
               tc.latency = data.latency;
               tc.result = data.result;
+              // The same id as the start: the row grows from arguments to result.
+              useAppStore.getState().pushActivity({ source: 'tool', call: { ...tc } });
             }
             setStreamState({
               phase: 'Generating...',

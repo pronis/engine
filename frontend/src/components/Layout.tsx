@@ -3,9 +3,12 @@ import { Dock } from './Dock/Dock';
 import { Sidebar } from './Sidebar/Sidebar';
 import { StatusRibbon } from './StatusRibbon';
 import { useAppStore } from '../lib/store';
+import { ALL_AGENTS, useAgentEvents } from '../lib/useAgentEvents';
 
 export function Layout() {
   const sidebarOpen = useAppStore((s) => s.sidebarOpen);
+  // The live agent feed outlives any tab: rows collect here whatever is on screen.
+  useAgentEvents(ALL_AGENTS, (event) => useAppStore.getState().pushActivity({ source: 'agent', event }));
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden relative">
