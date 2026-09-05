@@ -170,6 +170,10 @@ class Cdp {
     await sleep(200);
     const sent = await cdp.eval(`(() => { const b = document.querySelector('button[title="Send message"]'); if (!b || b.disabled) return false; b.click(); return true; })()`);
     if (!sent) return fail('the composer never enabled with the stubbed model list');
+    // Voice preview: the composer renders and, with no speech backend, no transcript strip mounts above it.
+    const composer = await cdp.eval(`({ textarea: !!document.querySelector('textarea'), strip: !!document.querySelector('[data-transcript-preview]') })`);
+    if (!composer.textarea) return fail('no composer textarea on /');
+    if (composer.strip) return fail('a transcript preview strip mounted with no speech backend');
     let blocks = null;
     for (let i = 0; i < 50 && !blocks; i++) { await sleep(100); blocks = await cdp.eval(`document.querySelector('[data-a2ui-blocks]') ? true : null`); }
     if (!blocks) return fail('no [data-a2ui-blocks] rendered after the stubbed turn');
@@ -193,7 +197,7 @@ class Cdp {
     fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
     const chatBytes = fs.statSync(chatPath).size;
     if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
-    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();

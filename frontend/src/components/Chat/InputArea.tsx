@@ -11,6 +11,7 @@ import {
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
+import { TranscriptPreview } from './TranscriptPreview';
 import { useSpeech } from '../../hooks/useSpeech';
 import type {
   A2uiNode,
@@ -81,7 +82,9 @@ function useResearchCorpusSync(enabled: boolean): {
 }
 
 export function InputArea() {
-  const [input, setInput] = useState('');
+  const input = useAppStore((s) => s.composerDraft);
+  const setInput = useAppStore((s) => s.setComposerDraft);
+  const acceptTranscript = useAppStore((s) => s.acceptTranscript);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -107,7 +110,12 @@ export function InputArea() {
   const {
     state: speechState,
     error: speechError,
+    clearError: clearSpeechError,
     available: speechAvailable,
+    source: speechSource,
+    interim: speechInterim,
+    elapsedMs: speechElapsedMs,
+    level: speechLevel,
     startRecording,
     stopRecording,
   } = useSpeech();
@@ -135,26 +143,18 @@ export function InputArea() {
     : streamState.isStreaming ? 'streaming'
     : undefined;
 
-  useEffect(() => {
-    if (speechError) {
-      toast.error(speechError, { duration: 8000 });
-    }
-  }, [speechError]);
-
   const handleMicClick = useCallback(async () => {
     if (speechState === 'recording') {
       try {
-        const text = await stopRecording();
-        if (text) {
-          setInput((prev) => (prev ? prev + ' ' + text : text));
-        }
+        // The transcript lands in the draft as editable text; sending stays the user's click.
+        acceptTranscript(await stopRecording());
       } catch {
-        // Error is captured in useSpeech
+        // Error is captured in useSpeech and shown by TranscriptPreview
       }
     } else {
       await startRecording();
     }
-  }, [speechState, startRecording, stopRecording]);
+  }, [speechState, startRecording, stopRecording, acceptTranscript]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -616,6 +616,18 @@ export function InputArea() {
           </div>
         )}
       </div>
+      {/* Absent speech backend: no strip at all — the mic tooltip already says so. */}
+      {speechEnabled && speechSource.state !== 'absent' && (
+        <TranscriptPreview
+          state={speechState}
+          elapsedMs={speechElapsedMs}
+          level={speechLevel}
+          interim={speechInterim}
+          error={speechError}
+          source={speechSource}
+          onDismiss={clearSpeechError}
+        />
+      )}
       <div
         className="flex items-center gap-2 rounded-2xl px-4 py-3 transition-shadow"
         style={{
