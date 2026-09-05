@@ -1,5 +1,5 @@
 {
-  "_comment": "The no-code seam shared with the external cockpit renderer: editing a rule here reshapes every a2ui.panel rendered, with no code change. tag/class pick the DOM node; text names the prop copied in as text content (a {path:...} value binds against the enclosing each item); attrs names props mirrored onto data-* for CSS to key on; each names the prop whose array value repeats this node's children once per item.",
+  "_comment": "The no-code seam shared with the external cockpit renderer: editing a rule here reshapes every a2ui.panel rendered, with no code change. tag/class pick the DOM node; text names the prop copied in as text content (a {path:\"/…\"} value binds against the page data model, a bare {path:\"name\"} against the enclosing each item); attrs names props mirrored onto data-* for CSS to key on; each names the prop whose array value repeats this node's children once per item.",
   "panel":     { "tag": "section", "class": "a2ui-panel" },
   "heading":   { "tag": "h3",      "class": "a2ui-heading",   "text": "text" },
   "text":      { "tag": "p",       "class": "a2ui-text",      "text": "text" },
@@ -9,6 +9,6 @@
   "badge":     { "tag": "span",    "class": "a2ui-badge",     "text": "text" },
   "page":      { "tag": "div",     "class": "a2ui-page",      "text": "title" },
   "section":   { "tag": "section", "class": "a2ui-section",   "text": "heading" },
-  "statRow":   { "tag": "div",     "class": "a2ui-statrow" },
+  "statRow":   { "tag": "div",     "class": "a2ui-statrow",   "each": "each" },
   "stat":      { "tag": "div",     "class": "a2ui-stat",      "text": "value", "attrs": ["label", "unit"] }
 }
