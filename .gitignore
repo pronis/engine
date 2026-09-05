@@ -135,3 +135,7 @@ PATCHES.md
 PROGRESS.md
 BATCH.md
 THREAT_MODEL.md
+
+# stray bun lockfile — this is an npm project (package-lock.json is the lockfile)
+frontend/bun.lock
+frontend/bun.lockb
