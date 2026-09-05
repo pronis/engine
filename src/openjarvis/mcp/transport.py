@@ -4,17 +4,19 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import queue
 import subprocess
 import threading
 import time
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from openjarvis.mcp.protocol import MCPRequest, MCPResponse
 
 if TYPE_CHECKING:
     from openjarvis.mcp.server import MCPServer
+    from openjarvis.security.secret_proxy import SecretProxy
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +75,18 @@ class StdioTransport(MCPTransport):
         command: List[str],
         *,
         response_timeout: float = 600.0,
+        env: Optional[Dict[str, str]] = None,
+        secret_proxy: Optional["SecretProxy"] = None,
     ) -> None:
         if response_timeout <= 0:
             raise ValueError("response_timeout must be positive")
+        # ``_command`` and ``_env`` keep whatever the config held — including
+        # ``{{oj:secret:NAME}}`` placeholders. Nothing on this object is ever
+        # rewritten to a real credential; the proxy resolves a private copy at
+        # the one point the child process is actually launched.
         self._command = command
+        self._env = env
+        self._secret_proxy = secret_proxy
         self._response_timeout = response_timeout
         self._process: Optional[subprocess.Popen[str]] = None
         self._stdout_queue: queue.Queue[Any] = queue.Queue(
@@ -94,12 +104,21 @@ class StdioTransport(MCPTransport):
 
     def _start(self) -> None:
         """Start the subprocess."""
+        command = self._command
+        env = self._env
+        if self._secret_proxy is not None:
+            command = self._secret_proxy.substitute(command)
+            env = self._secret_proxy.substitute(env)
+        child_env = None
+        if env:
+            child_env = {**os.environ, **env}
         self._process = subprocess.Popen(
-            self._command,
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            env=child_env,
         )
         self._reader_thread = threading.Thread(
             target=self._read_stdout,
@@ -271,11 +290,15 @@ class StreamableHTTPTransport(MCPTransport):
         token: Optional[str] = None,
         connect_timeout: float = 10.0,
         request_timeout: float = 60.0,
+        secret_proxy: Optional["SecretProxy"] = None,
     ) -> None:
         import httpx
 
         self._url = url
+        # Stays whatever the config held — a placeholder stays a placeholder
+        # here, so a repr, a digest or an audit row never carries the secret.
         self._token = token
+        self._secret_proxy = secret_proxy
         self._session_id: Optional[str] = None
         self._client = httpx.Client(
             timeout=httpx.Timeout(
@@ -307,8 +330,13 @@ class StreamableHTTPTransport(MCPTransport):
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
-        if self._token:
-            headers["Authorization"] = f"Bearer {self._token}"
+        token = self._token
+        if self._secret_proxy is not None:
+            # The outermost boundary: the real value exists only in this local
+            # ``headers`` dict, for the length of the request being built.
+            token = self._secret_proxy.substitute(token)
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         if self._session_id is not None:
             headers["Mcp-Session-Id"] = self._session_id
         return headers

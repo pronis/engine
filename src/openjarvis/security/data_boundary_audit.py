@@ -16,10 +16,12 @@ automatic access-token refresh against a stored ``refresh_token``
 unknown — this codebase does not call a revoke endpoint, ``disconnect()``
 only deletes the local file.
 
-Upgrade path (not built here): NanoClaw's OneCLI pattern injects real
-credentials at a proxy so the agent process only ever holds placeholders, and
-a spawn aborts if the credential vault is down — stronger than the file-mode
-and location auditing this module does.
+That placeholder-and-proxy upgrade — NanoClaw's OneCLI pattern, where the agent
+process holds only ``{{oj:secret:NAME}}`` and the real value is substituted at
+the request boundary — is now available as ``[security.secret_proxy]``
+(``security.secret_proxy``), so the audit also reports whether it is on: file
+modes are the fallback protection for the credentials still stored in the
+clear, not the goal.
 """
 
 from __future__ import annotations
@@ -474,6 +476,7 @@ def build_data_boundary_report(
             builder,
             has_external_surface=_has_external_surface(active_config, active_tools),
         )
+        _audit_secret_proxy(active_config, builder)
 
     if root_path is not None:
         _audit_local_stores(root_path, builder, config=active_config)
@@ -1155,6 +1158,40 @@ def _audit_local_stores(
                 location=location,
                 absolute_location=str(path),
             )
+
+
+def _audit_secret_proxy(config: Any, builder: _FindingBuilder) -> None:
+    """Report whether real credentials ever enter the agent process."""
+    cfg = getattr(getattr(config, "security", None), "secret_proxy", None)
+    enabled = bool(getattr(cfg, "enabled", False))
+    builder.add(
+        finding_id="secret-proxy",
+        status="info",
+        title=(
+            "Credentials are substituted at the request boundary"
+            if enabled
+            else "Credentials are held in the agent process"
+        ),
+        potential_data_path="credential values -> agent process memory",
+        evidence=(
+            "[security.secret_proxy] is on: a config value written "
+            "{{oj:secret:NAME}} stays a placeholder on every agent-side "
+            "object, record and event, and the real value is read from the "
+            "vault only while the outbound request is built"
+            if enabled
+            else "[security.secret_proxy] is off (upstream default): a token "
+            "in config is the real value, so it lives in the agent process "
+            "and in anything that serialises its configuration"
+        ),
+        recommendation=(
+            "No action -- verify the vault file mode with the local-store "
+            "findings above."
+            if enabled
+            else "Move credentials into the jarvis vault and reference them as "
+            "{{oj:secret:NAME}} with [security.secret_proxy] enabled = true."
+        ),
+        location="[security.secret_proxy]",
+    )
 
 
 def _audit_connector_credentials(root: Path, builder: _FindingBuilder) -> None:
