@@ -13,6 +13,11 @@ CHROME="${CHROME:-$(echo "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/
 node_modules/.bin/tsc -p tsconfig.json --noEmit
 node_modules/.bin/vite build --outDir "$DIST" --emptyOutDir --logLevel warn
 
+# Authored pages: the shipped System page plus a page whose file is cut off, so
+# its tab must fail alone while every other tab stays clickable.
+printf '%s' '{"pages":[{"id":"system","title":"System"},{"id":"broken","title":"Broken"}]}' > "$DIST/pages/index.json"
+printf '%s' '{"component":"page","props":{"title":' > "$DIST/pages/broken.json"
+
 # Twice: once with a ui.json that moves surfaces (the move must take effect),
 # once with a corrupt one (the baseline must not change). Both runs also load
 # ?ui=off and assert the kill switch renders the baseline exactly.
@@ -158,17 +163,17 @@ class Cdp {
     if (!strip) return fail('overview tab has no impairment strip chips');
 
     await cdp.goto(`http://127.0.0.1:${port}/cockpit`);
-    const tabs = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]')].map((e) => e.textContent.trim())`);
-    if (tabs.length !== 5) return fail(`expected 5 cockpit tab headers, got ${JSON.stringify(tabs)}`);
+    const tabs = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]:not([data-authored-tab])')].map((e) => e.textContent.trim())`);
+    if (tabs.length !== 5) return fail(`expected 5 built-in cockpit tab headers, got ${JSON.stringify(tabs)}`);
     const frame = await cdp.eval(`document.querySelector('[data-surface]')?.getAttribute('data-state')`);
     if (!frame) return fail('no [data-surface] frame on /cockpit');
     // The layout file: the layout-bearing DOM under ui.json versus under ?ui=off.
-    const layoutDom = () => cdp.eval(`({ cockpit: document.querySelector('[data-cockpit-tabs]').outerHTML, dock: [...document.querySelectorAll('[data-dock-tab]')].map((e) => e.getAttribute('data-dock-tab') + ':' + e.textContent.trim()).join(','), chip: document.querySelector('[data-source-chip="ui-config"]')?.getAttribute('title') ?? document.querySelector('[data-source-chip="ui-config"] [title]')?.getAttribute('title') ?? null })`);
+    const layoutDom = () => cdp.eval(`({ cockpit: [...document.querySelectorAll('[data-cockpit-tab]:not([data-authored-tab])')].map((e) => e.outerHTML).join(''), dock: [...document.querySelectorAll('[data-dock-tab]')].map((e) => e.getAttribute('data-dock-tab') + ':' + e.textContent.trim()).join(','), chip: document.querySelector('[data-source-chip="ui-config"]')?.getAttribute('title') ?? document.querySelector('[data-source-chip="ui-config"] [title]')?.getAttribute('title') ?? null })`);
     const custom = await layoutDom();
     await cdp.goto(`http://127.0.0.1:${port}/cockpit?ui=off`);
     const off = await layoutDom();
     const offTabs = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]')].map((e) => e.getAttribute('data-cockpit-tab'))`);
-    if (offTabs.join('/') !== 'overview/activity/approvals/senses/replay') return fail(`?ui=off did not render the baseline tabs: ${offTabs.join('/')}`);
+    if (offTabs.join('/') !== 'overview/activity/approvals/senses/replay') return fail(`?ui=off did not render the baseline tabs (authored pages must be gone too): ${offTabs.join('/')}`);
     if (off.dock !== 'now:Now,approvals:Approvals,system:System') return fail(`?ui=off did not render the baseline dock tabs: ${off.dock}`);
     if (off.chip !== null) return fail('?ui=off still raised a ui-config chip');
     let layout;
@@ -182,6 +187,43 @@ class Cdp {
       if (!custom.chip) return fail('corrupt ui.json raised no ui-config chip on the ribbon');
       layout = `corrupt -> baseline DOM unchanged, chip ${JSON.stringify(custom.chip)}`;
     }
+    // Authored pages: two extra tabs after the built-in five; the System page renders through the catalog
+    // with every binding a dash (no feed); the broken page's card sits in its own tab only, and a real
+    // click on the Overview tab and on the System tab still lands their content.
+    await cdp.goto(`http://127.0.0.1:${port}/cockpit`);
+    const authored = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]')].slice(5).map((e) => e.getAttribute('data-authored-tab') + ':' + e.textContent.trim())`);
+    if (authored.join(',') !== 'system:System,broken:Broken') return fail(`authored pages did not become tabs after the built-in five: ${JSON.stringify(authored)}`);
+    await cdp.goto(`http://127.0.0.1:${port}/cockpit?tab=page-system`);
+    const pageDom = () => cdp.eval(`(() => { const p = document.querySelector('[data-authored-page="system"]'); if (!p) return null; const f = p.querySelector('[data-surface="page-system"]'); return { state: f?.getAttribute('data-state'), title: f?.querySelector('h2')?.textContent, page: !!p.querySelector('.a2ui-page'), stats: p.querySelectorAll('.a2ui-stat').length, dashes: p.querySelectorAll('[data-unresolved]').length, unknown: p.querySelectorAll('.a2ui-unknown').length, text: p.textContent.includes('no feed has seeded') }; })()`);
+    const system = await pageDom();
+    if (!system || system.state !== 'ok' || system.title !== 'System' || !system.page) return fail(`System page did not render as a tab: ${JSON.stringify(system)}`);
+    if (system.stats !== 3 || system.dashes < 4 || system.unknown) return fail(`System page rendered wrong: ${JSON.stringify(system)}`);
+    const pageShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    const pagePath = process.env.SHOT.replace('cockpit', 'page');
+    fs.writeFileSync(pagePath, Buffer.from(pageShot.data, 'base64'));
+    const pageBytes = fs.statSync(pagePath).size;
+    if (pageBytes < 50000) return fail(`page screenshot is ${pageBytes} bytes — a blank render (${pagePath})`);
+    await cdp.goto(`http://127.0.0.1:${port}/cockpit?tab=page-broken`);
+    const broken = await cdp.eval(`(() => { const cards = [...document.querySelectorAll('[data-authored-page]')]; return { cards: cards.map((c) => c.getAttribute('data-authored-page')), text: cards[0]?.textContent.trim() ?? '', frames: document.querySelector('[data-cockpit-tabs]').parentElement.querySelectorAll('[data-surface]').length, headers: document.querySelectorAll('[data-cockpit-tab]').length, ribbon: !!document.querySelector('[data-ribbon]'), body: document.body.textContent.includes('Cockpit') }; })()`);
+    if (broken.cards.join() !== 'broken' || !broken.text.includes('Something went wrong') || !broken.text.includes('JSON')) return fail(`broken page raised no error card in its own tab: ${JSON.stringify(broken)}`);
+    if (broken.frames !== 0 || broken.headers !== 7 || !broken.ribbon || !broken.body) return fail(`broken page took more than its own tab down: ${JSON.stringify(broken)}`);
+    const brokenShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    const brokenPath = process.env.SHOT.replace('cockpit', 'broken');
+    fs.writeFileSync(brokenPath, Buffer.from(brokenShot.data, 'base64'));
+    const brokenBytes = fs.statSync(brokenPath).size;
+    if (brokenBytes < 50000) return fail(`broken-page screenshot is ${brokenBytes} bytes — a blank render (${brokenPath})`);
+    const clickTab = async (tab) => {
+      const box = await cdp.eval(`(() => { const r = document.querySelector('[data-cockpit-tab="${tab}"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+      for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+      await sleep(500);
+      return cdp.eval(`location.search`);
+    };
+    if (await clickTab('overview') !== '?tab=overview') return fail('clicking the Overview tab next to the broken page did not switch tabs');
+    const overviewAfter = await cdp.eval(`({ strip: document.querySelectorAll('[data-impairment-strip] [data-source-chip]').length, cards: document.querySelectorAll('[data-authored-page]').length })`);
+    if (!overviewAfter.strip || overviewAfter.cards) return fail(`Overview tab not interactive after the broken page: ${JSON.stringify(overviewAfter)}`);
+    if (await clickTab('page-system') !== '?tab=page-system') return fail('clicking the System page tab after the broken page did not switch tabs');
+    const systemAfter = await pageDom();
+    if (!systemAfter || !systemAfter.page || systemAfter.stats !== 3) return fail(`System page not interactive after the broken page: ${JSON.stringify(systemAfter)}`);
     await cdp.goto(`http://127.0.0.1:${port}/cockpit`);
 
     const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
@@ -236,11 +278,11 @@ class Cdp {
     fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
     const chatBytes = fs.statSync(chatPath).size;
     if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
-    console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')}, active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')} + authored ${authored.join('/')} (System ${system.stats} stats/${system.dashes} dashes, ${pageBytes} bytes; broken -> card in its tab only, ${brokenBytes} bytes, Overview and System clicks land), active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();
-    fs.rmSync(profile, { recursive: true, force: true });
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 })().catch((e) => { console.log(`FAIL: ${e.message}`); process.exitCode = 1; });
 JS

@@ -56,14 +56,17 @@ interface SurfaceFrameProps {
   children?: ReactNode;
   /** rendered in every state — history a disconnect must not clear */
   keep?: ReactNode;
+  /** a surface whose source is not in the registry (an authored page: its own file) reports its state here */
+  status?: SourceStatus;
 }
 
 /**
  * Every surface renders inside this. The title row is always there; the
  * children only on `ok`; otherwise the honest placeholder for the state.
  */
-export function SurfaceFrame({ source, title, empty, children, keep }: SurfaceFrameProps) {
-  const status = useSource(source);
+export function SurfaceFrame({ source, title, empty, children, keep, status: given }: SurfaceFrameProps) {
+  const live = useSource(source);
+  const status = given ?? live;
   return (
     <section
       data-surface={source}

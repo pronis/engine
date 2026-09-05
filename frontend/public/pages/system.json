@@ -1,0 +1,37 @@
+{
+  "component": "page",
+  "props": { "title": "System" },
+  "children": [
+    {
+      "component": "section",
+      "props": { "heading": "Machine" },
+      "children": [
+        {
+          "component": "statRow",
+          "children": [
+            { "component": "stat", "props": { "value": { "path": "/cpu/percent" }, "label": "CPU", "unit": "%" } },
+            { "component": "stat", "props": { "value": { "path": "/memory/percent" }, "label": "Memory", "unit": "%" } },
+            { "component": "stat", "props": { "value": { "path": "/gpu/percent" }, "label": "GPU", "unit": "%" } }
+          ]
+        },
+        {
+          "component": "text",
+          "props": { "text": "Each value binds to a path in the page data model. A dash means no feed has seeded that path yet." }
+        }
+      ]
+    },
+    {
+      "component": "section",
+      "props": { "heading": "Processes" },
+      "children": [
+        {
+          "component": "list",
+          "props": { "each": { "path": "/procs" } },
+          "children": [
+            { "component": "listItem", "children": [ { "component": "badge", "props": { "text": { "path": "name" } } } ] }
+          ]
+        }
+      ]
+    }
+  ]
+}

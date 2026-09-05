@@ -1,0 +1,6 @@
+{
+  "_comment": "Authored pages, each an extra cockpit tab after the built-in five. id names /pages/<id>.json and lands in the URL as ?tab=page-<id>; title names the tab. A missing file here is normal; a malformed one shows its error in a single Pages tab and touches nothing else.",
+  "pages": [
+    { "id": "system", "title": "System" }
+  ]
+}
