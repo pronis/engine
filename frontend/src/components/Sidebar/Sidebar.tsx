@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router';
 import {
   MessageSquare,
   Plus,
-  BarChart3,
+  LayoutDashboard,
   Settings,
   Search,
   PanelLeftClose,
@@ -15,7 +15,6 @@ import {
   Moon,
   Monitor,
   Loader2,
-  ScrollText,
   Database,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
@@ -52,14 +51,23 @@ export function Sidebar() {
     navigate('/');
   };
 
-  const navItems = [
-    { path: '/', icon: MessageSquare, label: 'Chat' },
-    { path: '/dashboard', icon: BarChart3, label: 'Dashboard' },
-    { path: '/data-sources', icon: Database, label: 'Data Sources' },
-    { path: '/agents', icon: Bot, label: 'Agents' },
-    { path: '/logs', icon: ScrollText, label: 'Logs' },
-    { path: '/settings', icon: Settings, label: 'Settings' },
-    { path: '/get-started', icon: Rocket, label: 'Get Started' },
+  const navGroups = [
+    {
+      label: 'Work',
+      items: [
+        { path: '/', icon: MessageSquare, label: 'Chat' },
+        { path: '/agents', icon: Bot, label: 'Agents' },
+        { path: '/data-sources', icon: Database, label: 'Data Sources' },
+      ],
+    },
+    {
+      label: 'System',
+      items: [
+        { path: '/cockpit', icon: LayoutDashboard, label: 'Cockpit' },
+        { path: '/settings', icon: Settings, label: 'Settings' },
+        { path: '/get-started', icon: Rocket, label: 'Get Started' },
+      ],
+    },
   ];
 
   return (
@@ -192,9 +200,17 @@ export function Sidebar() {
           </div>
 
           {/* Bottom nav */}
-          <nav className="px-2 pb-3 pt-2 flex flex-col gap-0.5" style={{ borderTop: '1px solid var(--color-border)' }}>
-            {navItems.map((item) => {
-              const isActive = location.pathname === item.path;
+          <nav data-nav className="px-2 pb-3 pt-2 flex flex-col gap-0.5" style={{ borderTop: '1px solid var(--color-border)' }}>
+            {navGroups.map((group) => (
+            <div key={group.label} data-nav-group={group.label} className="flex flex-col gap-0.5">
+            <div
+              className="px-3 pt-2 pb-1 text-[10px] font-medium uppercase tracking-wider"
+              style={{ color: 'var(--color-text-tertiary)' }}
+            >
+              {group.label}
+            </div>
+            {group.items.map((item) => {
+              const isActive = item.path === '/' ? location.pathname === '/' : location.pathname.startsWith(item.path);
               return (
                 <button
                   key={item.path}
@@ -227,6 +243,8 @@ export function Sidebar() {
                 </button>
               );
             })}
+            </div>
+            ))}
           </nav>
         </div>
       </aside>

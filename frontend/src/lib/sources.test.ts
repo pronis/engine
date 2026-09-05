@@ -1,0 +1,102 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('./api', () => ({
+  checkHealth: vi.fn(),
+  fetchPendingApprovals: vi.fn(),
+  fetchSavings: vi.fn(),
+  fetchSpeechHealth: vi.fn(),
+}));
+vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.fn() }));
+
+import { SOURCES, createSourceRegistry, durationSince } from './sources';
+import type { ProbeResult } from './sources';
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+
+describe('source registry', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('drives one source through ok → offline → ok, keeping the error verbatim', async () => {
+    let next: () => Promise<ProbeResult> = async () => ({ state: 'ok' });
+    const probe = vi.fn(() => next());
+    let clock = 1000;
+    const reg = createSourceRegistry([{ id: 'x', label: 'X', probe, intervalMs: 100, fix: '/settings' }], () => clock);
+    const seen: string[] = [];
+    reg.subscribe('x', () => seen.push(reg.get('x').state));
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reg.get('x')).toMatchObject({ state: 'ok', since: 1000, fix: '/settings' });
+
+    clock = 2000;
+    next = async () => {
+      throw new Error('connect ECONNREFUSED 127.0.0.1:8000');
+    };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reg.get('x')).toMatchObject({
+      state: 'offline',
+      since: 2000,
+      detail: 'connect ECONNREFUSED 127.0.0.1:8000',
+    });
+
+    clock = 3000;
+    next = async () => ({ state: 'ok' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reg.get('x')).toMatchObject({ state: 'ok', since: 3000 });
+    expect(reg.get('x').detail).toBeUndefined();
+    expect(seen).toEqual(['ok', 'offline', 'ok']);
+  });
+
+  it('shares a single interval between two subscribers and stops with the last', async () => {
+    const probe = vi.fn(async (): Promise<ProbeResult> => ({ state: 'empty' }));
+    const setIntervalSpy = vi.spyOn(globalThis, 'setInterval');
+    const reg = createSourceRegistry([{ id: 'x', label: 'X', probe, intervalMs: 100 }]);
+
+    const a = vi.fn();
+    const b = vi.fn();
+    const unsubA = reg.subscribe('x', a);
+    const unsubB = reg.subscribe('x', b);
+    await flush();
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(probe).toHaveBeenCalledTimes(4);
+    expect(setIntervalSpy).toHaveBeenCalledTimes(1);
+
+    unsubA();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(probe).toHaveBeenCalledTimes(5);
+
+    unsubB();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(probe).toHaveBeenCalledTimes(5);
+  });
+
+  it('reports absent, not offline, when configured() is false', async () => {
+    const probe = vi.fn(async (): Promise<ProbeResult> => ({ state: 'ok' }));
+    const reg = createSourceRegistry([
+      { id: 'g', label: 'Gateway', probe, configured: () => false, needs: 'VITE_AGUI_URL' },
+    ]);
+    reg.subscribeAll(() => {});
+    await flush();
+    expect(reg.get('g')).toMatchObject({ state: 'absent', detail: 'VITE_AGUI_URL' });
+    expect(probe).not.toHaveBeenCalled();
+    expect(reg.getAll().map((s) => s.id)).toEqual(['g']);
+  });
+
+  it('ships the six baseline sources with gateway absent by default', () => {
+    expect(SOURCES.map((s) => s.id)).toEqual(['api', 'agents-ws', 'approvals', 'speech', 'savings', 'gateway']);
+    expect(SOURCES.find((s) => s.id === 'gateway')?.configured?.()).toBe(false);
+  });
+
+  it('formats downtime', () => {
+    expect(durationSince(0, 12000)).toBe('12s');
+    expect(durationSince(0, 3 * 60000)).toBe('3m');
+    expect(durationSince(0, 2 * 3600000)).toBe('2h');
+  });
+});
