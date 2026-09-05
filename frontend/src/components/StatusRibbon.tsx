@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bell } from 'lucide-react';
+import { Bell, BellDot } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import { fetchManagedAgents } from '../lib/api';
 import { useSource, useSourceRegistry } from '../lib/sources';
@@ -33,6 +33,7 @@ const PULSE_CONFIG: Record<PulseState, { color: string; animation: string; label
 export function StatusRibbon() {
   const isStreaming = useAppStore((s) => s.streamState.isStreaming);
   const openDock = useAppStore((s) => s.openDock);
+  const unread = useAppStore((s) => s.unreadCount);
   const api = useSource('api');
   const approvals = useSource('approvals');
   const statuses = useSourceRegistry();
@@ -104,6 +105,22 @@ export function StatusRibbon() {
           impaired.map((s) => <SourceChip key={s.id} status={s} now={now} />)
         )}
       </div>
+      {unread > 0 && (
+        <button
+          data-notifications-unread
+          onClick={() => openDock('now')}
+          className="flex items-center gap-1 px-2 py-0.5 rounded-full shrink-0 cursor-pointer"
+          title={`${unread} unread notification${unread === 1 ? '' : 's'} — open the dock`}
+          style={{
+            color: 'var(--color-text)',
+            background: 'color-mix(in srgb, var(--color-accent) 12%, transparent)',
+            border: '1px solid color-mix(in srgb, var(--color-accent) 30%, transparent)',
+          }}
+        >
+          <BellDot size={11} />
+          <span>{unread > 99 ? '99+' : unread}</span>
+        </button>
+      )}
       {pendingCount !== null && (
         <button
           data-approvals-count

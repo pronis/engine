@@ -9,12 +9,14 @@ import { AgentsPage } from './pages/AgentsPage';
 import { DataSourcesPage } from './pages/DataSourcesPage';
 import { CommandPalette } from './components/CommandPalette';
 import { SetupScreen } from './components/SetupScreen';
+import { toast } from 'sonner';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
+import { useNotificationInputs } from './lib/notifications';
 
 export default function App() {
   const [setupDone, setSetupDone] = useState(!isTauri());
@@ -156,6 +158,20 @@ export default function App() {
 
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
 
+  // Notifications: every input feeds the store; the newest unseen one is the
+  // single toast on screen, replacing the one before it. Sonner dedupes by id.
+  useNotificationInputs(useAppStore((s) => s.pushNotification));
+  const notifications = useAppStore((s) => s.notifications);
+  const toastedRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const fresh = notifications.filter((n) => !n.read && !toastedRef.current.has(n.id));
+    fresh.forEach((n) => toastedRef.current.add(n.id));
+    const newest = fresh[0];
+    if (!newest) return;
+    toast.dismiss();
+    toast[newest.level](newest.title, { id: newest.id, description: newest.body || undefined });
+  }, [notifications]);
+
   // Global keyboard shortcuts
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -193,7 +209,7 @@ export default function App() {
           <Route path="agents" element={<AgentsPage />} />
         </Route>
       </Routes>
-      <Toaster position="bottom-right" />
+      <Toaster position="bottom-right" visibleToasts={1} />
       {commandPaletteOpen && <CommandPalette />}
       {optInModalOpen && (
         <OptInModal onClose={() => setOptInModalOpen(false)} />
