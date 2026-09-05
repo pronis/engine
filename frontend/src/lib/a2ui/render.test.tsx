@@ -103,6 +103,34 @@ describe('a2ui render', () => {
     expect(html).not.toContain('never');
   });
 
+  it('each over a model path yields one child per item with per-item values; the model stays readable inside', () => {
+    const model = { cpu: { percent: 42 }, procs: [{ name: 'alex', cpu: 3 }, { name: 'sam', cpu: 5 }, { name: 'guild', cpu: 7 }] };
+    const html = renderToStaticMarkup(
+      <A2uiTree
+        catalog={shipped}
+        model={model}
+        blocks={[
+          {
+            component: 'statRow',
+            props: { each: { path: '/procs' } },
+            children: [
+              { component: 'stat', props: { value: { path: 'cpu' }, label: { path: 'name' }, unit: { path: '/cpu/percent' } } },
+              { component: 'badge', props: { text: { path: 'missing' } } },
+            ],
+          },
+          { component: 'statRow', props: { each: { path: '/nope' } }, children: [heading('never')] },
+        ]}
+      />,
+    );
+    expect(html.match(/<div class="a2ui-stat"/g)).toHaveLength(3);
+    expect(html).toContain('data-label="alex" data-unit="42">3</div>');
+    expect(html).toContain('data-label="sam" data-unit="42">5</div>');
+    expect(html).toContain('data-label="guild" data-unit="42">7</div>');
+    expect(html.match(/data-unresolved="text"/g)).toHaveLength(3);
+    expect(html).toContain('data-unresolved="each"');
+    expect(html).not.toContain('never');
+  });
+
   it('covers every component name in the shipped a2ui-catalog.json (drift guard)', () => {
     expect(shippedCheck.ok, shippedCheck.ok ? '' : shippedCheck.error).toBe(true);
     const names = Object.keys(shipped);
