@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useAppStore } from '../../lib/store';
 import type { DockTab } from '../../lib/store';
-import { slotsIn } from '../../lib/surfaces';
+import { groupTabs, useSlots } from '../../lib/surfaces';
 import { AvatarOrb } from '../Avatar/AvatarOrb';
 import { ApprovalsTab } from './ApprovalsTab';
 import { NowTab } from './NowTab';
@@ -11,10 +11,11 @@ import { SystemTab } from './SystemTab';
 const DOCK_WIDTH = 300;
 const RAIL_WIDTH = 40;
 
-const BODIES: Record<DockTab, ComponentType> = {
-  now: NowTab,
-  approvals: ApprovalsTab,
-  system: SystemTab,
+// By slot id: the tab a slot lives in is the layout's to change.
+const BODIES: Record<string, ComponentType> = {
+  'dock-now': NowTab,
+  'dock-approvals': ApprovalsTab,
+  'dock-system': SystemTab,
 };
 
 /**
@@ -26,8 +27,9 @@ export function Dock() {
   const activeTab = useAppStore((s) => s.dockTab);
   const toggle = useAppStore((s) => s.toggleSystemPanel);
   const setDockTab = useAppStore((s) => s.setDockTab);
-  const tabs = slotsIn('dock');
-  const Body = BODIES[activeTab] ?? NowTab;
+  const tabs = groupTabs(useSlots('dock'));
+  // A persisted tab the layout hid falls back to the first one left.
+  const active = tabs.find((t) => t.tab === activeTab) ?? tabs[0];
 
   return (
     <aside
@@ -56,10 +58,10 @@ export function Dock() {
           <>
             <nav data-dock-tabs className="flex items-center gap-1 flex-1 min-w-0">
               {tabs.map((t) => {
-                const isActive = t.tab === activeTab;
+                const isActive = t.tab === active?.tab;
                 return (
                   <button
-                    key={t.id}
+                    key={t.tab}
                     data-dock-tab={t.tab}
                     aria-current={isActive ? 'true' : undefined}
                     onClick={() => setDockTab(t.tab as DockTab)}
@@ -85,7 +87,10 @@ export function Dock() {
       )}
       {open && (
         <div data-dock-body className="flex-1 min-h-0 overflow-y-auto p-3">
-          <Body />
+          {active?.slots.map((s) => {
+            const Body = BODIES[s.id];
+            return Body ? <Body key={s.id} /> : null;
+          })}
         </div>
       )}
     </aside>

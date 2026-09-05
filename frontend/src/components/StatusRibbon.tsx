@@ -3,6 +3,7 @@ import { Bell, BellDot } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import { fetchManagedAgents } from '../lib/api';
 import { useSource, useSourceRegistry } from '../lib/sources';
+import { useLayout } from '../lib/surfaces';
 import { SourceChip } from './SurfaceFrame';
 import { AvatarOrb } from './Avatar/AvatarOrb';
 
@@ -37,6 +38,7 @@ export function StatusRibbon() {
   const api = useSource('api');
   const approvals = useSource('approvals');
   const statuses = useSourceRegistry();
+  const layout = useLayout();
   const [hasRunningAgent, setHasRunningAgent] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -66,6 +68,8 @@ export function StatusRibbon() {
   const config = PULSE_CONFIG[state];
   const isTravel = state === 'agent-active';
   const impaired = statuses.filter((s) => s.state === 'offline' || s.state === 'absent');
+  // A malformed ui.json is a chip here, never a changed layout.
+  if (layout.status) impaired.push(layout.status);
   // A count only when the queue is readable; otherwise its chip above is the answer,
   // so a hidden queue never reads as an empty one.
   const pendingCount = approvals.state === 'ok' || approvals.state === 'empty'
