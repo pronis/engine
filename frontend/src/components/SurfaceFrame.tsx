@@ -1,0 +1,96 @@
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { durationSince, useSource } from '../lib/sources';
+import type { SourceStatus } from '../lib/sources';
+
+const STATE_COLOR: Record<SourceStatus['state'], string> = {
+  ok: 'var(--color-success)',
+  empty: 'var(--color-text-tertiary)',
+  offline: 'var(--color-error)',
+  absent: 'var(--color-warning)',
+};
+
+/** The chip a non-ok source shows: who, what, for how long, where to fix it. */
+export function SourceChip({ status, now }: { status: SourceStatus; now?: number }) {
+  const { state } = status;
+  return (
+    <span
+      data-source-chip={status.id}
+      data-state={state}
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs whitespace-nowrap shrink-0"
+      style={{
+        color: 'var(--color-text)',
+        background: `color-mix(in srgb, ${STATE_COLOR[state]} 12%, transparent)`,
+        border: `1px solid color-mix(in srgb, ${STATE_COLOR[state]} 30%, transparent)`,
+      }}
+    >
+      <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: STATE_COLOR[state] }} />
+      <span>{status.label}</span>
+      <span
+        className="truncate max-w-[16rem]"
+        title={status.detail}
+        style={{ color: 'var(--color-text-secondary)' }}
+      >
+        {state === 'absent' ? 'not configured' : state === 'offline' ? (status.detail ?? 'unreachable') : state}
+      </span>
+      {state === 'offline' && <span style={{ color: 'var(--color-text-tertiary)' }}>{durationSince(status.since, now)}</span>}
+      {state === 'absent' && status.detail && (
+        <span className="truncate max-w-[16rem]" style={{ color: 'var(--color-text-tertiary)' }}>
+          needs {status.detail}
+        </span>
+      )}
+      {status.fix && state !== 'ok' && state !== 'empty' && (
+        <Link to={status.fix} className="underline" style={{ color: 'var(--color-accent)' }}>
+          fix
+        </Link>
+      )}
+    </span>
+  );
+}
+
+interface SurfaceFrameProps {
+  source: string;
+  title: string;
+  /** the one sentence saying what would put something here */
+  empty: string;
+  children?: ReactNode;
+}
+
+/**
+ * Every surface renders inside this. The title row is always there; the
+ * children only on `ok`; otherwise the honest placeholder for the state.
+ */
+export function SurfaceFrame({ source, title, empty, children }: SurfaceFrameProps) {
+  const status = useSource(source);
+  return (
+    <section
+      data-surface={source}
+      data-state={status.state}
+      className="flex flex-col gap-3 rounded-xl p-4"
+      style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
+    >
+      <header className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+          {title}
+        </h2>
+        {status.state !== 'ok' && <SourceChip status={status} />}
+      </header>
+      {status.state === 'ok' && children}
+      {status.state === 'empty' && (
+        <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+          Nothing yet. {empty}
+        </p>
+      )}
+      {status.state === 'offline' && (
+        <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+          {status.label} is configured but unreachable right now.
+        </p>
+      )}
+      {status.state === 'absent' && (
+        <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+          {status.label} is not configured in this install.
+        </p>
+      )}
+    </section>
+  );
+}

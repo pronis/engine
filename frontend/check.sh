@@ -1,0 +1,96 @@
+#!/bin/sh
+# The frontend gate: build, serve dist on a free port, drive chrome-headless-shell
+# over CDP with no backend running, assert the DOM, screenshot into $TMPDIR.
+# Every frontend task runs this and quotes its closing line.
+set -eu
+unset DISPLAY WAYLAND_DISPLAY
+cd "$(dirname "$0")"
+TMP="${TMPDIR:-/tmp}"
+DIST="$TMP/oj-check-dist"
+CHROME="${CHROME:-$(echo "$HOME"/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell | cut -d' ' -f1)}"
+[ -x "$CHROME" ] || { echo "FAIL: chrome-headless-shell not found at $CHROME"; exit 1; }
+
+node_modules/.bin/tsc -p tsconfig.json --noEmit
+node_modules/.bin/vite build --outDir "$DIST" --emptyOutDir --logLevel warn
+
+CHROME="$CHROME" DIST="$DIST" SHOT="$TMP/oj-check-cockpit.png" node - <<'JS'
+const fs = require('node:fs');
+const http = require('node:http');
+const net = require('node:net');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.ico': 'image/x-icon', '.woff2': 'font/woff2' };
+const freePort = () => new Promise((res) => { const s = net.createServer(); s.listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Static server with SPA fallback: /cockpit must land on index.html.
+// Anything under /v1 or /health answers 503 so the app sees a dead backend, not the SPA shell.
+function serve(dist, port) {
+  return new Promise((res) => {
+    const srv = http.createServer((req, resp) => {
+      const url = new URL(req.url, 'http://x');
+      if (/^\/(v1|health|api)(\/|$)/.test(url.pathname)) { resp.writeHead(503); resp.end(); return; }
+      let file = path.join(dist, url.pathname);
+      if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
+      resp.writeHead(200, { 'content-type': MIME[path.extname(file)] || 'application/octet-stream' });
+      fs.createReadStream(file).pipe(resp);
+    });
+    srv.listen(port, '127.0.0.1', () => res(srv));
+  });
+}
+
+class Cdp {
+  constructor(ws) { this.ws = ws; this.id = 0; this.pending = new Map(); this.events = []; ws.onmessage = (m) => { const msg = JSON.parse(m.data); if (msg.id) { const p = this.pending.get(msg.id); this.pending.delete(msg.id); msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result); } else this.events.push(msg); }; }
+  send(method, params = {}) { const id = ++this.id; this.ws.send(JSON.stringify({ id, method, params })); return new Promise((resolve, reject) => this.pending.set(id, { resolve, reject })); }
+  async eval(expression) { const r = await this.send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.text); return r.result.value; }
+  async goto(url) { await this.send('Page.navigate', { url }); for (let i = 0; i < 100; i++) { if (this.events.some((e) => e.method === 'Page.loadEventFired')) break; await sleep(100); } this.events = []; await sleep(2500); }
+}
+
+(async () => {
+  const [port, cdpPort] = [await freePort(), await freePort()];
+  const srv = await serve(process.env.DIST, port);
+  const profile = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'oj-chrome-'));
+  const chrome = spawn(process.env.CHROME, [
+    '--headless=old', '--no-sandbox', '--disable-crash-reporter', '--ozone-platform=headless',
+    '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--in-process-gpu', '--hide-scrollbars',
+    '--window-size=1280,900', `--user-data-dir=${profile}`, `--remote-debugging-port=${cdpPort}`, 'about:blank',
+  ], { stdio: 'ignore' });
+  const fail = (msg) => { console.log(`FAIL: ${msg}`); process.exitCode = 1; };
+  try {
+    let targets = [];
+    for (let i = 0; i < 100 && !targets.length; i++) {
+      await sleep(200);
+      try { targets = (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).filter((t) => t.type === 'page'); } catch {}
+    }
+    if (!targets.length) return fail('chrome never exposed a page target');
+    const ws = new WebSocket(targets[0].webSocketDebuggerUrl);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
+    const cdp = new Cdp(ws);
+    await cdp.send('Page.enable');
+    await cdp.send('Runtime.enable');
+
+    await cdp.goto(`http://127.0.0.1:${port}/`);
+    const ribbon = await cdp.eval(`(document.querySelector('[data-ribbon]')?.textContent || '').trim()`);
+    if (!ribbon) return fail('no non-empty [data-ribbon] element on /');
+    const apiChip = await cdp.eval(`!!document.querySelector('[data-source-chip="api"][data-state="offline"]')`);
+    if (!apiChip) return fail(`ribbon carries no offline api chip with the backend down (ribbon text: ${JSON.stringify(ribbon)})`);
+
+    await cdp.goto(`http://127.0.0.1:${port}/cockpit`);
+    const tabs = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]')].map((e) => e.textContent.trim())`);
+    if (tabs.length !== 5) return fail(`expected 5 cockpit tab headers, got ${JSON.stringify(tabs)}`);
+    const frame = await cdp.eval(`document.querySelector('[data-surface]')?.getAttribute('data-state')`);
+    if (!frame) return fail('no [data-surface] frame on /cockpit');
+
+    const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+    fs.writeFileSync(process.env.SHOT, Buffer.from(shot.data, 'base64'));
+    const bytes = fs.statSync(process.env.SHOT).size;
+    if (bytes < 50000) return fail(`screenshot is ${bytes} bytes — a blank render (${process.env.SHOT})`);
+    console.log(`OK: check.sh — shell rendered, ribbon ${JSON.stringify(ribbon)}, tabs ${tabs.join('/')}, active frame ${frame}, screenshot ${bytes} bytes at ${process.env.SHOT}`);
+  } finally {
+    chrome.kill('SIGKILL');
+    srv.close();
+    fs.rmSync(profile, { recursive: true, force: true });
+  }
+})().catch((e) => { console.log(`FAIL: ${e.message}`); process.exitCode = 1; });
+JS

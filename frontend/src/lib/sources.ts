@@ -1,0 +1,275 @@
+import { useSyncExternalStore } from 'react';
+import {
+  checkHealth,
+  fetchPendingApprovals,
+  fetchSavings,
+  fetchSpeechHealth,
+} from './api';
+import { buildWsProtocols, buildWsUrl } from './useAgentEvents';
+
+export type SourceState = 'ok' | 'empty' | 'offline' | 'absent';
+
+export interface SourceStatus {
+  id: string;
+  label: string;
+  state: SourceState;
+  /** ms epoch of the last state transition */
+  since: number;
+  /** the error, verbatim, never paraphrased */
+  detail?: string;
+  /** route to the place it is configured */
+  fix?: string;
+}
+
+export interface ProbeResult {
+  state: SourceState;
+  detail?: string;
+}
+
+export interface SourceDef {
+  id: string;
+  label: string;
+  /** A throw is `offline` with the message as `detail`. */
+  probe: () => Promise<ProbeResult>;
+  fix?: string;
+  /** false short-circuits to `absent` without ever probing */
+  configured?: () => boolean;
+  /** what configuring it would need — the `absent` chip's detail */
+  needs?: string;
+  intervalMs?: number;
+}
+
+type Listener = () => void;
+
+interface Entry {
+  def: SourceDef;
+  status: SourceStatus;
+  listeners: Set<Listener>;
+  timer: ReturnType<typeof setInterval> | null;
+  inFlight: boolean;
+}
+
+export interface SourceRegistry {
+  subscribe(id: string, listener: Listener): () => void;
+  subscribeAll(listener: Listener): () => void;
+  get(id: string): SourceStatus;
+  getAll(): SourceStatus[];
+  refresh(id: string): Promise<void>;
+}
+
+const DEFAULT_INTERVAL_MS = 30000;
+
+function unknownStatus(id: string): SourceStatus {
+  return { id, label: id, state: 'absent', since: 0, detail: `No source registered as "${id}"` };
+}
+
+/**
+ * One poll loop per source id, shared by every subscriber. The loop starts
+ * with the first subscriber and stops with the last, so an unmounted surface
+ * never keeps a probe alive.
+ */
+export function createSourceRegistry(defs: SourceDef[], now: () => number = Date.now): SourceRegistry {
+  const entries = new Map<string, Entry>();
+  const allListeners = new Set<Listener>();
+  let snapshot: SourceStatus[] = [];
+
+  for (const def of defs) {
+    entries.set(def.id, {
+      def,
+      status: { id: def.id, label: def.label, state: 'empty', since: now(), fix: def.fix },
+      listeners: new Set(),
+      timer: null,
+      inFlight: false,
+    });
+  }
+  const rebuild = () => {
+    snapshot = [...entries.values()].map((e) => e.status);
+  };
+  rebuild();
+
+  const set = (entry: Entry, result: ProbeResult) => {
+    const prev = entry.status;
+    const changed = prev.state !== result.state || prev.detail !== result.detail;
+    if (!changed) return;
+    entry.status = {
+      ...prev,
+      state: result.state,
+      detail: result.detail,
+      since: prev.state === result.state ? prev.since : now(),
+    };
+    rebuild();
+    entry.listeners.forEach((l) => l());
+    allListeners.forEach((l) => l());
+  };
+
+  const probe = async (entry: Entry) => {
+    if (entry.inFlight) return;
+    const { def } = entry;
+    if (def.configured && !def.configured()) {
+      set(entry, { state: 'absent', detail: def.needs });
+      return;
+    }
+    entry.inFlight = true;
+    try {
+      const result = await def.probe();
+      set(entry, result.state === 'absent' && !result.detail ? { ...result, detail: def.needs } : result);
+    } catch (err) {
+      set(entry, { state: 'offline', detail: err instanceof Error ? err.message : String(err) });
+    } finally {
+      entry.inFlight = false;
+    }
+  };
+
+  const start = (entry: Entry) => {
+    if (entry.timer) return;
+    void probe(entry);
+    entry.timer = setInterval(() => void probe(entry), entry.def.intervalMs ?? DEFAULT_INTERVAL_MS);
+  };
+  const stopIfIdle = (entry: Entry) => {
+    if (entry.listeners.size > 0 || !entry.timer) return;
+    clearInterval(entry.timer);
+    entry.timer = null;
+  };
+
+  const subscribe = (id: string, listener: Listener) => {
+    const entry = entries.get(id);
+    if (!entry) return () => {};
+    entry.listeners.add(listener);
+    start(entry);
+    return () => {
+      entry.listeners.delete(listener);
+      stopIfIdle(entry);
+    };
+  };
+
+  return {
+    subscribe,
+    subscribeAll(listener) {
+      allListeners.add(listener);
+      const unsubs = [...entries.keys()].map((id) => subscribe(id, () => {}));
+      return () => {
+        allListeners.delete(listener);
+        unsubs.forEach((u) => u());
+      };
+    },
+    get: (id) => entries.get(id)?.status ?? unknownStatus(id),
+    getAll: () => snapshot,
+    refresh: async (id) => {
+      const entry = entries.get(id);
+      if (entry) await probe(entry);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The sources this install knows about
+// ---------------------------------------------------------------------------
+
+function probeWebSocket(): Promise<ProbeResult> {
+  return new Promise((resolve, reject) => {
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(buildWsUrl(), buildWsProtocols());
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const timer = setTimeout(() => {
+      ws.close();
+      reject(new Error('WebSocket open timed out after 5s'));
+    }, 5000);
+    ws.onopen = () => {
+      clearTimeout(timer);
+      ws.close();
+      resolve({ state: 'ok' });
+    };
+    ws.onerror = () => {
+      clearTimeout(timer);
+      reject(new Error(`WebSocket to ${buildWsUrl()} failed to open`));
+    };
+  });
+}
+
+const gatewayUrl = (): string => (import.meta.env.VITE_AGUI_URL as string | undefined) ?? '';
+
+export const SOURCES: SourceDef[] = [
+  {
+    id: 'api',
+    label: 'OpenJarvis backend',
+    fix: '/settings',
+    probe: async () => ((await checkHealth()) ? { state: 'ok' } : { state: 'offline', detail: 'unreachable' }),
+  },
+  {
+    id: 'agents-ws',
+    label: 'Agent event stream',
+    fix: '/settings',
+    probe: probeWebSocket,
+  },
+  {
+    id: 'approvals',
+    label: 'Approvals',
+    fix: '/settings',
+    intervalMs: 10000,
+    probe: async () => ({ state: (await fetchPendingApprovals()).length ? 'ok' : 'empty' }),
+  },
+  {
+    id: 'speech',
+    label: 'Speech backend',
+    fix: '/settings',
+    needs: 'a speech backend enabled on the server',
+    probe: async () => {
+      const health = await fetchSpeechHealth();
+      if (health.available) return { state: 'ok' };
+      // fetchSpeechHealth answers "unavailable" for a dead backend too; only a
+      // reachable backend can say the speech route is genuinely not configured.
+      if (!(await checkHealth())) return { state: 'offline', detail: 'unreachable' };
+      return { state: 'absent', detail: health.reason };
+    },
+  },
+  {
+    id: 'savings',
+    label: 'Energy and cost',
+    fix: '/settings',
+    probe: async () => ({ state: (await fetchSavings()).total_calls > 0 ? 'ok' : 'empty' }),
+  },
+  {
+    id: 'gateway',
+    label: 'Gateway',
+    fix: '/settings',
+    configured: () => gatewayUrl() !== '',
+    needs: 'VITE_AGUI_URL set at build time',
+    probe: async () => {
+      const res = await fetch(gatewayUrl(), { cache: 'no-store' });
+      return res.ok ? { state: 'ok' } : { state: 'offline', detail: `HTTP ${res.status}` };
+    },
+  },
+];
+
+export const registry: SourceRegistry = createSourceRegistry(SOURCES);
+
+/** Subscribes a component to one source. Every consumer shares the same poll. */
+export function useSource(id: string): SourceStatus {
+  return useSyncExternalStore(
+    (listener) => registry.subscribe(id, listener),
+    () => registry.get(id),
+    () => registry.get(id),
+  );
+}
+
+/** Every status, for the ribbon chips and the cockpit strip. */
+export function useSourceRegistry(): SourceStatus[] {
+  return useSyncExternalStore(
+    (listener) => registry.subscribeAll(listener),
+    () => registry.getAll(),
+    () => registry.getAll(),
+  );
+}
+
+/** "12s", "3m", "2h" — how long a source has been in its current state. */
+export function durationSince(since: number, now: number = Date.now()): string {
+  const s = Math.max(0, Math.floor((now - since) / 1000));
+  if (s < 60) return `${s}s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h`;
+}
