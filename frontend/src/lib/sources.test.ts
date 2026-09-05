@@ -94,6 +94,14 @@ describe('source registry', () => {
     expect(SOURCES.find((s) => s.id === 'gateway')?.configured?.()).toBe(false);
   });
 
+  it('answers an unregistered id with one stable absent status, so a hook on it never loops', () => {
+    const reg = createSourceRegistry([]);
+    const first = reg.get('page-system');
+    expect(first).toMatchObject({ state: 'absent', detail: 'No source registered as "page-system"' });
+    expect(reg.get('page-system')).toBe(first);
+    expect(reg.subscribe('page-system', () => {})).toBeTypeOf('function');
+  });
+
   it('formats downtime', () => {
     expect(durationSince(0, 12000)).toBe('12s');
     expect(durationSince(0, 3 * 60000)).toBe('3m');

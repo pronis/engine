@@ -75,6 +75,13 @@ export function createSourceRegistry(defs: SourceDef[], now: () => number = Date
   const entries = new Map<string, Entry>();
   const allListeners = new Set<Listener>();
   let snapshot: SourceStatus[] = [];
+  // useSyncExternalStore compares snapshots by identity, so an unregistered id must answer the same object every time.
+  const unknown = new Map<string, SourceStatus>();
+  const missing = (id: string) => {
+    let s = unknown.get(id);
+    if (!s) unknown.set(id, (s = unknownStatus(id)));
+    return s;
+  };
 
   for (const def of defs) {
     entries.set(def.id, {
@@ -159,7 +166,7 @@ export function createSourceRegistry(defs: SourceDef[], now: () => number = Date
         unsubs.forEach((u) => u());
       };
     },
-    get: (id) => entries.get(id)?.status ?? unknownStatus(id),
+    get: (id) => entries.get(id)?.status ?? missing(id),
     getAll: () => snapshot,
     refresh: async (id) => {
       const entry = entries.get(id);
