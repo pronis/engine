@@ -1,5 +1,6 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { transcribeAudio, fetchSpeechHealth } from '../lib/api';
+import { reportListening } from '../components/Avatar/useAvatarState';
 
 export type SpeechState = 'idle' | 'recording' | 'transcribing';
 
@@ -17,6 +18,13 @@ export function useSpeech() {
       .then((health) => setAvailable(health.available))
       .catch(() => setAvailable(false));
   }, []);
+
+  // The avatar shows "listening" while the microphone is open.
+  useEffect(() => {
+    if (state !== 'recording') return;
+    reportListening(true);
+    return () => reportListening(false);
+  }, [state]);
 
   const startRecording = useCallback(async (): Promise<void> => {
     setError(null);
