@@ -6,9 +6,17 @@ unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
 FLOOR=8463   # 2026-09-06: 8459 + 4 skill-manager capability-policy tests; raise it when tests are added
 .venv/bin/ruff check src/ tests/
-out="$(.venv/bin/pytest tests/ -n auto -q -p no:cacheprovider -m "not live and not cloud and not hub" \
-  --deselect tests/server/test_connectors_router.py::test_connect_news_rss_requires_and_persists_feeds 2>&1 | tail -3)"
+pytest_log="$(mktemp)"
+trap 'rm -f "$pytest_log"' EXIT
+set +e
+.venv/bin/pytest tests/ -n auto -q -p no:cacheprovider -m "not live and not cloud and not hub" \
+  --deselect tests/server/test_connectors_router.py::test_connect_news_rss_requires_and_persists_feeds \
+  >"$pytest_log" 2>&1
+rc=$?
+set -e
+out="$(tail -3 "$pytest_log")"
 echo "$out"
+[ "$rc" -eq 0 ] || { echo "FAIL: pytest exited $rc"; exit 1; }
 passed="$(printf '%s\n' "$out" | grep -o '[0-9]* passed' | tail -1 | cut -d' ' -f1)"
 [ -n "$passed" ] || { echo "FAIL: no 'N passed' line — suite did not complete"; exit 1; }
 printf '%s\n' "$out" | grep -q ' failed' && { echo "FAIL: failures above"; exit 1; }
