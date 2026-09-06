@@ -6,6 +6,11 @@ unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
 FLOOR=8463   # 2026-09-06: 8459 + 4 skill-manager capability-policy tests; raise it when tests are added
 .venv/bin/ruff check src/ tests/
+# This venv has twice lost an install it never declares as missing. Without the
+# native extension 114 tests raise MemoryBackendUnavailable, which reads as a
+# code regression and reverts whatever commit happened to be under test.
+.venv/bin/python -c 'from openjarvis._rust_bridge import RUST_AVAILABLE; raise SystemExit(0 if RUST_AVAILABLE else 1)' 2>/dev/null \
+  || { echo "FAIL: openjarvis_rust missing from .venv — repair with: .venv/bin/python -m maturin develop -m rust/crates/openjarvis-python/Cargo.toml"; exit 1; }
 pytest_log="$(mktemp)"
 trap 'rm -f "$pytest_log"' EXIT
 set +e
