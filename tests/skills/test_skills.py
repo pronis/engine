@@ -5,6 +5,7 @@ from __future__ import annotations
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import ToolResult
 from openjarvis.skills.executor import SkillExecutor
+from openjarvis.skills.manager import SkillManager
 from openjarvis.skills.types import SkillManifest, SkillStep
 from openjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
 
@@ -196,6 +197,75 @@ class TestSkillExecutorCapabilities:
         event_types = {e.event_type for e in bus.history}
         assert EventType.SKILL_EXECUTE_START in event_types
         assert EventType.SKILL_EXECUTE_END in event_types
+
+
+class TestSkillManagerCapabilityPolicy:
+    """SkillManager must actually thread capability_policy into every
+    SkillExecutor it builds — including the one built for delegated
+    sub-skills — rather than storing it and never reading it back."""
+
+    def _manifest(self, name: str = "capskill"):
+        return SkillManifest(
+            name=name,
+            required_capabilities=["network:fetch"],
+            steps=[
+                SkillStep(
+                    tool_name="echo",
+                    arguments_template='{"text": "hello"}',
+                    output_key="result",
+                )
+            ],
+        )
+
+    def test_no_policy_runs_capability_skills(self):
+        """Default construction (capability_policy=None) must not enforce —
+        matches SkillExecutor's own pre-enforcement default."""
+        mgr = SkillManager(bus=EventBus())
+        mgr._skills[self._manifest().name] = self._manifest()
+        mgr.set_tool_executor(ToolExecutor([EchoTool()]))
+        result = mgr.execute("capskill")
+        assert result.success
+        assert result.context.get("result") == "hello"
+
+    def test_policy_blocks_missing_capability(self):
+        mgr = SkillManager(bus=EventBus(), capability_policy=set())
+        mgr._skills["capskill"] = self._manifest()
+        mgr.set_tool_executor(ToolExecutor([EchoTool()]))
+        result = mgr.execute("capskill")
+        assert not result.success
+        assert len(result.step_results) == 1
+        assert "Blocked" in result.step_results[0].content
+        assert "network:fetch" in result.step_results[0].content
+
+    def test_policy_allows_granted_capability(self):
+        mgr = SkillManager(bus=EventBus(), capability_policy={"network:fetch"})
+        mgr._skills["capskill"] = self._manifest()
+        mgr.set_tool_executor(ToolExecutor([EchoTool()]))
+        result = mgr.execute("capskill")
+        assert result.success
+        assert result.context.get("result") == "hello"
+
+    def test_policy_blocks_delegated_sub_skill(self):
+        """A skill invoked as a sub-skill (via a skill_name step) must be
+        vetted by the same policy as a top-level skill — the resolver built
+        in _make_resolver() previously constructed its SkillExecutor with no
+        capability policy at all, regardless of what the manager was given."""
+        mgr = SkillManager(bus=EventBus(), capability_policy=set())
+        mgr._skills["capskill"] = self._manifest()
+        mgr._skills["parent"] = SkillManifest(
+            name="parent",
+            steps=[
+                SkillStep(
+                    skill_name="capskill",
+                    arguments_template="{}",
+                    output_key="child_result",
+                )
+            ],
+        )
+        mgr.set_tool_executor(ToolExecutor([EchoTool()]))
+        result = mgr.execute("parent")
+        assert not result.success
+        assert "network:fetch" in result.step_results[0].content
 
 
 class TestSkillStepExtended:

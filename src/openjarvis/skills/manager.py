@@ -27,7 +27,12 @@ class SkillManager:
     bus:
         Event bus for publishing lifecycle events.
     capability_policy:
-        Optional capability policy passed through to tool executors.
+        Optional set of granted capability strings, passed through to every
+        :class:`SkillExecutor` this manager builds (including the ones built
+        for delegated sub-skills). A skill whose ``required_capabilities``
+        are not a subset of it is blocked before its first step runs. ``None``
+        (the default) disables the check entirely, matching the manager's
+        pre-enforcement behavior.
     """
 
     def __init__(
@@ -203,6 +208,7 @@ class SkillManager:
                 bus=self._bus,
                 model_binder=self._model_binder,
                 model_candidates=self._model_candidates,
+                allowed_capabilities=self._capability_policy,
             )
 
             # Wire sub-skill resolver so nested skill_name steps can delegate back
@@ -223,6 +229,7 @@ class SkillManager:
                 bus=self._bus,
                 model_binder=self._model_binder,
                 model_candidates=self._model_candidates,
+                allowed_capabilities=self._capability_policy,
             )
             skill_exec.set_skill_resolver(_resolver)
             return skill_exec.run(manifest, initial_context=context)
@@ -396,6 +403,7 @@ class SkillManager:
             bus=self._bus,
             model_binder=self._model_binder,
             model_candidates=self._model_candidates,
+            allowed_capabilities=self._capability_policy,
         )
         executor.set_skill_resolver(self._make_resolver())
         return executor.run(manifest, initial_context=context)
