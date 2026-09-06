@@ -315,7 +315,7 @@ Results are written to `docs/superpowers/results/pinchbench-skills-eval-{date}.m
 
 ### Capability Enforcement
 
-Skills declare required capabilities. At runtime, the SkillExecutor checks that each tool call falls within the skill's declared capabilities:
+Skills declare required capabilities. This is only checked when the caller configures a capability policy (an explicit set of granted capabilities passed to `SkillManager`/`SkillExecutor`); with no policy configured — the default — no capability check happens at all. When a policy is configured, the check runs once per manifest, before the skill's first step, not per tool call: a skill whose declared capabilities are not a subset of the policy is blocked outright, including when invoked as a sub-skill of another skill. Capabilities in use:
 
 - `network:fetch` — outbound HTTP requests
 - `filesystem:read` / `filesystem:write` — file access
@@ -348,7 +348,7 @@ The SkillManager builds a dependency graph at discovery time and validates:
 
 1. **No cycles** — `A → B → C → A` is rejected with a clear error
 2. **Max depth** — default 5 levels (configurable)
-3. **Capability unions** — parent must declare all capabilities its children need
+3. **Capability unions** *(planned)* — a parent declaring all capabilities its children need is not yet checked at discovery time; only per-manifest capability enforcement (above) exists today
 
 ## Configuration Reference
 

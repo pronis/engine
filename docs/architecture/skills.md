@@ -195,7 +195,7 @@ Skills can compose other skills. At discovery time, SkillManager validates:
 
 1. **Cycle detection** — Kahn's algorithm for topological sort
 2. **Max depth enforcement** — configurable (default 5)
-3. **Capability union** — parent must declare all transitive child capabilities
+3. **Capability union** *(planned)* — `dependency.compute_capability_union()` correctly computes the transitive capability set (see `tests/skills/test_dependency.py`), but discovery never calls it, so a parent's declared capabilities are not yet checked against its children's
 
 ## File Layout
 
