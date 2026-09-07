@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Tuple
 
@@ -31,6 +32,19 @@ _HOST_MAP: Dict[str, str | None] = {
     # In-process: drives the Apple FM SDK directly, so there is no host.
     "afm": None,
 }
+
+
+def _nim_is_configured() -> bool:
+    """Whether the owner asked for ``nim`` through one of the two environment
+    knobs :class:`NIMEngine` reads.
+
+    Every other registered engine defaults to a loopback host, so probing it
+    unasked costs a refused local connection. ``nim``'s default host is
+    NVIDIA's hosted API (``https://integrate.api.nvidia.com``), so a blind
+    discovery probe opens an unauthenticated off-box request and merges that
+    catalogue into the models the gateway advertises.
+    """
+    return bool(os.environ.get("NIM_HOST") or os.environ.get("NIM_API_KEY"))
 
 
 def _make_engine(key: str, config: JarvisConfig) -> InferenceEngine:
@@ -135,6 +149,12 @@ def discover_engines(config: JarvisConfig) -> List[Tuple[str, InferenceEngine]]:
     keys = list(EngineRegistry.keys())
 
     def _probe(key: str) -> Tuple[str, InferenceEngine] | None:
+        # Discovery is a broadcast: it builds and health-checks every key.
+        # nim is the one whose default host is off-box, so it is opt-in here
+        # rather than in NIMEngine, which an explicit get_engine() must still
+        # be able to build unchanged.
+        if key == "nim" and not _nim_is_configured():
+            return None
         try:
             engine = _make_engine(key, config)
             if engine.health():

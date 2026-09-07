@@ -4,7 +4,7 @@
 set -eu
 unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
-FLOOR=8463   # 2026-09-06: 8459 + 4 skill-manager capability-policy tests; raise it when tests are added
+FLOOR=8466   # 2026-09-07: 8463 + 3 nim-discovery opt-in tests; raise it when tests are added
 .venv/bin/ruff check src/ tests/
 # This venv has twice lost an install it never declares as missing. Without the
 # native extension 114 tests raise MemoryBackendUnavailable, which reads as a
