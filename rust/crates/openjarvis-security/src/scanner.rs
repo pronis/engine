@@ -134,10 +134,26 @@ static PII_PATTERNS: Lazy<Vec<PatternDef>> = Lazy::new(|| {
     ]
 });
 
+// `regex` has no lookaround, so a match immediately adjacent to a decimal
+// point (a fractional timestamp, a version number, ...) is filtered here
+// instead of in the pattern: a bare 10-digit run reads as a phone number
+// but "1757263163.056999" is one number, not one.
+fn touches_decimal_point(text: &str, start: usize, end: usize) -> bool {
+    let bytes = text.as_bytes();
+    let followed_by_decimal =
+        end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit();
+    let preceded_by_decimal =
+        start >= 2 && bytes[start - 1] == b'.' && bytes[start - 2].is_ascii_digit();
+    followed_by_decimal || preceded_by_decimal
+}
+
 fn scan_with_patterns(text: &str, patterns: &[PatternDef]) -> ScanResult {
     let mut findings = Vec::new();
     for p in patterns {
         for m in p.regex.find_iter(text) {
+            if p.name == "us_phone" && touches_decimal_point(text, m.start(), m.end()) {
+                continue;
+            }
             findings.push(ScanFinding {
                 pattern_name: p.name.to_string(),
                 matched_text: m.as_str().to_string(),
@@ -154,9 +170,17 @@ fn scan_with_patterns(text: &str, patterns: &[PatternDef]) -> ScanResult {
 fn redact_with_patterns(text: &str, patterns: &[PatternDef]) -> String {
     let mut result = text.to_string();
     for p in patterns {
+        let haystack = result.clone();
         result = p
             .regex
-            .replace_all(&result, format!("[REDACTED:{}]", p.name))
+            .replace_all(&haystack, |caps: &regex::Captures| {
+                let m = caps.get(0).unwrap();
+                if p.name == "us_phone" && touches_decimal_point(&haystack, m.start(), m.end()) {
+                    m.as_str().to_string()
+                } else {
+                    format!("[REDACTED:{}]", p.name)
+                }
+            })
             .to_string();
     }
     result
