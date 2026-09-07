@@ -132,6 +132,21 @@ class TestPIIScanner:
         assert not result.clean
         assert any(f.pattern_name == "us_phone" for f in result.findings)
 
+    def test_pii_scanner_phone_bare_digits_still_redacts(self) -> None:
+        scanner = PIIScanner()
+        result = scanner.redact("call 5551234567 now")
+        assert "[REDACTED:us_phone]" in result
+
+    def test_pii_scanner_no_false_positive_on_decimal_timestamp(self) -> None:
+        scanner = PIIScanner()
+        text = '{"mtime": 1757263163.056999, "path": "/var/cache/example/file.txt"}'
+        assert scanner.redact(text) == text
+
+    def test_pii_scanner_no_false_positive_on_decimal_prefix(self) -> None:
+        scanner = PIIScanner()
+        text = "value 9.5551234567 end"
+        assert scanner.redact(text) == text
+
     def test_pii_scanner_clean(self) -> None:
         scanner = PIIScanner()
         result = scanner.scan("This is a perfectly normal text with no PII.")
