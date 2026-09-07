@@ -106,6 +106,21 @@ class TestTomlLoading:
         assert cfg.engine.lemonade.host == "http://custom-lemonade:19000"
         assert cfg.engine.lemonade_host == "http://custom-lemonade:19000"
 
+    def test_acp_section_loads(self, tmp_path: Path) -> None:
+        """Regression: [acp] was missing from load_config()'s top_sections,
+        so an ACP permissions override in config.toml silently kept defaults."""
+        toml_file = tmp_path / "config.toml"
+        toml_file.write_text(
+            "[acp]\npermission_timeout_seconds = 5\n\n"
+            '[acp.permissions]\nenabled = true\ncontext = "interactive"\n'
+            'kinds = { fetch = "read" }\n'
+        )
+        cfg = load_config(toml_file)
+        assert cfg.acp.permission_timeout_seconds == 5
+        assert cfg.acp.permissions.enabled is True
+        assert cfg.acp.permissions.context == "interactive"
+        assert cfg.acp.permissions.kinds == {"fetch": "read"}
+
     def test_system_prompt_block_parsed(self, tmp_path: Path) -> None:
         """Regression for #401: the [system_prompt] block (and its prefix)
         must reach the runtime config, not be dropped by load_config()."""
