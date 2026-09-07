@@ -110,18 +110,38 @@ class AnalyticsClient:
         except Exception:
             pass
 
-    def shutdown(self) -> None:
-        """Flush and close the SDK. Call once on process exit."""
+    def shutdown(self, timeout: float = 3.0) -> None:
+        """Flush and close the SDK. Call once on process exit.
+
+        The SDK's own ``shutdown()`` calls ``queue.join()``, which blocks
+        until its background (daemon) consumer thread has sent every queued
+        event — with no timeout, an unreachable analytics host (offline,
+        firewalled, DNS-filtered) hangs this call, and with it the whole
+        server shutdown, for as long as the consumer keeps retrying. Run it
+        on a thread and cap the wait; the consumer thread is a daemon, so an
+        abandoned flush cannot block process exit.
+        """
         with self._lock:
             if self._posthog is None:
                 return
-            try:
-                self._posthog.flush()
-                self._posthog.shutdown()
-            except Exception:
-                pass
+            posthog = self._posthog
             self._posthog = None
             self._enabled = False
+
+        done = threading.Event()
+
+        def _run() -> None:
+            try:
+                posthog.shutdown()
+            except Exception:
+                pass
+            finally:
+                done.set()
+
+        threading.Thread(
+            target=_run, daemon=True, name="analytics-client-shutdown"
+        ).start()
+        done.wait(timeout=timeout)
 
 
 __all__ = ["AnalyticsClient"]
