@@ -365,6 +365,61 @@ class TestMiningSidecarEngineHandoff:
 
         assert EngineRegistry.contains("vllm-pearl-mining")
 
+    def _probe_only_nim(self, monkeypatch, tmp_path) -> list:
+        """Make ``nim`` the only registered key and record its construction.
+
+        Returns the list the patched ``NIMEngine.__init__`` appends to. No
+        engine is ever built for real, so nothing opens a connection.
+        """
+        from openjarvis.engine import nim as nim_mod
+        from openjarvis.mining import _constants as mining_const
+
+        monkeypatch.setattr(mining_const, "SIDECAR_PATH", tmp_path / "no-sidecar.json")
+        # The autouse ``_clean_registries`` fixture empties EngineRegistry, so
+        # registering nim alone makes it the only key discovery walks.
+        EngineRegistry.register_value("nim", nim_mod.NIMEngine)
+
+        built: list = []
+
+        def _record(self, host=None, **kwargs) -> None:  # noqa: ANN001, ANN003
+            built.append(host)
+
+        monkeypatch.setattr(nim_mod.NIMEngine, "__init__", _record)
+        monkeypatch.setattr(nim_mod.NIMEngine, "health", lambda self: False)
+        return built
+
+    def test_nim_not_probed_when_unconfigured(self, tmp_path, monkeypatch) -> None:
+        """Neither NIM knob set → discovery never builds the NIM engine.
+
+        Its default host is NVIDIA's hosted API, so an unasked probe would
+        reach off-box; every other registered engine defaults to loopback.
+        """
+        built = self._probe_only_nim(monkeypatch, tmp_path)
+        monkeypatch.delenv("NIM_HOST", raising=False)
+        monkeypatch.delenv("NIM_API_KEY", raising=False)
+
+        assert discover_engines(JarvisConfig()) == []
+        assert built == []
+
+    def test_nim_probed_when_nim_host_set(self, tmp_path, monkeypatch) -> None:
+        """``NIM_HOST`` set → the owner asked for it, so discovery probes it."""
+        built = self._probe_only_nim(monkeypatch, tmp_path)
+        monkeypatch.setenv("NIM_HOST", "http://127.0.0.1:1")
+        monkeypatch.delenv("NIM_API_KEY", raising=False)
+
+        assert discover_engines(JarvisConfig()) == []  # health() is False
+        assert len(built) == 1
+
+    def test_nim_probed_when_api_key_set(self, tmp_path, monkeypatch) -> None:
+        """``NIM_API_KEY`` alone is also an explicit opt-in."""
+        built = self._probe_only_nim(monkeypatch, tmp_path)
+        monkeypatch.delenv("NIM_HOST", raising=False)
+        monkeypatch.setenv("NIM_API_KEY", "not-a-real-key")
+
+        discover_engines(JarvisConfig())
+
+        assert len(built) == 1
+
     def test_engine_discovery_no_mining_engine_when_sidecar_absent(
         self, tmp_path, monkeypatch
     ) -> None:
