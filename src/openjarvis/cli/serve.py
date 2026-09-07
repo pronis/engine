@@ -154,6 +154,14 @@ def serve(
 
     config = load_config()
 
+    # Registries (channels, memory backends, tools) fill at import time, so a
+    # plugin module never registers anything until something imports it —
+    # the channel/tool resolution below only reads what's already registered.
+    from openjarvis.system.plugins import load_plugins
+
+    for warning in load_plugins(config.plugins.modules):
+        console.print(f"[yellow]{warning}[/yellow]")
+
     # Resolve host/port from CLI args or config
     bind_host = host or config.server.host
     bind_port = port or config.server.port
