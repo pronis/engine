@@ -4,7 +4,7 @@
 set -eu
 unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
-FLOOR=8467   # 2026-09-07: 8466 + 1 acp top_sections regression test; raise it when tests are added
+FLOOR=8468   # 2026-09-07: 8467 + 1 serve plugin-load regression test; raise it when tests are added
 .venv/bin/ruff check src/ tests/
 # This venv has twice lost an install it never declares as missing. Without the
 # native extension 114 tests raise MemoryBackendUnavailable, which reads as a
