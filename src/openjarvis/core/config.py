@@ -2141,6 +2141,7 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
             "deep_research",
             "learning",
             "agent",
+            "acp",  # ACPConfig/ACPPermissionsConfig existed but was never wired here
             "server",
             "telemetry",
             "analytics",
