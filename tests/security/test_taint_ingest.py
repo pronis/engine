@@ -585,3 +585,87 @@ class TestBackgroundLane:
         assert seen["tracking"] is False
         assert not seen["taint"]
         assert seen["send"] is True
+
+
+class TestLaneCanAlwaysAsk:
+    """A tainted lane with nobody to ask refuses; every real lane has someone.
+
+    Patch #4 gated ``EXTERNAL_SINKS`` on the confirm callback, but the shared
+    lane executor only received one under ``security.approval_policy`` — and
+    ``jarvis serve`` built its own without one at all. Taint tracking on is now
+    enough to wire the same queue, so the request lands in ``/v1/approvals``
+    instead of dying as a violation the owner never sees.
+    """
+
+    def _kwargs(self, **security: Any) -> dict:
+        from openjarvis.core.config import JarvisConfig
+        from openjarvis.system.builder import lane_confirm_kwargs
+
+        cfg = JarvisConfig()
+        for key, value in security.items():
+            setattr(cfg.security, key, value)
+        return lane_confirm_kwargs(cfg, EventBus())
+
+    def test_both_flags_off_is_upstream(self) -> None:
+        assert self._kwargs() == {}
+
+    def test_taint_tracking_alone_wires_the_gate(self) -> None:
+        from openjarvis.security.approval_gate import ApprovalGate
+
+        kwargs = self._kwargs(taint_tracking=True)
+        assert kwargs["interactive"] is True
+        assert isinstance(kwargs["confirm_callback"].__self__, ApprovalGate)
+
+    def test_confirmation_off_keeps_the_no_callback_refusal(self) -> None:
+        # Turning tool confirmation off is a choice: the taint gate then has
+        # nobody to ask and refuses, rather than auto-approving silently.
+        assert self._kwargs(taint_tracking=True, enforce_tool_confirmation=False) == {}
+
+    def test_the_gate_parks_instead_of_refusing(self, tmp_path) -> None:
+        import threading
+        import time
+
+        from openjarvis.security.approval_gate import ApprovalGate
+        from openjarvis.tools.approval_store import STATUS_APPROVED, ApprovalStore
+
+        store = ApprovalStore(str(tmp_path / "approvals.db"))
+        try:
+            sink = _Sink("channel_send")
+            executor = ToolExecutor(
+                [sink],
+                taint_tracking=True,
+                interactive=True,
+                confirm_callback=ApprovalGate(store=store, timeout=5.0).confirm,
+            )
+            executor.reset_taint(EXTERNAL)
+
+            def _approve() -> None:
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline:
+                    pending = store.list_pending()
+                    if pending:
+                        store.update_status(pending[0].id, STATUS_APPROVED)
+                        return
+                    time.sleep(0.01)
+
+            approver = threading.Thread(target=_approve, daemon=True)
+            approver.start()
+            result = executor.execute(_call("channel_send"))
+            approver.join(timeout=5)
+            assert result.success is True
+            assert sink.calls == [{"text": "hi"}]
+        finally:
+            store.close()
+
+    def test_serve_builds_the_lane_through_the_same_helper(self) -> None:
+        # The one lane built outside SystemBuilder; a second inline
+        # ToolExecutor there is how it lost the callback in the first place.
+        from pathlib import Path
+
+        import openjarvis.cli
+
+        src = Path(openjarvis.cli.__file__).parent / "serve.py"
+        text = src.read_text(encoding="utf-8")
+        assert "lane_confirm_kwargs(config, bus)" in text
+        assert "ToolExecutor(resolved_tools, bus)" not in text
+
