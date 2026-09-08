@@ -1547,6 +1547,14 @@ class SecurityConfig:
     # turn its web_search — set false once sensitive_terms_file describes what
     # is actually sensitive here.
     taint_generic_patterns: bool = True
+    # Off = upstream: a SINK_POLICY hit (PII or SECRET reaching web_search,
+    # SECRET reaching channel_send/code_interpreter) is refused outright, with
+    # no approval offered. On, the lane asks its owner first and refuses only
+    # if the answer is no or nobody answers — which is a real loosening, since
+    # a policy that cannot be argued with is the stronger control. It is the
+    # right trade only where an owner is actually reachable and the detections
+    # are precise enough that most hits are worth a question.
+    sink_policy_asks: bool = False
     merkle_audit: bool = True
     signing_key_path: str = ""
     ssrf_protection: bool = True

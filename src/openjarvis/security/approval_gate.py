@@ -42,6 +42,20 @@ DEFAULT_TIMEOUT_SECONDS = 600.0
 # ToolExecutor's prompt is the only thing a confirm_callback receives; the tool
 # name is parsed back out of it to build the permission key.
 _PROMPT_RE = re.compile(r"^Allow execution of tool '([^']+)' with args (.*)\?$", re.S)
+# ``security.sink_policy_asks``: the same prompt with the violated labels on the
+# end. The pattern above is anchored on a trailing "?" so it matches none of
+# these, which is exactly the problem — without this one a taint ask falls to
+# the "unknown" fallback below, and every such ask, for every tool, would then
+# share the single permission key ``tool_call:unknown``. One "always approve"
+# answer would cover all of them, and the queue row would not even name the
+# tool. The two patterns are disjoint; this is tried first only for reading.
+_TAINT_PROMPT_RE = re.compile(
+    r"^Allow execution of tool '([^']+)' with args (.*)\? \[taint: ([^\]]+)\]$", re.S
+)
+# Appended to the permission key of a taint-policy ask, so "always approve this
+# tool" — remembered from an ordinary confirmation — can never auto-approve a
+# call carrying the owner's PII or a secret into the same tool.
+TAINT_KEY_SUFFIX = "#taint"
 
 
 def _auto_approve(_prompt: str) -> bool:
@@ -98,12 +112,21 @@ class ApprovalGate:
             return False
 
     def _confirm(self, prompt: str) -> bool:
-        match = _PROMPT_RE.match(prompt)
+        taint_match = _TAINT_PROMPT_RE.match(prompt)
+        match = taint_match or _PROMPT_RE.match(prompt)
         tool = match.group(1) if match else "unknown"
         arguments = match.group(2) if match else prompt
+        labels = taint_match.group(3) if taint_match else ""
         permission_key = f"{ACTION_TYPE}:{tool}"
+        if labels:
+            permission_key += TAINT_KEY_SUFFIX
         store = self.store
         payload: dict[str, Any] = {"tool": tool, "arguments": arguments}
+        if labels:
+            # The owner is being asked *because of* these, so the queue has to
+            # show them: without it the row is indistinguishable from a routine
+            # confirmation of the same call.
+            payload["taint"] = labels
 
         cls = None
         if self._policy is not None:

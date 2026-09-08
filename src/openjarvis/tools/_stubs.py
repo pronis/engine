@@ -25,6 +25,7 @@ from openjarvis.security.taint import (
     TaintSet,
     auto_detect_taint,
     check_taint,
+    sink_policy_asks,
     stamp_external,
 )
 from openjarvis.security.trust import UNTRUSTED_SINKS, TrustTier
@@ -347,12 +348,29 @@ class ToolExecutor:
         if effective:
             violation = check_taint(tool_call.name, effective)
             if violation:
-                self._publish_taint_violation(tool_call.name, violation, effective)
-                return ToolResult(
-                    tool_name=tool_call.name,
-                    content=f"Taint violation: {violation}",
-                    success=False,
-                )
+                # ``security.sink_policy_asks``: put it to the owner rather than
+                # refusing on their behalf. The suffix is what tells the approval
+                # gate this is a policy hit and not an ordinary confirmation, so
+                # an "always approve this tool" rule cannot silently cover it.
+                approved = False
+                if sink_policy_asks() and self._confirm_callback is not None:
+                    labels = ", ".join(
+                        sorted(label.value for label in effective.labels)
+                    )
+                    prompt = (
+                        f"Allow execution of tool '{tool_call.name}' with args"
+                        f" {params}? [taint: {labels}]"
+                    )
+                    approved = bool(self._confirm_callback(prompt))
+                    asked = approved
+                if not approved:
+                    self._publish_taint_violation(tool_call.name, violation, effective)
+                    return ToolResult(
+                        tool_name=tool_call.name,
+                        content=f"Taint violation: {violation}",
+                        success=False,
+                    )
+                confirmed = True
             gated = EXTERNAL_SINKS
             if self.lane_trust == TrustTier.UNKNOWN.value:
                 gated = gated | UNTRUSTED_SINKS
