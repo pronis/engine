@@ -183,7 +183,7 @@ class SystemBuilder:
 
     def _build(self) -> JarvisSystem:
         """Build one system using fresh, build-local MCP discovery state."""
-        config = self._config
+        config = getattr(self, "_config", None)
         bus = self._bus or get_event_bus()
 
         # Before any registry lookup: an external channel / memory backend /
@@ -719,8 +719,10 @@ class SystemBuilder:
         from openjarvis.mcp.client import MCPClient
         from openjarvis.mcp.transport import StdioTransport, StreamableHTTPTransport
         from openjarvis.security.secret_proxy import proxy_kwargs
+        from openjarvis.security.taint import trusts_local_mcp
         from openjarvis.tools.mcp_adapter import MCPToolProvider
 
+        config = getattr(self, "_config", None)
         cfg = json.loads(server_cfg) if isinstance(server_cfg, str) else server_cfg
         name = cfg.get("name", "<unnamed>")
         url = cfg.get("url")
@@ -770,7 +772,9 @@ class SystemBuilder:
 
         self._mcp_clients.append(client)
 
-        provider = MCPToolProvider(client)
+        provider = MCPToolProvider(
+            client, trust_local=trusts_local_mcp(getattr(config, "security", None))
+        )
         discovered = provider.discover()
 
         include_tools = set(cfg.get("include_tools", []))

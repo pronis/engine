@@ -37,6 +37,11 @@ class MCPClient:
         self._transport_closed = threading.Event()
         self._close_lock = threading.Lock()
 
+    @property
+    def is_local(self) -> bool:
+        """True when this client's transport reaches a server on this machine."""
+        return getattr(self._transport, "is_local", False) is True
+
     def _next_id(self) -> int:
         return next(self._id_counter)
 

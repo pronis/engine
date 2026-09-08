@@ -1525,6 +1525,14 @@ class SecurityConfig:
     approval_policy: ApprovalPolicyConfig = field(default_factory=ApprovalPolicyConfig)
     # Off = upstream: no lane taint, EXTERNAL content drives any tool.
     taint_tracking: bool = False
+    # Off = upstream: every MCP server is external, wherever it runs. On, a
+    # server hosted on this machine (stdio child process, or an http/ws URL on
+    # loopback) counts as local, so its results stop tainting the lane.
+    # This buys usability, not safety: a local server is still free to fetch
+    # the internet and hand back attacker-controlled bytes, and turning this
+    # on means those bytes drive channel_send/shell_exec/file_write/git_tool
+    # with no approval. Only turn it on for servers you would trust that far.
+    trust_local_mcp: bool = False
     merkle_audit: bool = True
     signing_key_path: str = ""
     ssrf_protection: bool = True

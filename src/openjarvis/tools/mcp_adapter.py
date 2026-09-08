@@ -21,16 +21,31 @@ class MCPToolAdapter(BaseTool):
         The ``MCPClient`` connected to the external MCP server.
     tool_spec:
         The ``ToolSpec`` describing this tool (from ``MCPClient.list_tools()``).
+    trust_local:
+        ``security.trust_local_mcp``. Off (the default) every MCP server is
+        external, whatever its transport. On, a server this machine hosts —
+        a stdio child process, or an http/ws URL on loopback — counts as
+        local, so its arguments skip the BoundaryGuard and its results do not
+        taint the lane.
     """
 
     tool_id = "mcp_adapter"
     # An MCP server is another process, often another machine: its arguments
-    # cross the device boundary and its output is external content.
+    # cross the device boundary and its output is external content. Instances
+    # override this to True only under ``security.trust_local_mcp``.
     is_local = False
 
-    def __init__(self, client: MCPClient, tool_spec: ToolSpec) -> None:
+    def __init__(
+        self,
+        client: MCPClient,
+        tool_spec: ToolSpec,
+        *,
+        trust_local: bool = False,
+    ) -> None:
         self._client = client
         self._spec = tool_spec
+        if trust_local and getattr(client, "is_local", False) is True:
+            self.is_local = True
 
     @property
     def spec(self) -> ToolSpec:
@@ -64,15 +79,21 @@ class MCPToolProvider:
     ----------
     client:
         The ``MCPClient`` connected to the MCP server.
+    trust_local:
+        ``security.trust_local_mcp``; see :class:`MCPToolAdapter`.
     """
 
-    def __init__(self, client: MCPClient) -> None:
+    def __init__(self, client: MCPClient, *, trust_local: bool = False) -> None:
         self._client = client
+        self._trust_local = trust_local
 
     def discover(self) -> List[BaseTool]:
         """Discover available tools and return them as BaseTool adapters."""
         specs = self._client.list_tools()
-        return [MCPToolAdapter(self._client, s) for s in specs]
+        return [
+            MCPToolAdapter(self._client, s, trust_local=self._trust_local)
+            for s in specs
+        ]
 
 
 __all__ = ["MCPToolAdapter", "MCPToolProvider"]

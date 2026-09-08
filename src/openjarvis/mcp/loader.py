@@ -36,6 +36,7 @@ def load_mcp_tools_from_config(
     *,
     allowed_names: Optional[set[str]] = None,
     secret_proxy: Optional["SecretProxy"] = None,
+    trust_local: bool = False,
 ) -> tuple[list["BaseTool"], list["MCPClient"]]:
     """Load tools from every server in ``mcp_cfg.servers``.
 
@@ -43,6 +44,9 @@ def load_mcp_tools_from_config(
     ``MCPClient`` instances — keep a reference or the transports get
     GC'd. Failures in any single server are logged and that server is
     skipped; the rest are returned as a best-effort batch.
+
+    ``trust_local`` is ``security.trust_local_mcp``: on, a server hosted on
+    this machine yields tools with ``is_local=True``.
 
     ``allowed_names`` is an outer filter applied after each server's
     own include/exclude filter. Pass the caller's `--tools`/`enabled`
@@ -138,7 +142,7 @@ def load_mcp_tools_from_config(
                 raise
             clients.append(client)
 
-            provider = MCPToolProvider(client)
+            provider = MCPToolProvider(client, trust_local=trust_local)
             discovered = provider.discover()
 
             include_tools = set(cfg.get("include_tools", []))

@@ -24,6 +24,12 @@ logger = logging.getLogger(__name__)
 class MCPTransport(ABC):
     """Abstract transport layer for MCP communication."""
 
+    #: Whether the server on the far end of this transport runs on this
+    #: machine. Read by ``MCPToolAdapter`` under ``security.trust_local_mcp``
+    #: to decide whether its results are external content. Unknown transports
+    #: answer False, so a new transport is remote until it says otherwise.
+    is_local: bool = False
+
     @abstractmethod
     def send(self, request: MCPRequest) -> MCPResponse:
         """Send a request and return the response."""
@@ -49,6 +55,8 @@ class InProcessTransport(MCPTransport):
     serialization overhead.
     """
 
+    is_local = True
+
     def __init__(self, server: MCPServer) -> None:
         self._server = server
 
@@ -69,6 +77,8 @@ class StdioTransport(MCPTransport):
 
     _STDOUT_QUEUE_SIZE = 1024
     _STDOUT_EOF = object()
+    # A stdio server is a child process of this one, on this machine.
+    is_local = True
 
     def __init__(
         self,
@@ -308,6 +318,28 @@ class StreamableHTTPTransport(MCPTransport):
                 pool=connect_timeout,
             ),
         )
+
+    @property
+    def is_local(self) -> bool:  # type: ignore[override]
+        """True only when the URL's host is a loopback address or localhost.
+
+        The hostname decides it and nothing else: a loopback address cannot be
+        reached from off-box, so no DNS lookup is needed and none is made — a
+        name that happens to resolve to 127.0.0.1 stays remote. A URL with no
+        host at all (a relative string, a scheme this transport cannot speak)
+        is remote too, so a parse that fails to see the host cannot promote a
+        server to local.
+        """
+        from ipaddress import ip_address
+        from urllib.parse import urlparse
+
+        host = (urlparse(self._url).hostname or "").strip("[]")
+        if host == "localhost" or host.endswith(".localhost"):
+            return True
+        try:
+            return ip_address(host).is_loopback
+        except ValueError:
+            return False
 
     def _safe_url(self) -> str:
         """Return scheme://host:port without path or query (avoids leaking tokens)."""

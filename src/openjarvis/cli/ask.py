@@ -386,11 +386,13 @@ def _run_agent(
     # tools to those names; otherwise every MCP tool is included.
     from openjarvis.mcp.loader import load_mcp_tools_from_config
     from openjarvis.security.secret_proxy import proxy_from_config
+    from openjarvis.security.taint import trusts_local_mcp
 
     mcp_tools, mcp_clients = load_mcp_tools_from_config(
         config.tools.mcp,
         allowed_names=set(tool_names) if tool_names else None,
         secret_proxy=proxy_from_config(config),
+        trust_local=trusts_local_mcp(config.security),
     )
     if mcp_tools:
         # Dedup against registry tools by spec.name — first occurrence wins
