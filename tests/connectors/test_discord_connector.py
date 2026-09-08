@@ -16,7 +16,7 @@ from openjarvis.core.registry import ConnectorRegistry
 # ---------------------------------------------------------------------------
 
 
-def _write_package(root: Path, *, username: str = "alexandre") -> Path:
+def _write_package(root: Path, *, username: str = "alex") -> Path:
     """Create the skeleton of a Discord data package and return the Messages dir."""
     account = root / "Account"
     account.mkdir(parents=True, exist_ok=True)
@@ -113,7 +113,7 @@ def test_parse_json_transcript(tmp_path: Path) -> None:
     assert doc.source == "discord"
     assert doc.doc_type == "message"
     assert doc.title == "Direct Message with Alice"
-    assert doc.author == "alexandre"
+    assert doc.author == "alex"
     assert doc.thread_id == "111"
     assert doc.participants == ["222"]
     assert "still on for Friday" in doc.content

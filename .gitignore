@@ -139,3 +139,6 @@ THREAT_MODEL.md
 # stray bun lockfile — this is an npm project (package-lock.json is the lockfile)
 frontend/bun.lock
 frontend/bun.lockb
+
+# the leak word list for .conductor-check — the names must never be tracked
+.leak-words
