@@ -259,6 +259,50 @@ print(clean)
 
 ---
 
+## Your Own Sensitive Terms
+
+Under `security.taint_tracking`, every tool result is scanned and labelled, and
+a result labelled PII or SECRET can no longer reach `web_search` (and a SECRET
+one no longer reaches `channel_send` or `code_interpreter`). Out of the box that
+scan is generic regexes — SSN, email address, card number, phone number, and a
+few secret shapes — which do not know which of those actually belong to you. A
+fetched page carrying any stranger's email address is enough to cost the turn
+its `web_search`.
+
+Name what is sensitive here instead:
+
+```toml
+[security]
+taint_tracking = true
+sensitive_terms_file = "~/.openjarvis/sensitive.txt"
+taint_generic_patterns = false   # drop the guesswork once the list exists
+```
+
+The file is one entry per line:
+
+```text
+# A literal, matched case-insensitively, labelled PII
+Ada Lovelace
+12 Analytical Engine Lane
+# /.../ is a regular expression
+/BE\d{2}(?:[ ]?\d{4}){3}/
+# secret: labels the entry SECRET rather than PII
+secret: my-recovery-phrase
+secret:/AKIA[0-9A-Z]{16}/
+```
+
+It holds real personal data, so keep it out of any repository and out of the
+config file itself — the config only names its path. A path that does not exist
+means "no configured list"; it is never an error. Edits take effect on the next
+scan, with no restart.
+
+Leave `taint_generic_patterns = true` (the default) if you have not written a
+list: the generic patterns are a floor, not a preference. Set it false once the
+list describes your data, and the labels then mean something specific enough to
+act on.
+
+---
+
 ## File Policy
 
 The file policy module prevents access to credential and key files. It is used internally by `FileReadTool` and the memory ingest path, but you can use it directly.

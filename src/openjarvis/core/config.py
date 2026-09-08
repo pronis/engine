@@ -1533,6 +1533,20 @@ class SecurityConfig:
     # on means those bytes drive channel_send/shell_exec/file_write/git_tool
     # with no approval. Only turn it on for servers you would trust that far.
     trust_local_mcp: bool = False
+    # The owner's own sensitive strings, one per line, for the taint detector:
+    # a literal (case-insensitive), or ``/regex/``; ``secret:`` in front of a
+    # line labels it SECRET instead of PII; ``#`` comments. Real personal data,
+    # so it lives outside the repo and outside this file — a missing file
+    # simply means no configured list.
+    sensitive_terms_file: str = field(
+        default_factory=lambda: str(get_config_dir() / "sensitive.txt")
+    )
+    # On = upstream: the built-in SSN/email/card/phone and generic-secret
+    # regexes run as well. They are a floor for an install that has written no
+    # list, and the reason a fetched page carrying any email address costs the
+    # turn its web_search — set false once sensitive_terms_file describes what
+    # is actually sensitive here.
+    taint_generic_patterns: bool = True
     merkle_audit: bool = True
     signing_key_path: str = ""
     ssrf_protection: bool = True
@@ -2200,6 +2214,12 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
     # Apply profile even without a config file (in case defaults set one)
     if not config_path.exists() and cfg.security.profile:
         apply_security_profile(cfg.security, cfg.server)
+
+    # The taint detector reads the owner's sensitive-terms list, and this is
+    # the one place per process that knows where the config said it lives.
+    from openjarvis.security.taint import configure_detector
+
+    configure_detector(cfg.security)
 
     return cfg
 

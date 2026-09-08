@@ -6,10 +6,12 @@ Prevents data leakage through tool chains.
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Dict, FrozenSet, List, Optional, Set
+from functools import lru_cache
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,76 @@ _SECRET_PATTERNS = [
 ]
 
 
+# ``security.sensitive_terms_file`` and ``security.taint_generic_patterns``,
+# read once by ``configure_detector`` at config load. The defaults are the
+# upstream state: no configured list, generic patterns on.
+_sensitive_path: str = ""
+_generic_patterns: bool = True
+
+_LABEL_PREFIXES = (("secret:", TaintLabel.SECRET), ("pii:", TaintLabel.PII))
+
+
+def configure_detector(security: Any) -> None:
+    """Point ``auto_detect_taint`` at the owner's own sensitive-terms list.
+
+    Called once per process from ``load_config``. ``None`` (or anything not
+    carrying the fields) restores the upstream state, which is what tests and
+    library callers that never load a config get.
+    """
+    global _sensitive_path, _generic_patterns
+    _sensitive_path = str(getattr(security, "sensitive_terms_file", "") or "")
+    # Anything but a real ``False`` keeps the generic patterns, so a mock or a
+    # partial config cannot silently switch detection off.
+    _generic_patterns = getattr(security, "taint_generic_patterns", True) is not False
+
+
+@lru_cache(maxsize=4)
+def _compile_rules(path: str, stamp: float) -> Tuple[Tuple[Any, TaintLabel], ...]:
+    """Parse the sensitive-terms file. Cached on (path, mtime), so an edit
+    takes effect without a restart and a hot loop does not re-parse."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = fh.read()
+    except OSError:
+        return ()
+    rules: List[Tuple[Any, TaintLabel]] = []
+    for lineno, line in enumerate(raw.splitlines(), 1):
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        label = TaintLabel.PII
+        for prefix, prefixed in _LABEL_PREFIXES:
+            if entry.lower().startswith(prefix):
+                label, entry = prefixed, entry[len(prefix) :].strip()
+                break
+        if not entry:
+            continue
+        if len(entry) > 1 and entry.startswith("/") and entry.endswith("/"):
+            try:
+                pattern = re.compile(entry[1:-1], re.IGNORECASE)
+            except re.error as exc:
+                # A bad line is skipped, never fatal: this file is hand-edited
+                # and a typo in it must not take the whole lane down.
+                logger.warning("%s line %d is not a valid regex: %s", path, lineno, exc)
+                continue
+        else:
+            pattern = re.compile(re.escape(entry), re.IGNORECASE)
+        rules.append((pattern, label))
+    return tuple(rules)
+
+
+def sensitive_rules() -> Tuple[Tuple[Any, TaintLabel], ...]:
+    """The configured rules, or none. A missing file is not an error."""
+    if not _sensitive_path:
+        return ()
+    path = os.path.expanduser(_sensitive_path)
+    try:
+        stamp = os.stat(path).st_mtime
+    except OSError:
+        return ()
+    return _compile_rules(path, stamp)
+
+
 def check_taint(tool_name: str, taint: TaintSet) -> Optional[str]:
     """Check if *taint* labels violate the sink policy for *tool_name*.
 
@@ -113,19 +185,32 @@ def declassify(taint: TaintSet, remove: TaintLabel, reason: str) -> TaintSet:
 def auto_detect_taint(text: str) -> TaintSet:
     """Auto-detect taint labels in text content.
 
-    Uses regex patterns to detect PII and secrets in tool output.
+    The owner's own list (``security.sensitive_terms_file``) is checked first
+    and is the mechanism that knows what is actually sensitive here. The
+    built-in SSN/email/card/phone and generic-secret regexes run after it and
+    can be turned off with ``security.taint_generic_patterns = false``, which
+    is what an owner who has written the list wants: they are a floor for an
+    install with no list, and the reason a fetched page carrying any email
+    address costs the turn its ``web_search``.
     """
     labels: set[TaintLabel] = set()
 
-    for pattern in _PII_PATTERNS:
-        if pattern.search(text):
-            labels.add(TaintLabel.PII)
-            break
+    for pattern, label in sensitive_rules():
+        if label not in labels and pattern.search(text):
+            labels.add(label)
 
-    for pattern in _SECRET_PATTERNS:
-        if pattern.search(text):
-            labels.add(TaintLabel.SECRET)
-            break
+    if _generic_patterns:
+        if TaintLabel.PII not in labels:
+            for pattern in _PII_PATTERNS:
+                if pattern.search(text):
+                    labels.add(TaintLabel.PII)
+                    break
+
+        if TaintLabel.SECRET not in labels:
+            for pattern in _SECRET_PATTERNS:
+                if pattern.search(text):
+                    labels.add(TaintLabel.SECRET)
+                    break
 
     return TaintSet(labels=frozenset(labels))
 
@@ -237,9 +322,11 @@ __all__ = [
     "TaintSet",
     "auto_detect_taint",
     "check_taint",
+    "configure_detector",
     "declassify",
     "is_tracking",
     "propagate_taint",
+    "sensitive_rules",
     "stamp_external",
     "taint_from_metadata",
     "trusts_local_mcp",
