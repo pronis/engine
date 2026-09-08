@@ -91,6 +91,11 @@ _SECRET_PATTERNS = [
 # upstream state: no configured list, generic patterns on.
 _sensitive_path: str = ""
 _generic_patterns: bool = True
+# ``security.sink_policy_asks``. Upstream a SINK_POLICY hit is a hard refusal
+# with no approval offered, which is the right answer for a lane with nobody to
+# ask and the wrong one for a lane with an owner watching it. False keeps the
+# refusal.
+_sink_policy_asks: bool = False
 
 _LABEL_PREFIXES = (("secret:", TaintLabel.SECRET), ("pii:", TaintLabel.PII))
 
@@ -102,8 +107,11 @@ def configure_detector(security: Any) -> None:
     carrying the fields) restores the upstream state, which is what tests and
     library callers that never load a config get.
     """
-    global _sensitive_path, _generic_patterns
+    global _sensitive_path, _generic_patterns, _sink_policy_asks
     _sensitive_path = str(getattr(security, "sensitive_terms_file", "") or "")
+    # Only a real ``True`` opens the ask, so a mock or a partial config cannot
+    # turn a refusal into a prompt by accident.
+    _sink_policy_asks = getattr(security, "sink_policy_asks", False) is True
     # Anything but a real ``False`` keeps the generic patterns, so a mock or a
     # partial config cannot silently switch detection off.
     _generic_patterns = getattr(security, "taint_generic_patterns", True) is not False
@@ -154,6 +162,11 @@ def sensitive_rules() -> Tuple[Tuple[Any, TaintLabel], ...]:
     except OSError:
         return ()
     return _compile_rules(path, stamp)
+
+
+def sink_policy_asks() -> bool:
+    """Whether a ``SINK_POLICY`` hit may be put to the owner instead of refused."""
+    return _sink_policy_asks
 
 
 def check_taint(tool_name: str, taint: TaintSet) -> Optional[str]:
@@ -323,6 +336,7 @@ __all__ = [
     "auto_detect_taint",
     "check_taint",
     "configure_detector",
+    "sink_policy_asks",
     "declassify",
     "is_tracking",
     "propagate_taint",

@@ -4,7 +4,7 @@
 set -eu
 unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
-FLOOR=8513   # 2026-09-08: 8482 + 31 tests for MCP locality, the lane approval fallback and the configured sensitive list; raise it when tests are added
+FLOOR=8523   # 2026-09-08: 8513 + 10 tests for the askable sink policy; raise it when tests are added
 # This fork is the one repo that can leave the machine — its patches go
 # upstream — so no real name may reach a tracked file — not in a
 # fixture, a docstring, a test id or a guild name; the placeholders to use
