@@ -144,6 +144,11 @@ def is_tracking(security: Any) -> bool:
     return getattr(security, "taint_tracking", False) is True
 
 
+def trusts_local_mcp(security: Any) -> bool:
+    """True only for a real ``trust_local_mcp = True`` (never a mock)."""
+    return getattr(security, "trust_local_mcp", False) is True
+
+
 def taint_from_metadata(metadata: Optional[Dict[str, Any]]) -> TaintSet:
     """Read the labels ``stamp_external`` wrote; unknown names are ignored."""
     raw = (metadata or {}).get(TAINT_KEY) or ()
@@ -237,4 +242,5 @@ __all__ = [
     "propagate_taint",
     "stamp_external",
     "taint_from_metadata",
+    "trusts_local_mcp",
 ]

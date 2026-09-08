@@ -709,6 +709,7 @@ def _get_mcp_tools_locked(
     from openjarvis.mcp.client import MCPClient
     from openjarvis.mcp.transport import StdioTransport, StreamableHTTPTransport
     from openjarvis.security.secret_proxy import proxy_from_config, proxy_kwargs
+    from openjarvis.security.taint import trusts_local_mcp
     from openjarvis.tools.mcp_adapter import MCPToolProvider
 
     try:
@@ -760,7 +761,10 @@ def _get_mcp_tools_locked(
                 break
             client.initialize()
 
-            provider = MCPToolProvider(client)
+            provider = MCPToolProvider(
+                client,
+                trust_local=trusts_local_mcp(getattr(app_config, "security", None)),
+            )
             discovered = provider.discover()
 
             # Per-server tool filtering

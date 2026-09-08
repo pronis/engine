@@ -186,6 +186,31 @@ startup fails with `VaultUnavailableError` naming the vault file, rather than
 launching servers whose credentials will fail later inside a tool call. This is
 the one MCP failure that is not "skip that server and carry on".
 
+## Servers You Host Yourself
+
+By default every MCP server counts as the outside world: under
+`security.taint_tracking` its results mark the lane `EXTERNAL`, and an
+`EXTERNAL` lane needs an approval per call before it may reach `channel_send`,
+`shell_exec`, `file_write` or `git_tool`. That is right for a hosted server and
+tedious for the filesystem server running as a child of your own process.
+
+```toml
+[security]
+trust_local_mcp = true
+```
+
+On, a server this machine hosts counts as local: a stdio server (a child
+process of OpenJarvis) and an http/ws URL whose host is a loopback address or
+`localhost`. Its arguments then skip the boundary guard and its results stop
+tainting the lane. The hostname alone decides it — no DNS lookup is made, so a
+name that happens to resolve to `127.0.0.1` is still treated as remote.
+
+This buys convenience, not safety. A server on this box is free to fetch the
+internet, read a shared drive, or hand back whatever a webhook posted to it, and
+with the flag on those bytes drive the four sinks above with no approval. Turn
+it on only for servers whose output you would trust that far, and leave it off
+for a local proxy that relays a remote service.
+
 ## Error Handling
 
 OpenJarvis handles MCP server failures gracefully:
