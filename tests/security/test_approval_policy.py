@@ -495,12 +495,12 @@ class TestThresholds:
 
     def test_channel_lane_gets_the_gate_only_under_the_policy(self) -> None:
         from openjarvis.core.config import JarvisConfig
-        from openjarvis.system.builder import _lane_confirm_kwargs
+        from openjarvis.system.builder import lane_confirm_kwargs
 
         cfg = JarvisConfig()
-        assert _lane_confirm_kwargs(cfg, EventBus()) == {}
+        assert lane_confirm_kwargs(cfg, EventBus()) == {}
         cfg.security.approval_policy.enabled = True
-        kwargs = _lane_confirm_kwargs(cfg, EventBus())
+        kwargs = lane_confirm_kwargs(cfg, EventBus())
         assert kwargs["interactive"] is True
         assert isinstance(kwargs["confirm_callback"].__self__, ApprovalGate)
 

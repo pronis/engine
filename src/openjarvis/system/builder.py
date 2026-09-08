@@ -47,13 +47,33 @@ def _bind_skill_models(
     )
 
 
-def _lane_confirm_kwargs(config: JarvisConfig, bus: EventBus) -> dict:
+def lane_confirm_kwargs(config: JarvisConfig, bus: EventBus) -> dict:
+    """Confirmation wiring for a shared lane executor (the channel lane).
+
+    Under ``security.approval_policy`` the lane waits on the gate like every
+    other. Under ``security.taint_tracking`` alone it gets the same gate for a
+    different reason: the taint check refuses outright when it has no callback
+    to ask, and this lane is precisely where external content arrives, so
+    without one every tainted ``channel_send``/``shell_exec``/``file_write``/
+    ``git_tool`` is a dead end the owner never sees. ``when_off=None`` keeps
+    upstream's no-callback state for an install that turned tool confirmation
+    off — that refusal is a choice, not an oversight. Neither flag: upstream's
+    executor, no callback.
+    """
     from openjarvis.security.approval_gate import make_confirm_callback
     from openjarvis.security.approval_policy import AUTONOMOUS, is_policy_on
+    from openjarvis.security.taint import is_tracking
 
-    if not is_policy_on(config.security):
+    if is_policy_on(config.security):
+        callback = make_confirm_callback(config.security, bus=bus, context=AUTONOMOUS)
+    elif is_tracking(config.security):
+        callback = make_confirm_callback(
+            config.security, bus=bus, when_off=None, context=AUTONOMOUS
+        )
+    else:
         return {}
-    callback = make_confirm_callback(config.security, bus=bus, context=AUTONOMOUS)
+    if callback is None:
+        return {}
     return {"interactive": True, "confirm_callback": callback}
 
 
@@ -257,9 +277,7 @@ class SystemBuilder:
             memory_backend,
             channel_backend,
         )
-        # Under ``security.approval_policy`` the system lane (channels) waits
-        # on the gate like every other; off, upstream's no-callback executor.
-        lane_kwargs = _lane_confirm_kwargs(config, bus)
+        lane_kwargs = lane_confirm_kwargs(config, bus)
         tool_executor = (
             ToolExecutor(tool_list, bus, **lane_kwargs) if tool_list else None
         )

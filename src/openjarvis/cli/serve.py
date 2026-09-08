@@ -606,8 +606,15 @@ def serve(
                 except Exception as exc:
                     logger.debug("Scheduler session store init failed: %s", exc)
 
+            # Built inline rather than by SystemBuilder (see above), so the
+            # lane's confirmation wiring has to be asked for by name — without
+            # it this executor is the one shared lane with no way to ask.
+            from openjarvis.system.builder import lane_confirm_kwargs
+
             _sched_tool_executor = (
-                ToolExecutor(resolved_tools, bus) if resolved_tools else None
+                ToolExecutor(resolved_tools, bus, **lane_confirm_kwargs(config, bus))
+                if resolved_tools
+                else None
             )
 
             system = JarvisSystem(
