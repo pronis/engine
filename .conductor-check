@@ -5,6 +5,18 @@ set -eu
 unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
 FLOOR=8468   # 2026-09-07: 8467 + 1 serve plugin-load regression test; raise it when tests are added
+# This fork is the one repo that can leave the machine — its patches go
+# upstream — so no real name may reach a tracked file — not in a
+# fixture, a docstring, a test id or a guild name; the placeholders to use
+# instead are `alex`, `sam`, `Testing Guild`. The words themselves live in
+# .leak-words, which is gitignored: writing them here would publish the very
+# list the rule exists to keep out. It travels between boxes with the rest of
+# the untracked tree; anywhere else it has to be written by hand, and until it
+# is this check fails rather than passing on an empty pattern.
+pat="$(awk '{sub(/#.*/, "")} {gsub(/^[ \t]+|[ \t]+$/, "")} $0 != "" {gsub(/[ \t]+/, "[^A-Za-z]+"); printf "%s\\b%s\\b", sep, $0; sep = "|"}' .leak-words 2>/dev/null || true)"
+[ -n "$pat" ] || { echo "FAIL: .leak-words is missing or has no entries, so the leaked-name check cannot run. Write one name or phrase per line (# comments allowed) at the repo root — it is gitignored, never commit it."; exit 1; }
+leaks="$(git ls-files -z | xargs -0 grep -IEni "$pat" | cut -d: -f1,2 | head -10)"
+[ -z "$leaks" ] || { echo "FAIL: a name this fork must not carry — use alex / sam / Testing Guild — at $(printf '%s' "$leaks" | tr '\n' ' ')"; exit 1; }
 .venv/bin/ruff check src/ tests/
 # This venv has twice lost an install it never declares as missing. Without the
 # native extension 114 tests raise MemoryBackendUnavailable, which reads as a
@@ -29,4 +41,4 @@ printf '%s\n' "$out" | grep -q ' failed' && { echo "FAIL: failures above"; exit 
 if [ -n "$(git status --porcelain)" ]; then
   echo "FAIL: the gate left the tree dirty — $(git status --porcelain | head -3 | tr '\n' ' ')"; exit 1
 fi
-echo "OK: ruff; $passed passed (floor $FLOOR)"
+echo "OK: no leaked name; ruff; $passed passed (floor $FLOOR)"
