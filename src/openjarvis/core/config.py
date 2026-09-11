@@ -1555,6 +1555,14 @@ class SecurityConfig:
     # right trade only where an owner is actually reachable and the detections
     # are precise enough that most hits are worth a question.
     sink_policy_asks: bool = False
+    # Off = upstream: the server exposes no policy endpoint. On, an external
+    # agent (a coding agent's pre-tool hook) may POST /v1/policy/decide to have
+    # one proposed tool call classified by the same rules `shell_exec` uses and
+    # ruled on against the bars in [security.approval_policy] — allow, deny, or
+    # ask with a PendingAction parked in the one ApprovalStore, and GET
+    # /v1/approvals/<id> to read how that request was answered. It invents no
+    # second escalation decision: the verdict is the existing policy's.
+    policy_decide_endpoint: bool = False
     merkle_audit: bool = True
     signing_key_path: str = ""
     ssrf_protection: bool = True
