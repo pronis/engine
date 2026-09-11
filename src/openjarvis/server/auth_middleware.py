@@ -6,6 +6,8 @@ import base64
 import logging
 import os
 import secrets
+from collections.abc import Mapping
+from pathlib import Path
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -27,24 +29,93 @@ def _api_keys_match(presented: str, expected: str) -> bool:
     return secrets.compare_digest(presented_bytes, expected_bytes)
 
 
+# The principal a match on the single shared ``api_key`` authenticates as. It
+# is not one of the named callers: it is the key every holder shares.
+SHARED_KEY_PRINCIPAL = "api_key"
+
+
+def read_tokens(token_dir: str | Path | None) -> dict[str, str]:
+    """Principal name -> that principal's own secret, read from a directory of
+    one file per caller (the file's name is the principal). Empty when the
+    directory is unset, absent or holds nothing readable.
+
+    The same store shape the sidecars beside this server already read; they
+    integrate over the wire, so the contract is mirrored here rather than
+    imported. Values are held in memory only and never logged.
+    """
+    if not token_dir:
+        return {}
+    directory = Path(token_dir).expanduser()
+    if not directory.is_dir():
+        return {}
+    tokens: dict[str, str] = {}
+    for path in sorted(directory.iterdir()):
+        if not path.is_file():
+            continue
+        try:
+            secret = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if secret:
+            tokens[path.name] = secret
+    return tokens
+
+
+def presented_token(headers) -> str | None:  # noqa: ANN001
+    """The bearer credential on the request, or None when there is none."""
+    scheme, _, token = headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer":
+        return None
+    token = token.strip()
+    return token or None
+
+
+def principal(headers, tokens: Mapping[str, str]) -> str | None:  # noqa: ANN001
+    """The name of the caller whose token was presented, or None for no/unknown
+    token. Comparison is constant-time, as the single-key path is."""
+    presented = presented_token(headers)
+    if presented is None:
+        return None
+    for name, secret in tokens.items():
+        if _api_keys_match(presented, secret):
+            return name
+    return None
+
+
 class AuthMiddleware(BaseHTTPMiddleware):
     """Validates ``Authorization: Bearer <key>`` on ``/v1/*`` and ``/api/*`` routes.
 
     Webhook routes and health checks are exempt — they use
     per-channel signature verification instead.
 
-    With no key configured the routes are open, which is upstream's local
-    default. ``require_auth`` turns that case into a 401 instead: an install
-    that wants authentication never serves ``/v1/*`` unauthenticated merely
-    because its credential is missing.
+    With no credential configured the routes are open, which is upstream's
+    local default. ``require_auth`` turns that case into a 401 instead: an
+    install that wants authentication never serves ``/v1/*`` unauthenticated
+    merely because its credential is missing.
+
+    A credential is either the single shared ``api_key`` or one of *tokens*, a
+    principal-name -> secret map (see :func:`read_tokens`). Both are accepted
+    together, so a deployment can name its callers without every existing
+    holder of the shared key losing access; the caller's name is recorded on
+    ``request.state.principal``.
     """
 
     def __init__(
-        self, app, api_key: str = "", *, require_auth: bool = False
-    ) -> None:  # noqa: ANN001
+        self,
+        app,  # noqa: ANN001
+        api_key: str = "",
+        *,
+        require_auth: bool = False,
+        tokens: Mapping[str, str] | None = None,
+    ) -> None:
         super().__init__(app)
         self._api_key = api_key or os.environ.get("OPENJARVIS_API_KEY", "")
         self._require_auth = require_auth
+        # principal -> secret. The shared key, when set, is one more principal
+        # in the same table, so authentication has one path and not two.
+        self._tokens: dict[str, str] = dict(tokens or {})
+        if self._api_key:
+            self._tokens.setdefault(SHARED_KEY_PRINCIPAL, self._api_key)
 
     async def dispatch(self, request: Request, call_next):  # noqa: ANN001
         # Browser CORS preflights never carry Authorization, and rejecting
@@ -54,7 +125,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # preflight is identified by both headers required by the CORS protocol.
         if self._is_cors_preflight(request):
             return await call_next(request)
-        if not self._api_key and self._require_auth and self._requires_auth(
+        if not self._tokens and self._require_auth and self._requires_auth(
             request.url.path
         ):
             # Fail closed rather than open: an install that asked for
@@ -64,20 +135,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
                 {"detail": "Authentication required but no credential is configured"},
                 status_code=401,
             )
-        if self._api_key and self._requires_auth(request.url.path):
-            auth = request.headers.get("Authorization", "")
-            if not auth:
+        if self._tokens and self._requires_auth(request.url.path):
+            if not request.headers.get("Authorization", ""):
                 return JSONResponse(
                     {"detail": "Missing Authorization header"},
                     status_code=401,
                 )
-            scheme, _, token = auth.partition(" ")
-            # Constant-time comparison to avoid leaking the key via timing.
-            if scheme.lower() != "bearer" or not _api_keys_match(token, self._api_key):
+            # Constant-time comparison to avoid leaking a secret via timing.
+            caller = principal(request.headers, self._tokens)
+            if caller is None:
                 return JSONResponse(
                     {"detail": "Invalid API key"},
                     status_code=401,
                 )
+            # Who called, not merely that someone did: a later change can
+            # attribute an approval to the caller that answered it.
+            request.state.principal = caller
         return await call_next(request)
 
     @staticmethod
@@ -109,11 +182,13 @@ def generate_api_key() -> str:
     return f"oj_sk_{secrets.token_urlsafe(32)}"
 
 
-def check_bind_safety(host: str, *, api_key: str) -> None:
-    """Refuse to bind non-loopback without an API key.
+def check_bind_safety(
+    host: str, *, api_key: str, tokens: Mapping[str, str] | None = None
+) -> None:
+    """Refuse to bind non-loopback with no credential at all.
 
-    Raises ``SystemExit`` if *host* is not a loopback address and
-    *api_key* is empty.
+    Raises ``SystemExit`` if *host* is not a loopback address and neither
+    *api_key* nor a per-principal token store is configured.
     """
     import ipaddress
     import sys
@@ -123,7 +198,7 @@ def check_bind_safety(host: str, *, api_key: str) -> None:
     except ValueError:
         is_loop = host in ("localhost", "")
 
-    if not is_loop and not api_key:
+    if not is_loop and not api_key and not tokens:
         logger.error(
             "Binding to %s requires OPENJARVIS_API_KEY to be set. "
             "Run: jarvis auth generate-key",

@@ -170,6 +170,7 @@ def create_app(
     mcp_tools=None,
     mcp_clients=None,
     api_key: str = "",
+    tokens: dict | None = None,
     webhook_config: dict | None = None,
     cors_origins: list[str] | None = None,
 ) -> FastAPI:
@@ -245,6 +246,9 @@ def create_app(
     # Exposed so WebSocket handlers can authenticate the handshake (the HTTP
     # AuthMiddleware never sees WS upgrade requests). Empty = auth disabled.
     app.state.api_key = api_key
+    # principal -> secret, for callers named individually rather than sharing
+    # one key. Empty = the single-key (or keyless) upstream shape.
+    app.state.tokens = dict(tokens or {})
 
     @app.on_event("shutdown")
     async def _shutdown_managed_runtime() -> None:
@@ -454,18 +458,21 @@ def create_app(
     require_auth = (
         getattr(getattr(config, "security", None), "require_auth", False) is True
     )
-    if api_key or require_auth:
+    if api_key or tokens or require_auth:
         try:
             from openjarvis.server.auth_middleware import AuthMiddleware
 
             app.add_middleware(
-                AuthMiddleware, api_key=api_key, require_auth=require_auth
+                AuthMiddleware,
+                api_key=api_key,
+                require_auth=require_auth,
+                tokens=tokens,
             )
         except Exception as exc:
             logger.debug("Auth middleware init skipped: %s", exc)
     else:
         logger.warning(
-            "No API key configured: /v1/*, /api/* and /metrics are served "
+            "No credential configured: /v1/*, /api/* and /metrics are served "
             "without authentication, so any local process can call them "
             "(including /v1/approvals/{id}/approve). Set [server.auth] "
             "api_key, or [security] require_auth = true to refuse instead."

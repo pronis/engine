@@ -4,7 +4,7 @@
 set -eu
 unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
-FLOOR=8768   # 2026-09-11: corrected — the tree passed 8753 while this read 8541 (204 tests were added without raising it), + 15 for security.require_auth; raise it when tests are added
+FLOOR=8786   # 2026-09-11: 8768 + 18 tests for per-principal tokens; raise it when tests are added
 # This fork is the one repo that can leave the machine — its patches go
 # upstream — so no real name may reach a tracked file — not in a
 # fixture, a docstring, a test id or a guild name; the placeholders to use

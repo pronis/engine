@@ -671,9 +671,29 @@ def serve(
         except (FileNotFoundError, ImportError):
             pass
 
-    from openjarvis.server.auth_middleware import check_bind_safety
+    # One token file per caller, the file's name being the caller: a
+    # deployment that wants to tell its callers apart points at that directory
+    # instead of handing every one of them the same key. Unset = upstream.
+    token_dir = _os.environ.get("OPENJARVIS_TOKEN_DIR", "")
+    if not token_dir:
+        try:
+            import tomllib
 
-    check_bind_safety(bind_host, api_key=api_key)
+            with open(str(get_config_dir() / "config.toml"), "rb") as _f:
+                _raw = tomllib.load(_f)
+            token_dir = _raw.get("server", {}).get("auth", {}).get("token_dir", "")
+        except (FileNotFoundError, ImportError):
+            pass
+
+    from openjarvis.server.auth_middleware import check_bind_safety, read_tokens
+
+    tokens = read_tokens(token_dir)
+    if tokens:
+        logger.info(
+            "Authenticating %d principals from %s", len(tokens), token_dir
+        )
+
+    check_bind_safety(bind_host, api_key=api_key, tokens=tokens)
 
     # Log credential status at startup
     from openjarvis.core.credentials import TOOL_CREDENTIALS, get_credential_status
@@ -739,6 +759,7 @@ def serve(
         mcp_tools=managed_mcp_tools,
         mcp_clients=mcp_clients,
         api_key=api_key,
+        tokens=tokens,
         webhook_config=webhook_config,
         cors_origins=config.server.cors_origins,
     )
