@@ -26,7 +26,7 @@ import re
 import shlex
 import threading
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, Optional
+from typing import Any, Dict, FrozenSet, Iterator, Optional
 
 READ = "read"
 WRITE = "write"
@@ -77,7 +77,10 @@ _PKG_MANAGERS = frozenset(
     """pip pip3 pipx uv npm yarn pnpm bun cargo go gem brew apt apt-get dnf yum
     pacman zypper apk snap flatpak conda mamba poetry""".split()
 )
-_WRAPPERS = frozenset("sudo doas env nohup time command exec nice busybox".split())
+_WRAPPERS = frozenset(
+    """sudo doas env nohup time command exec nice ionice busybox setsid
+    stdbuf unbuffer""".split()
+)
 _SHELLS = frozenset("sh bash zsh dash fish ksh".split())
 _GIT_READ = frozenset(
     """status log diff show blame describe rev-parse ls-files grep shortlog
@@ -86,7 +89,30 @@ _GIT_READ = frozenset(
 _GIT_NETWORK = frozenset("push pull fetch clone remote ls-remote submodule".split())
 _GIT_DESTRUCTIVE_FLAGS = frozenset("--hard -D -f --force --force-with-lease".split())
 
-_SEGMENT_RE = re.compile(r"(?<!\\)(?:\|\||&&|[|;\n]|(?<![\\>])&(?!>))")
+# Options a wrapper takes a separate value for. Skipping the option but not its
+# value leaves the value standing where the command should be, which is how
+# ``sudo -u root rm -rf /tmp/x`` came to be classified by the word ``root`` and
+# so to read as an unrecognised write.
+_WRAPPER_VALUE_FLAGS: Dict[str, FrozenSet[str]] = {
+    "sudo": frozenset({"-u", "-g", "-p", "-C", "-h", "-D", "-R", "--user", "--group"}),
+    "doas": frozenset({"-u", "-C"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "ionice": frozenset({"-c", "-n"}),
+    "time": frozenset({"-f", "-o", "--format", "--output"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "xargs": frozenset({"-I", "-i", "-n", "-P", "-d", "-E", "-s", "-a", "-L"}),
+    # `git -C <path> status` reads its path as the verb without this.
+    "git": frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace"}),
+}
+
+#: kubectl verbs that only observe. Everything unlisted stays a write.
+_KUBECTL_READ = frozenset(
+    """get describe logs explain top version api-resources api-versions
+    cluster-info diff auth events wait config""".split()
+)
+
+_SEP_RE = re.compile(r"\|\||&&|[|;\n]|(?<![>])&(?!>)")
 _SUBSHELL_RE = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 _REDIRECT_RE = re.compile(r"^\d*>>?|^&>")
 _ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -97,10 +123,53 @@ def rank(cls: str) -> int:
     return _RANK.get(cls, _RANK[WRITE])
 
 
+def _split_segments(command: str) -> list[str]:
+    """Split a line on shell separators that are not inside quotes.
+
+    A separator inside quotes belongs to an argument, not to the line: in
+    ``bash -c 'cd /tmp; rm -rf *'`` the ``;`` is part of the script, and a
+    quote-blind split cuts it into two fragments that each fail to parse and
+    fall to the unrecognised default — which classified the whole line as a
+    write. Splitting outside quotes only keeps the script as one word, so the
+    ``-c`` handler below sees it and classifies what it actually runs.
+    """
+    segments: list[str] = []
+    buffer: list[str] = []
+    quote = ""
+    index = 0
+    while index < len(command):
+        char = command[index]
+        if quote:
+            buffer.append(char)
+            if char == "\\" and quote == '"' and index + 1 < len(command):
+                index += 1
+                buffer.append(command[index])
+            elif char == quote:
+                quote = ""
+        elif char in "'\"":
+            quote = char
+            buffer.append(char)
+        elif char == "\\" and index + 1 < len(command):
+            buffer.append(char)
+            index += 1
+            buffer.append(command[index])
+        else:
+            separator = _SEP_RE.match(command, index)
+            if separator:
+                segments.append("".join(buffer))
+                buffer = []
+                index = separator.end()
+                continue
+            buffer.append(char)
+        index += 1
+    segments.append("".join(buffer))
+    return segments
+
+
 def classify_command(command: str) -> str:
     """Class of a shell command line; the highest segment wins."""
     best = -1
-    for segment in _SEGMENT_RE.split(command or ""):
+    for segment in _split_segments(command or ""):
         if segment.strip():
             best = max(best, rank(_classify_segment(segment)))
     return CLASSES[best] if best >= 0 else WRITE
@@ -134,21 +203,59 @@ def _classify_segment(segment: str) -> str:
     return CLASSES[max(rank(cls), best)]
 
 
+def _strip_wrapper_options(name: str, rest: list[str]) -> list[str]:
+    """Drop a wrapper's own options and environment assignments.
+
+    What remains starts at the wrapped command, so the classification is of
+    what actually runs rather than of whichever word happened to follow the
+    wrapper's name.
+    """
+    takes_value = _WRAPPER_VALUE_FLAGS.get(name, frozenset())
+    index = 0
+    while index < len(rest):
+        word = rest[index]
+        if word == "--":
+            index += 1
+            break
+        if word.startswith("-") and word != "-":
+            index += 1
+            if word in takes_value and index < len(rest):
+                index += 1
+            continue
+        if _ASSIGN_RE.match(word):
+            index += 1
+            continue
+        break
+    return rest[index:]
+
+
 def _classify_words(words: list[str]) -> str:
     name = words[0].rsplit("/", 1)[-1]
     rest = words[1:]
-    if name in _WRAPPERS:
-        return _classify_words(rest) if rest else READ
-    if name == "timeout" and len(rest) > 1:
-        return _classify_words(rest[1:])
-    if name == "xargs":
-        inner = [w for w in rest if not w.startswith("-")]
-        return _classify_words(inner) if inner else WRITE
+    if name in _WRAPPERS or name in ("timeout", "xargs"):
+        inner = _strip_wrapper_options(name, rest)
+        if name == "timeout":
+            inner = inner[1:]  # the duration, which is not the command
+        if not inner:
+            return READ if name in _WRAPPERS else WRITE
+        # An option left standing means the table above does not know this
+        # wrapper's flags; the wrapped command is then unread, and unread is
+        # the unrecognised class, never read.
+        return WRITE if inner[0].startswith("-") else _classify_words(inner)
     if name in _SHELLS:
-        for flag, arg in zip(rest, rest[1:]):
-            if flag == "-c":
-                return classify_command(arg)
+        for index, word in enumerate(rest[:-1]):
+            # ``-ec`` bundles the script flag with others, and a here-string
+            # feeds one the same way; both were read as an unrecognised write.
+            bundled = (
+                word.startswith("-")
+                and not word.startswith("--")
+                and "c" in word[1:]
+            )
+            if bundled or word in ("-c", "--command", "<<<"):
+                return classify_command(rest[index + 1])
         return WRITE
+    if name == "eval":
+        return classify_command(" ".join(rest)) if rest else READ
     if name == "python" or name == "python3":
         if rest[:2] == ["-m", "pip"]:
             return _classify_pkg("pip", rest[2:])
@@ -156,24 +263,52 @@ def _classify_words(words: list[str]) -> str:
     if name == "git":
         return _classify_git(rest)
     if name == "find":
-        if "-delete" in rest or any(
-            a == "-exec" and b in _DESTRUCTIVE_CMDS for a, b in zip(rest, rest[1:])
-        ):
+        if "-delete" in rest:
             return DESTRUCTIVE
-        return READ
+        # Looking one word past ``-exec`` sees ``sh`` and stops; the command it
+        # is about to run is the rest of the clause, up to ``;`` or ``+``.
+        best = rank(READ)
+        for index, word in enumerate(rest):
+            if word not in ("-exec", "-execdir", "-ok", "-okdir"):
+                continue
+            clause = []
+            for token in rest[index + 1 :]:
+                if token in (";", "\\;", "+"):
+                    break
+                clause.append(token)
+            if clause:
+                best = max(best, rank(_classify_words(clause)))
+        return CLASSES[best]
     if name == "sed":
-        return WRITE if any(a == "-i" or a.startswith("-i") for a in rest) else READ
+        for arg in rest:
+            if arg.startswith("--in-place"):
+                return WRITE
+            if arg.startswith("-") and not arg.startswith("--") and "i" in arg[1:]:
+                return WRITE
+        return READ
     if name == "docker":
         verb = rest[0] if rest else ""
-        if verb in {"rm", "rmi", "prune", "system", "volume"}:
+        sub_verb = rest[1] if len(rest) > 1 else ""
+        # ``system`` and ``volume`` are groups, not deletions: ``system df`` and
+        # ``volume ls`` only read. It is the prune/rm members that destroy.
+        if verb in {"rm", "rmi", "prune"} or sub_verb in {"prune", "rm"}:
             return DESTRUCTIVE
+        if verb in {"system", "volume", "image", "container", "network"}:
+            return READ if sub_verb in {"df", "ls", "inspect"} else WRITE
         if verb in {"pull", "push", "login"}:
             return NETWORK
         if verb in {"ps", "images", "logs", "inspect", "version", "info"}:
             return READ
         return WRITE
     if name == "kubectl":
-        return DESTRUCTIVE if rest[:1] == ["delete"] else WRITE
+        verb = next((w for w in rest if not w.startswith("-")), "")
+        if verb == "delete":
+            return DESTRUCTIVE
+        if verb in _KUBECTL_READ:
+            return READ
+        if verb == "exec" and "--" in rest:
+            return _classify_words(rest[rest.index("--") + 1 :]) or WRITE
+        return WRITE
     if name == "npx":
         return INSTALL
     if name in _PKG_MANAGERS:
@@ -203,6 +338,7 @@ def _classify_pkg(manager: str, rest: list[str]) -> str:
 
 
 def _classify_git(rest: list[str]) -> str:
+    rest = _strip_wrapper_options("git", rest)
     verb = next((w for w in rest if not w.startswith("-")), "")
     if verb == "rm" or verb == "clean":
         return DESTRUCTIVE
