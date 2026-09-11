@@ -10,8 +10,8 @@ in ``CASES``.
 
 Under-classified is the dangerous direction — the gate would let the command run
 at a lower bar than its real effect. Over-classified is only noise: the gate asks
-about something harmless. The survey behind these cases is in
-``hai-os/machine/policy/classifier-survey.md``.
+about something harmless. Each case names the classifier it was drawn from, so a
+divergence can be re-checked against that project directly.
 """
 
 from __future__ import annotations
