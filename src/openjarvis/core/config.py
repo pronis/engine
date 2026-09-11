@@ -1563,6 +1563,13 @@ class SecurityConfig:
     # /v1/approvals/<id> to read how that request was answered. It invents no
     # second escalation decision: the verdict is the existing policy's.
     policy_decide_endpoint: bool = False
+    # Off = upstream: with no [server.auth] api_key configured the server
+    # attaches no auth middleware at all, so every /v1/*, /api/* and /metrics
+    # route is open to any process that can reach the port — loopback included,
+    # where /v1/approvals/{id}/approve lets a caller answer the approval that
+    # was gating it. On, a missing credential is a 401 on those paths instead
+    # of an open API: authentication is never silently absent, only refused.
+    require_auth: bool = False
     merkle_audit: bool = True
     signing_key_path: str = ""
     ssrf_protection: bool = True

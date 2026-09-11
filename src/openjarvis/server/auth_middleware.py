@@ -32,11 +32,19 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
     Webhook routes and health checks are exempt — they use
     per-channel signature verification instead.
+
+    With no key configured the routes are open, which is upstream's local
+    default. ``require_auth`` turns that case into a 401 instead: an install
+    that wants authentication never serves ``/v1/*`` unauthenticated merely
+    because its credential is missing.
     """
 
-    def __init__(self, app, api_key: str = "") -> None:  # noqa: ANN001
+    def __init__(
+        self, app, api_key: str = "", *, require_auth: bool = False
+    ) -> None:  # noqa: ANN001
         super().__init__(app)
         self._api_key = api_key or os.environ.get("OPENJARVIS_API_KEY", "")
+        self._require_auth = require_auth
 
     async def dispatch(self, request: Request, call_next):  # noqa: ANN001
         # Browser CORS preflights never carry Authorization, and rejecting
@@ -46,6 +54,16 @@ class AuthMiddleware(BaseHTTPMiddleware):
         # preflight is identified by both headers required by the CORS protocol.
         if self._is_cors_preflight(request):
             return await call_next(request)
+        if not self._api_key and self._require_auth and self._requires_auth(
+            request.url.path
+        ):
+            # Fail closed rather than open: an install that asked for
+            # authentication and configured no credential gets a refusal it can
+            # see, not a silently unauthenticated API.
+            return JSONResponse(
+                {"detail": "Authentication required but no credential is configured"},
+                status_code=401,
+            )
         if self._api_key and self._requires_auth(request.url.path):
             auth = request.headers.get("Authorization", "")
             if not auth:

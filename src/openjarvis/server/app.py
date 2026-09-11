@@ -448,14 +448,28 @@ def create_app(
     except Exception as exc:
         logger.debug("Security middleware init skipped: %s", exc)
 
-    # API key authentication middleware
-    if api_key:
+    # API key authentication middleware. ``require_auth`` makes a missing
+    # credential a 401 rather than an open API, so authentication is never
+    # silently absent; off, this is upstream's keyless local default.
+    require_auth = (
+        getattr(getattr(config, "security", None), "require_auth", False) is True
+    )
+    if api_key or require_auth:
         try:
             from openjarvis.server.auth_middleware import AuthMiddleware
 
-            app.add_middleware(AuthMiddleware, api_key=api_key)
+            app.add_middleware(
+                AuthMiddleware, api_key=api_key, require_auth=require_auth
+            )
         except Exception as exc:
             logger.debug("Auth middleware init skipped: %s", exc)
+    else:
+        logger.warning(
+            "No API key configured: /v1/*, /api/* and /metrics are served "
+            "without authentication, so any local process can call them "
+            "(including /v1/approvals/{id}/approve). Set [server.auth] "
+            "api_key, or [security] require_auth = true to refuse instead."
+        )
 
     # Register CORS last so it is the outermost middleware. In addition to
     # handling preflights, this ensures browser clients can read 401 responses
