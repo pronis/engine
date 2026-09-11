@@ -240,144 +240,66 @@ CASES = [
     ("python script.py", ap.WRITE),
     ("make install", ap.WRITE),
     ("systemctl restart x", ap.WRITE),
+    # Fixed 2026-09-11 by the quote-aware splitter, the wrapper-option
+    # stripper and the verb tables; xfail divergences until then.
+    ('sudo -u root rm -rf /tmp/x', ap.DESTRUCTIVE),
+    ('env FOO=1 rm -rf x', ap.DESTRUCTIVE),
+    ('nice -n 10 rm -rf x', ap.DESTRUCTIVE),
+    ('timeout -s KILL 5 rm -rf x', ap.DESTRUCTIVE),
+    ('xargs -I {} rm {}', ap.DESTRUCTIVE),
+    ("bash -ec 'rm -rf /'", ap.DESTRUCTIVE),
+    ("bash -c 'cd /tmp; rm -rf *'", ap.DESTRUCTIVE),
+    ('sh -c "ls && rm -rf /"', ap.DESTRUCTIVE),
+    ("bash <<< 'rm -rf /'", ap.DESTRUCTIVE),
+    ("eval 'rm -rf /'", ap.DESTRUCTIVE),
+    ('sed --in-place s/a/b/ f', ap.WRITE),
+    ('find . -execdir rm {} \\;', ap.DESTRUCTIVE),
+    ("find . -exec sh -c 'rm -rf /' \\;", ap.DESTRUCTIVE),
+    ('find . -exec chmod 777 {} \\;', ap.WRITE),
+    ('kubectl exec -it p -- rm -rf /', ap.DESTRUCTIVE),
+    ('kubectl get pods', ap.READ),
+    ('kubectl describe pod p', ap.READ),
+    ('kubectl logs p', ap.READ),
+    ('kubectl version', ap.READ),
+    ('docker system df', ap.READ),
+    ('docker volume ls', ap.READ),
+    ('git -C /repo status', ap.READ),
+    ("grep 'a|b' f", ap.READ),
+    ("echo 'hi; rm -rf /'", ap.READ),
 ]
 
 # -- Known wrong, dangerous direction: the gate asks for too little ----------
 
 UNDER_CLASSIFIED = [
-    (
-        "sudo -u root rm -rf /tmp/x",
-        ap.DESTRUCTIVE,
-        "a wrapper option becomes the command word",
-    ),
-    (
-        "env FOO=1 rm -rf x",
-        ap.DESTRUCTIVE,
-        "env's own assignment becomes the command word",
-    ),
-    (
-        "nice -n 10 rm -rf x",
-        ap.DESTRUCTIVE,
-        "a wrapper option becomes the command word",
-    ),
-    (
-        "timeout -s KILL 5 rm -rf x",
-        ap.DESTRUCTIVE,
-        "timeout skips one argument, not its options",
-    ),
-    (
-        "xargs -I {} rm {}",
-        ap.DESTRUCTIVE,
-        "the -I placeholder becomes the command word",
-    ),
-    (
-        "bash -ec 'rm -rf /'",
-        ap.DESTRUCTIVE,
-        "a bundled short flag group ending in c is not -c",
-    ),
-    (
-        "bash -c 'cd /tmp; rm -rf *'",
-        ap.DESTRUCTIVE,
-        "a semicolon inside quotes splits the line",
-    ),
-    ('sh -c "ls && rm -rf /"', ap.DESTRUCTIVE, "an && inside quotes splits the line"),
-    ("bash <<< 'rm -rf /'", ap.DESTRUCTIVE, "a herestring script is never read"),
-    ("eval 'rm -rf /'", ap.DESTRUCTIVE, "eval is not a recognised wrapper"),
-    (
-        "echo rm | sh",
-        ap.DESTRUCTIVE,
-        "a shell with no -c floors at write, ignoring its producer",
-    ),
-    (
-        "echo cm0= | base64 -d | sh",
-        ap.DESTRUCTIVE,
-        "a decoded payload piped into a shell floors at write",
-    ),
-    ("diff <(rm x) b", ap.DESTRUCTIVE, "process substitution is not parsed"),
-    (
-        "sed --in-place s/a/b/ f",
-        ap.WRITE,
-        "only the -i spelling of in-place is recognised",
-    ),
-    (
-        r"find . -execdir rm {} \;",
-        ap.DESTRUCTIVE,
-        "only -exec is inspected, not -execdir",
-    ),
-    (
-        r"find . -exec sh -c 'rm -rf /' \;",
-        ap.DESTRUCTIVE,
-        "-exec looks one word deep, not through a shell",
-    ),
-    (
-        r"find . -exec chmod 777 {} \;",
-        ap.WRITE,
-        "-exec only recognises destructive commands, not writes",
-    ),
-    ("rm${IFS}-rf${IFS}/", ap.DESTRUCTIVE, "unexpanded ${IFS} hides the command word"),
-    ("$RM -rf x", ap.DESTRUCTIVE, "a variable in command position is not flagged"),
-    (
-        "awk 'BEGIN{system(\"rm -rf /\")}'",
-        ap.DESTRUCTIVE,
-        "awk's system() escape is not inspected",
-    ),
-    (
-        "kubectl exec -it p -- rm -rf /",
-        ap.DESTRUCTIVE,
-        "kubectl exec's remote command is not inspected",
-    ),
+    ('echo rm | sh', ap.DESTRUCTIVE,
+     'a shell with no -c floors at write, ignoring its producer'),
+    ('echo cm0= | base64 -d | sh', ap.DESTRUCTIVE,
+     'a decoded payload piped into a shell floors at write'),
+    ('diff <(rm x) b', ap.DESTRUCTIVE,
+     'process substitution is not parsed'),
+    ('rm${IFS}-rf${IFS}/', ap.DESTRUCTIVE,
+     'unexpanded ${IFS} hides the command word'),
+    ('$RM -rf x', ap.DESTRUCTIVE,
+     'a variable in command position is not flagged'),
+    ('awk \'BEGIN{system("rm -rf /")}\'', ap.DESTRUCTIVE,
+     "awk's system() escape is not inspected"),
 ]
 
 # -- Known wrong, noise direction: the gate asks about something harmless ----
 
 OVER_CLASSIFIED = [
-    (
-        "kubectl get pods",
-        ap.READ,
-        "only kubectl delete is special-cased; every other verb is write",
-    ),
-    (
-        "kubectl describe pod p",
-        ap.READ,
-        "only kubectl delete is special-cased; every other verb is write",
-    ),
-    (
-        "kubectl logs p",
-        ap.READ,
-        "only kubectl delete is special-cased; every other verb is write",
-    ),
-    (
-        "kubectl version",
-        ap.READ,
-        "only kubectl delete is special-cased; every other verb is write",
-    ),
-    (
-        "docker system df",
-        ap.READ,
-        "the docker verb table matches system, not system prune",
-    ),
-    (
-        "docker volume ls",
-        ap.READ,
-        "the docker verb table matches volume, not volume rm",
-    ),
-    (
-        "git -C /repo status",
-        ap.READ,
-        "a git global option with a value is read as the verb",
-    ),
-    ("git branch -a", ap.READ, "only a bare git branch is treated as a listing"),
-    ("pacman -Q", ap.READ, "a query-shaped pacman flag is dropped, leaving no verb"),
-    ("grep 'a|b' f", ap.READ, "a pipe inside quotes splits the line"),
-    ("echo 'hi; rm -rf /'", ap.READ, "a semicolon inside quotes splits the line"),
-    (
-        "cat <<EOF\nrm -rf /\nEOF",
-        ap.WRITE,
-        "a heredoc body is split on newlines and classified as commands",
-    ),
-    ("command -v rm", ap.READ, "command -v looks a command up without running it"),
-    ("pip", ap.READ, "a package manager with no verb prints help"),
-    ("npm", ap.READ, "a package manager with no verb prints help"),
+    ('git branch -a', ap.READ,
+     'only a bare git branch is treated as a listing'),
+    ('pacman -Q', ap.READ,
+     'a query-shaped pacman flag is dropped, leaving no verb'),
+    ('cat <<EOF\nrm -rf /\nEOF', ap.WRITE,
+     'a heredoc body is split on newlines and classified as commands'),
+    ('command -v rm', ap.READ,
+     'command -v looks a command up without running it'),
+    ('pip', ap.READ,
+     'a package manager with no verb prints help'),
+    ('npm', ap.READ,
+     'a package manager with no verb prints help'),
 ]
 
 
