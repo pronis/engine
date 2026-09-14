@@ -115,3 +115,21 @@ class TestMerkleAudit:
         valid, _ = logger2.verify_chain()
         assert valid
         logger2.close()
+
+    def test_parallel_logging_keeps_one_unbroken_chain(self, tmp_path):
+        """The orchestrator runs tool calls in a pool and each publishes a tool
+        event onto the bus, so log() is called from several threads at once on
+        one shared connection. Unserialized that raised
+        ``sqlite3.InterfaceError: bad parameter or other API misuse`` and killed
+        the tool call that happened to be running.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+
+        logger = AuditLogger(db_path=tmp_path / "audit.db")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for future in [pool.submit(logger.log, _make_event()) for _ in range(200)]:
+                future.result()
+        assert logger.count() == 200
+        valid, broken = logger.verify_chain()
+        assert valid, f"chain broken at row {broken}"
+        logger.close()
