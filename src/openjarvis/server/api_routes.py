@@ -32,6 +32,15 @@ class MemoryStoreRequest(BaseModel):
     metadata: Optional[Dict[str, Any]] = None
 
 
+class MemoryWrapSaveRequest(BaseModel):
+    text: str
+    wrap_token: str
+
+
+class MemoryWrapCancelRequest(BaseModel):
+    wrap_token: str
+
+
 class MemorySearchRequest(BaseModel):
     query: str
     top_k: int = 5
@@ -181,6 +190,59 @@ def _get_memory_backend(request: Request):
             # the existing graceful "no backend" behaviour.
             return None
     return backend
+
+
+def _wrap_backend(request: Request):
+    """The registered anneal backend, for a principal ``memory_wrap_principals`` names.
+
+    A wrap closes the store's session for everyone, so nobody is the default:
+    unauthenticated, unnamed, or an empty list is a 403.
+    """
+    config = getattr(request.app.state, "config", None)
+    security = getattr(config, "security", None)
+    wrappers = getattr(security, "memory_wrap_principals", None) or []
+    caller = getattr(request.state, "principal", None)
+    if not caller or caller not in wrappers:
+        raise HTTPException(
+            status_code=403,
+            detail=f"principal {caller!r} may not wrap the anneal store; "
+            "[security] memory_wrap_principals names who may",
+        )
+    from openjarvis.core.registry import MemoryRegistry
+
+    if not MemoryRegistry.contains("anneal"):
+        raise HTTPException(
+            status_code=503, detail="no anneal memory backend is registered"
+        )
+    return MemoryRegistry.create("anneal")
+
+
+def _wrap_call(call, *args):
+    # anneal refuses in prose (a wrap already open, a continuity file missing a
+    # section); the caller needs that sentence, not a bare 500.
+    try:
+        return call(*args)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+
+@memory_router.post("/wrap/prepare")
+def memory_wrap_prepare(request: Request):
+    """Open an anneal wrap: its compression package and token, or ``ready: false``."""
+    return _wrap_call(_wrap_backend(request).prepare_wrap)
+
+
+@memory_router.post("/wrap/save")
+def memory_wrap_save(req: MemoryWrapSaveRequest, request: Request):
+    """Close the open wrap with a compressed continuity file."""
+    backend = _wrap_backend(request)
+    return {"detail": _wrap_call(backend.save_continuity, req.text, req.wrap_token)}
+
+
+@memory_router.post("/wrap/cancel")
+def memory_wrap_cancel(req: MemoryWrapCancelRequest, request: Request):
+    """Close the open wrap without saving; its episodes wait for the next one."""
+    return {"detail": _wrap_call(_wrap_backend(request).wrap_cancel, req.wrap_token)}
 
 
 @memory_router.post("/store")

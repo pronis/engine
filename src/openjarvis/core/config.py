@@ -1571,6 +1571,11 @@ class SecurityConfig:
     # being gated authenticates too, so which principals may loosen its gate is
     # named, never inferred from merely holding a token.
     policy_write_principals: list[str] = field(default_factory=list)
+    # POST /v1/memory/wrap/{prepare,save,cancel} land an anneal wrap through the
+    # anneal server this process already holds — the one way a scheduled job
+    # closes a session on that store without opening it a second time, which
+    # unlinks the server's WAL. Only a principal named here may call them.
+    memory_wrap_principals: list[str] = field(default_factory=list)
     # Off = upstream: with no [server.auth] api_key configured the server
     # attaches no auth middleware at all, so every /v1/*, /api/* and /metrics
     # route is open to any process that can reach the port — loopback included,
