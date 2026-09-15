@@ -7,19 +7,36 @@ coding agent's pre-tool hook describes one proposed call and is answered
 classifier, no second escalation rule. ``ask`` parks a ``PendingAction``
 exactly as the ACP bridge does and returns its id; the caller polls
 ``GET /v1/approvals/<id>`` rather than the endpoint blocking on an answer.
+
+``GET /v1/policy``, ``POST /v1/policy/rules`` and ``POST /v1/policy/bar``,
+behind the same flag, are that gate's owner-facing side: what an outside
+agent is judged against, and the two things that change it. The writes answer
+only a principal named in ``security.policy_write_principals``, because the
+agent being gated authenticates too.
 """
 
 from __future__ import annotations
 
 import logging
+import os
+import re
+from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 from openjarvis.acp.policy import classify_request, tier_for
+from openjarvis.core.config import get_config_path
 from openjarvis.security.approval_policy import (
     AUTONOMOUS,
+    CLASSES,
     CONTEXTS,
+    DESTRUCTIVE,
+    NETWORK,
+    NONE,
+    READ,
+    WRITE,
     auto_approved,
     classify_tool_call,
+    threshold,
 )
 from openjarvis.tools.approval_store import (
     DECISION_ALWAYS_APPROVE,
@@ -76,18 +93,24 @@ async def list_pending_approvals() -> Dict[str, Any]:
 
 @router.post("/v1/approvals/{action_id}/approve")
 async def approve_action(
-    action_id: str, body: Optional[Dict[str, Any]] = Body(default=None)
+    request: Request,
+    action_id: str,
+    body: Optional[Dict[str, Any]] = Body(default=None),
 ) -> Dict[str, Any]:
     """Approve once; ``{"always": true}`` also remembers the tool as allowed.
 
     The gate reads permission_memory on every call, so the rule applies to
-    the next call without a restart.
+    the next call without a restart. On an outside agent's parked call,
+    "always" is a rule write and needs a policy writer: the agent's own token
+    may answer its row once (the terminal dialog does), never forever.
     """
     store = _get_store()
     action = store.get_action(action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
     always = bool(body and body.get("always"))
+    if always and action.action_type == POLICY_ACTION_TYPE:
+        _require_writer(request)
     if always:
         store.set_permission(
             action.permission_key, DECISION_ALWAYS_APPROVE, approved=True
@@ -135,6 +158,24 @@ def _endpoint_enabled(request: Request) -> bool:
 def _require_enabled(request: Request) -> None:
     if not _endpoint_enabled(request):
         raise HTTPException(status_code=404, detail=_OFF_DETAIL)
+
+
+def _require_writer(request: Request) -> str:
+    """The caller's principal, if ``security.policy_write_principals`` names it.
+
+    Unauthenticated, unnamed, or an empty list: 403. Nobody is the default.
+    """
+    config = getattr(request.app.state, "config", None)
+    security = getattr(config, "security", None)
+    writers = getattr(security, "policy_write_principals", None) or []
+    caller = getattr(request.state, "principal", None)
+    if not caller or caller not in writers:
+        raise HTTPException(
+            status_code=403,
+            detail=f"principal {caller!r} may not change the agent policy; "
+            "[security] policy_write_principals names who may",
+        )
+    return caller
 
 
 def classify_proposal(tool: str, tool_input: Any) -> str:
@@ -243,4 +284,147 @@ async def decide_tool_call(
     }
 
 
-__all__ = ["POLICY_ACTION_TYPE", "classify_proposal", "router"]
+# ---------------------------------------------------------------------------
+# GET /v1/policy, POST /v1/policy/rules, POST /v1/policy/bar — the owner's side
+# ---------------------------------------------------------------------------
+
+#: What a bar may be set to. ``install`` is not one: it always asks.
+BARS = (NONE, READ, WRITE, NETWORK, DESTRUCTIVE)
+
+_RULE_DECISIONS = {"allow": DECISION_ALWAYS_APPROVE, "deny": DECISION_ALWAYS_DENY}
+
+
+def _config_path() -> Path:
+    """The file ``load_config`` read, resolved the way it resolves it."""
+    named = os.environ.get("OPENJARVIS_CONFIG")
+    return Path(named).expanduser().resolve() if named else get_config_path()
+
+
+def _rewrite_bar(path: Path, context: str, bar: str) -> None:
+    """Replace one ``<context> = "..."`` line inside ``[security.approval_policy]``.
+
+    Line-level, so every comment in a hand-authored config survives. A file
+    with no such line raises rather than growing one somewhere it may not
+    belong.
+    """
+    text = path.read_text(encoding="utf-8")
+    section = re.search(
+        r"^\[security\.approval_policy\][ \t]*\n(.*?)(?=^\[|\Z)",
+        text,
+        re.MULTILINE | re.DOTALL,
+    )
+    if section is None:
+        raise ValueError(f"{path} has no [security.approval_policy] section")
+    body, count = re.subn(
+        rf'^{context}[ \t]*=[ \t]*"[^"\n]*"',
+        f'{context} = "{bar}"',
+        section.group(1),
+        count=1,
+        flags=re.MULTILINE,
+    )
+    if count != 1:
+        raise ValueError(f"{path} sets no {context} under [security.approval_policy]")
+    tmp = path.with_name(path.name + ".tmp")
+    rewritten = text[: section.start(1)] + body + text[section.end(1) :]
+    tmp.write_text(rewritten, encoding="utf-8")
+    tmp.replace(path)
+
+
+@router.get("/v1/policy")
+async def read_policy(request: Request) -> Dict[str, Any]:
+    """The bars an outside agent is judged against, and every remembered rule."""
+    _require_enabled(request)
+    policy = getattr(request.app.state.config.security, "approval_policy", None)
+    prefix = f"{POLICY_ACTION_TYPE}:"
+    rules = [
+        rule.to_dict()
+        for rule in _get_store().list_permissions()
+        if rule.permission_key.startswith(prefix)
+    ]
+    return {
+        "enabled": bool(getattr(policy, "enabled", False)),
+        "context": AUTONOMOUS,
+        "bars": {context: threshold(policy, context) for context in CONTEXTS},
+        "choices": list(BARS),
+        "classes": list(CLASSES),
+        "rules": rules,
+    }
+
+
+@router.post("/v1/policy/rules")
+async def write_policy_rule(
+    request: Request, body: Optional[Dict[str, Any]] = Body(default=None)
+) -> Dict[str, Any]:
+    """``{"tool", "class"?, "decision": "allow"|"deny"|"clear"}`` — one rule.
+
+    No class = the coarse rule for every class of that tool, checked first.
+    """
+    _require_enabled(request)
+    caller = _require_writer(request)
+    body = body or {}
+    tool = str(body.get("tool") or "").strip()
+    if not tool or ":" in tool:
+        raise HTTPException(status_code=422, detail="`tool` is required and has no ':'")
+    cls = body.get("class") or None
+    if cls is not None and cls not in CLASSES:
+        raise HTTPException(
+            status_code=422, detail=f"`class` must be one of {', '.join(CLASSES)}"
+        )
+    decision = body.get("decision")
+    if decision not in (*_RULE_DECISIONS, "clear"):
+        raise HTTPException(
+            status_code=422, detail="`decision` must be allow, deny or clear"
+        )
+    key = f"{POLICY_ACTION_TYPE}:{tool}" + (f":{cls}" if cls else "")
+    store = _get_store()
+    if decision == "clear":
+        store.clear_permission(key)
+    else:
+        store.set_permission(
+            key,
+            _RULE_DECISIONS[decision],
+            approved=decision == "allow",
+            notes=f"set by {caller}",
+        )
+    logger.info("policy rule %s -> %s by %s", key, decision, caller)
+    return {"key": key, "decision": decision}
+
+
+@router.post("/v1/policy/bar")
+async def write_policy_bar(
+    request: Request, body: Optional[Dict[str, Any]] = Body(default=None)
+) -> Dict[str, Any]:
+    """``{"context"?, "bar"}`` — live at once, and written to the config file.
+
+    The file is written first: a bar that could not be persisted is refused
+    rather than left running until the next restart silently undoes it.
+    """
+    _require_enabled(request)
+    caller = _require_writer(request)
+    body = body or {}
+    context = str(body.get("context") or AUTONOMOUS)
+    if context not in CONTEXTS:
+        raise HTTPException(
+            status_code=422, detail=f"`context` must be one of {', '.join(CONTEXTS)}"
+        )
+    bar = body.get("bar")
+    if bar not in BARS:
+        raise HTTPException(
+            status_code=422, detail=f"`bar` must be one of {', '.join(BARS)}"
+        )
+    policy = getattr(request.app.state.config.security, "approval_policy", None)
+    if policy is None:
+        raise HTTPException(
+            status_code=409, detail="no [security.approval_policy] loaded"
+        )
+    path = _config_path()
+    try:
+        _rewrite_bar(path, context, bar)
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    setattr(policy, context, bar)
+    logger.info("policy bar %s -> %s by %s", context, bar, caller)
+    return {"context": context, "bar": bar}
+
+
+__all__ = ["BARS", "POLICY_ACTION_TYPE", "classify_proposal", "router"]
