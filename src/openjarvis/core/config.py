@@ -1563,6 +1563,14 @@ class SecurityConfig:
     # /v1/approvals/<id> to read how that request was answered. It invents no
     # second escalation decision: the verdict is the existing policy's.
     policy_decide_endpoint: bool = False
+    # Empty = nobody. With policy_decide_endpoint on, GET /v1/policy reads the
+    # approval bars and the remembered agent_tool_call rules, and POST
+    # /v1/policy/rules and /v1/policy/bar change them — but only for a caller
+    # whose principal ([server.auth] token_dir) is named here, and the same
+    # list is what an "always" answer on a parked agent call needs. The agent
+    # being gated authenticates too, so which principals may loosen its gate is
+    # named, never inferred from merely holding a token.
+    policy_write_principals: list[str] = field(default_factory=list)
     # Off = upstream: with no [server.auth] api_key configured the server
     # attaches no auth middleware at all, so every /v1/*, /api/* and /metrics
     # route is open to any process that can reach the port — loopback included,

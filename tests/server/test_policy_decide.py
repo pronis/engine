@@ -245,3 +245,186 @@ def test_the_poll_url_reports_the_answer(on):
 def test_a_malformed_proposal_is_refused(on, store, payload):
     assert on.post("/v1/policy/decide", json=payload).status_code == 422
     assert store.list_pending() == []
+
+
+# ---------------------------------------------------------------------------
+# The owner's side: GET /v1/policy, POST /v1/policy/rules, POST /v1/policy/bar
+# ---------------------------------------------------------------------------
+
+WRITER = "cockpit"
+
+
+def _as(config, principal) -> "TestClient":
+    """A client whose requests carry *principal*, as AuthMiddleware records it."""
+    from openjarvis.server.approval_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.config = config
+
+    @app.middleware("http")
+    async def _principal(request, call_next):
+        if principal:
+            request.state.principal = principal
+        return await call_next(request)
+
+    return TestClient(app)
+
+
+def _writable(**bars) -> SimpleNamespace:
+    config = _config(enabled=True, **bars)
+    config.security.policy_write_principals = [WRITER]
+    return config
+
+
+def test_flag_off_the_owner_routes_do_not_exist(store):  # noqa: ARG001
+    config = _config(enabled=False)
+    config.security.policy_write_principals = [WRITER]
+    client = _as(config, WRITER)
+    assert client.get("/v1/policy").status_code == 404
+    rule = {"tool": "bash", "decision": "allow"}
+    assert client.post("/v1/policy/rules", json=rule).status_code == 404
+    assert client.post("/v1/policy/bar", json={"bar": "write"}).status_code == 404
+
+
+def test_the_policy_reads_the_bars_and_only_agent_rules(store):
+    store.set_permission("agent_tool_call:bash:network", DECISION_ALWAYS_APPROVE)
+    store.set_permission("email:send", DECISION_ALWAYS_APPROVE)
+    body = _as(_writable(), "surface").get("/v1/policy").json()
+    assert body["context"] == "autonomous"
+    assert body["bars"] == {
+        "interactive": "write", "autonomous": "read", "headless": "none"
+    }
+    assert "install" not in body["choices"] and "install" in body["classes"]
+    keys = [r["permission_key"] for r in body["rules"]]
+    assert keys == ["agent_tool_call:bash:network"]
+
+
+def test_a_writer_rule_is_what_decide_answers_next(store):
+    client = _as(_writable(), WRITER)
+    proposal = {"tool": "bash", "input": {"command": "curl https://example.com"}}
+    assert client.post("/v1/policy/decide", json=proposal).json()["decision"] == "ask"
+
+    key = "agent_tool_call:bash:network"
+    rule = {"tool": "bash", "class": "network", "decision": "allow"}
+    answer = client.post("/v1/policy/rules", json=rule)
+    assert answer.json() == {"key": key, "decision": "allow"}
+    assert store.get_permission(key).notes == "set by cockpit"
+    parked = len(store.list_pending())
+    assert client.post("/v1/policy/decide", json=proposal).json()["decision"] == "allow"
+    assert len(store.list_pending()) == parked
+
+    client.post("/v1/policy/rules", json={**rule, "decision": "clear"})
+    assert store.get_permission(key) is None
+    assert client.post("/v1/policy/decide", json=proposal).json()["decision"] == "ask"
+
+
+def test_a_coarse_deny_rule_covers_every_class(store):
+    client = _as(_writable(), WRITER)
+    client.post("/v1/policy/rules", json={"tool": "bash", "decision": "deny"})
+    assert store.get_permission("agent_tool_call:bash").decision == DECISION_ALWAYS_DENY
+    proposal = {"tool": "bash", "input": {"command": "rm -rf /tmp/x"}}
+    verdict = client.post("/v1/policy/decide", json=proposal).json()
+    assert verdict["decision"] == "deny"
+
+
+@pytest.mark.parametrize("principal, writers", [
+    ("surface", [WRITER]),   # authenticated, just not named
+    (None, [WRITER]),        # no auth middleware recorded anyone
+    (WRITER, []),            # nobody named: nobody writes
+])
+def test_only_a_named_principal_changes_the_policy(store, tmp_path, monkeypatch,
+                                                   principal, writers):
+    config_file = tmp_path / "config.toml"
+    original = '[security.approval_policy]\nautonomous = "read"\n'
+    config_file.write_text(original)
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(config_file))
+    config = _config(enabled=True)
+    config.security.policy_write_principals = writers
+    client = _as(config, principal)
+
+    rule = client.post("/v1/policy/rules", json={"tool": "bash", "decision": "allow"})
+    bar = client.post("/v1/policy/bar", json={"bar": "destructive"})
+
+    assert (rule.status_code, bar.status_code) == (403, 403)
+    assert store.list_permissions() == []
+    assert config.security.approval_policy.autonomous == "read"
+    assert config_file.read_text() == original
+
+
+@pytest.mark.parametrize("payload", [
+    {"tool": "", "decision": "allow"},
+    {"tool": "bash:network", "decision": "allow"},
+    {"tool": "bash", "class": "root", "decision": "allow"},
+    {"tool": "bash", "decision": "always"},
+])
+def test_a_malformed_rule_is_refused(store, payload):
+    answer = _as(_writable(), WRITER).post("/v1/policy/rules", json=payload)
+    assert answer.status_code == 422
+    assert store.list_permissions() == []
+
+
+def test_a_bar_change_is_live_and_rewrites_only_its_line(store, tmp_path, monkeypatch):  # noqa: ARG001
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[security.approval_policy]\n# the owner\'s note\nenabled = true\n'
+        'interactive = "write"\nautonomous = "read"\n\n'
+        '[other]\nautonomous = "read"\n'
+    )
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(config_file))
+    client = _as(_writable(), WRITER)
+    proposal = {"tool": "bash", "input": {"command": "curl https://example.com"}}
+    assert client.post("/v1/policy/decide", json=proposal).json()["decision"] == "ask"
+
+    answer = client.post("/v1/policy/bar", json={"bar": "network"})
+
+    assert answer.json() == {"context": "autonomous", "bar": "network"}
+    assert client.post("/v1/policy/decide", json=proposal).json()["decision"] == "allow"
+    assert config_file.read_text() == (
+        '[security.approval_policy]\n# the owner\'s note\nenabled = true\n'
+        'interactive = "write"\nautonomous = "network"\n\n'
+        '[other]\nautonomous = "read"\n'
+    )
+
+
+def test_a_bar_that_cannot_be_persisted_is_not_applied(store, tmp_path, monkeypatch):  # noqa: ARG001
+    config_file = tmp_path / "config.toml"
+    config_file.write_text('[security]\nrequire_auth = true\n')
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(config_file))
+    config = _writable()
+
+    answer = _as(config, WRITER).post("/v1/policy/bar", json={"bar": "network"})
+
+    assert answer.status_code == 409
+    assert config.security.approval_policy.autonomous == "read"
+
+
+@pytest.mark.parametrize("payload", [
+    {"bar": "install"}, {"bar": "root"}, {"bar": "write", "context": "cron"},
+])
+def test_a_malformed_bar_is_refused(store, payload):  # noqa: ARG001
+    config = _writable()
+    assert _as(config, WRITER).post("/v1/policy/bar", json=payload).status_code == 422
+    assert config.security.approval_policy.autonomous == "read"
+
+
+def test_always_on_an_agent_call_needs_a_writer_but_once_does_not(store):
+    agent = _as(_writable(), "surface")
+    proposal = {"tool": "bash", "input": {"command": "curl https://example.com"}}
+    first, second = (
+        agent.post("/v1/policy/decide", json=proposal).json()["approval"]["action_id"]
+        for _ in range(2)
+    )
+
+    refused = agent.post(f"/v1/approvals/{first}/approve", json={"always": True})
+    assert refused.status_code == 403
+    assert store.list_permissions() == []
+    assert store.get_action(first).status == STATUS_PENDING
+
+    assert agent.post(f"/v1/approvals/{first}/approve").status_code == 200
+    assert store.get_action(first).status == STATUS_APPROVED
+
+    owner = _as(_writable(), WRITER)
+    always = owner.post(f"/v1/approvals/{second}/approve", json={"always": True})
+    assert always.status_code == 200
+    assert store.get_permission("agent_tool_call:bash:network") is not None
