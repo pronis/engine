@@ -13,6 +13,13 @@ behind the same flag, are that gate's owner-facing side: what an outside
 agent is judged against, and the two things that change it. The writes answer
 only a principal named in ``security.policy_write_principals``, because the
 agent being gated authenticates too.
+
+``POST /v1/approvals``, behind the same flag, parks a permission prompt an
+agent is *already* showing its owner (Claude Code's ``PermissionRequest``
+hook), so the owner can answer it away from that terminal. Nothing classifies
+it: the agent's own rules decided to ask, and this only relays the question.
+The principal that parked such a row may withdraw it but never answer it, and
+a denial may carry the owner's ``message`` back to the agent in the payload.
 """
 
 from __future__ import annotations
@@ -43,6 +50,9 @@ from openjarvis.tools.approval_store import (
     DECISION_ALWAYS_DENY,
     STATUS_APPROVED,
     STATUS_DENIED,
+    STATUS_EXPIRED,
+    STATUS_PENDING,
+    TIER_HIGH,
     ApprovalStore,
     PendingAction,
 )
@@ -108,7 +118,15 @@ async def approve_action(
     action = store.get_action(action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
+    _refuse_own_relay(request, action)
     always = bool(body and body.get("always"))
+    if always and action.action_type == RELAY_ACTION_TYPE:
+        # The agent that asked keeps its own rules; a rule written here would
+        # be read by nothing and look like it had been granted.
+        raise HTTPException(
+            status_code=422,
+            detail="a relayed prompt is answered once; its agent keeps its own rules",
+        )
     if always and action.action_type == POLICY_ACTION_TYPE:
         _require_writer(request)
     if always:
@@ -121,14 +139,101 @@ async def approve_action(
 
 
 @router.post("/v1/approvals/{action_id}/deny")
-async def deny_action(action_id: str) -> Dict[str, Any]:
+async def deny_action(
+    request: Request,
+    action_id: str,
+    body: Optional[Dict[str, Any]] = Body(default=None),
+) -> Dict[str, Any]:
+    """Deny; ``{"message": "..."}`` tells the agent what to do instead."""
     store = _get_store()
     action = store.get_action(action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
+    _refuse_own_relay(request, action)
+    message = str((body or {}).get("message") or "").strip()[:MESSAGE_MAX]
+    if message:
+        # Before the status: a poller that sees "denied" must already see why.
+        store.annotate(action_id, message=message)
     store.update_status(action_id, STATUS_DENIED)
     logger.info("Action %s denied via UI", action_id)
-    return {"status": "denied", "id": action_id}
+    return {"status": "denied", "id": action_id, "message": message}
+
+
+# ---------------------------------------------------------------------------
+# POST /v1/approvals — a prompt another agent is already asking, relayed
+# ---------------------------------------------------------------------------
+
+#: Action type of a relayed permission prompt.
+RELAY_ACTION_TYPE = "agent_permission_prompt"
+
+#: The owner's message on a denial, capped: it is read back into an agent's
+#: context, and a paste of a whole file there is not a message.
+MESSAGE_MAX = 2000
+
+
+def _refuse_own_relay(request: Request, action: PendingAction) -> None:
+    """A relayed prompt is answered by the owner, never by the agent that raised it."""
+    if action.action_type != RELAY_ACTION_TYPE:
+        return
+    caller = getattr(request.state, "principal", None)
+    if caller is not None and caller == action.payload.get("agent"):
+        raise HTTPException(
+            status_code=403,
+            detail=f"principal {caller!r} raised this prompt and may not answer it",
+        )
+
+
+@router.post("/v1/approvals")
+async def relay_permission_prompt(
+    request: Request, body: Optional[Dict[str, Any]] = Body(default=None)
+) -> Dict[str, Any]:
+    """``{"tool": ..., "input": {...}}`` in; the parked row's id and poll path out.
+
+    The row is attributed to the authenticated caller, never to anything the
+    body claims, because the card the owner reads says who is asking.
+    """
+    _require_enabled(request)
+    caller = getattr(request.state, "principal", None)
+    if not caller:
+        raise HTTPException(
+            status_code=403,
+            detail="a relayed prompt needs an authenticated caller to attribute it to",
+        )
+    body = body or {}
+    tool = str(body.get("tool") or "").strip()
+    if not tool:
+        raise HTTPException(status_code=422, detail="`tool` is required")
+    tool_input = body.get("input")
+    if tool_input is not None and not isinstance(tool_input, dict):
+        raise HTTPException(status_code=422, detail="`input` must be an object")
+    action = _get_store().queue_action(
+        action_type=RELAY_ACTION_TYPE,
+        description=f"{caller} asks to run {tool}",
+        payload={"agent": caller, "tool": tool, "arguments": tool_input or {}},
+        permission_key=f"{RELAY_ACTION_TYPE}:{tool}",
+        tier=TIER_HIGH,
+        ttl_hours=1,
+    )
+    logger.info("relayed %s prompt from %r as %s", tool, caller, action.id)
+    return {"action_id": action.id, "poll": f"/v1/approvals/{action.id}"}
+
+
+@router.post("/v1/approvals/{action_id}/withdraw")
+async def withdraw_relay(request: Request, action_id: str) -> Dict[str, Any]:
+    """The agent that raised a prompt got its answer elsewhere; take the card down."""
+    _require_enabled(request)
+    store = _get_store()
+    action = store.get_action(action_id)
+    if action is None:
+        raise HTTPException(status_code=404, detail="Action not found")
+    caller = getattr(request.state, "principal", None)
+    if action.action_type != RELAY_ACTION_TYPE or caller != action.payload.get("agent"):
+        raise HTTPException(
+            status_code=403, detail="only the agent that raised a prompt withdraws it"
+        )
+    if action.status == STATUS_PENDING:
+        store.update_status(action_id, STATUS_EXPIRED)
+    return {"status": store.get_action(action_id).status, "id": action_id}
 
 
 # ---------------------------------------------------------------------------
@@ -427,4 +532,10 @@ async def write_policy_bar(
     return {"context": context, "bar": bar}
 
 
-__all__ = ["BARS", "POLICY_ACTION_TYPE", "classify_proposal", "router"]
+__all__ = [
+    "BARS",
+    "POLICY_ACTION_TYPE",
+    "RELAY_ACTION_TYPE",
+    "classify_proposal",
+    "router",
+]

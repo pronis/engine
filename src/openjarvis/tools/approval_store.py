@@ -269,6 +269,18 @@ class ApprovalStore:
         ).fetchone()
         return PendingAction.from_row(row) if row else None
 
+    def annotate(self, action_id: str, **fields: Any) -> None:
+        """Merge *fields* into one action's payload — the owner's message on a
+        denial, which the agent polling the row reads back with the status."""
+        action = self.get_action(action_id)
+        if action is None:
+            return
+        self._conn.execute(
+            "UPDATE pending_actions SET payload = ? WHERE id = ?",
+            (json.dumps({**action.payload, **fields}), action_id),
+        )
+        self._conn.commit()
+
     def list_pending(self) -> List[PendingAction]:
         """Return all non-expired pending actions."""
         now = datetime.now(timezone.utc).isoformat()
