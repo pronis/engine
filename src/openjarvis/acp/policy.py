@@ -72,7 +72,7 @@ CLASS_TIERS: Dict[str, str] = {
 }
 
 DEFAULT_BARS: Dict[str, str] = {"interactive": WRITE, "autonomous": READ,
-                                "headless": NONE}
+                                "headless": NONE, "sandboxed": NONE}
 
 
 def classify_request(

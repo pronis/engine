@@ -1449,13 +1449,16 @@ class ApprovalPolicyConfig:
 
     Each execution context names the highest command class approved
     without asking: ``none`` asks for everything, then ``read`` < ``write``
-    < ``network`` < ``destructive``. ``install`` always asks, whatever the bar.
+    < ``network`` < ``destructive``. ``install`` always asks, whatever the bar,
+    except in ``sandboxed``: a call its caller has confined, where the bar
+    covers ``install`` too. It defaults to asking for everything, like upstream.
     """
 
     enabled: bool = False
     interactive: str = "write"
     autonomous: str = "read"
     headless: str = "none"
+    sandboxed: str = "none"
 
 
 @dataclass(slots=True)
