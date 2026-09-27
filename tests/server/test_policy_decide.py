@@ -407,6 +407,28 @@ def test_a_bar_change_is_live_and_rewrites_only_its_line(store, tmp_path, monkey
     )
 
 
+def test_a_context_the_config_predates_gains_its_line(store, tmp_path, monkeypatch):  # noqa: ARG001
+    """A config written before ``sandboxed`` existed: the bar lands inside its
+    section, before the comment that belongs to the next table."""
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[security.approval_policy]\nenabled = true\nautonomous = "read"\n'
+        '# about the next table\n\n[other]\nx = 1\n'
+    )
+    monkeypatch.setenv("OPENJARVIS_CONFIG", str(config_file))
+    config = _writable()
+
+    answer = _as(config, WRITER).post(
+        "/v1/policy/bar", json={"context": "sandboxed", "bar": "destructive"})
+
+    assert answer.json() == {"context": "sandboxed", "bar": "destructive"}
+    assert config.security.approval_policy.sandboxed == "destructive"
+    assert config_file.read_text() == (
+        '[security.approval_policy]\nenabled = true\nautonomous = "read"\n'
+        'sandboxed = "destructive"\n# about the next table\n\n[other]\nx = 1\n'
+    )
+
+
 def test_a_bar_that_cannot_be_persisted_is_not_applied(store, tmp_path, monkeypatch):  # noqa: ARG001
     config_file = tmp_path / "config.toml"
     config_file.write_text('[security]\nrequire_auth = true\n')

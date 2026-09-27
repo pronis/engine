@@ -408,9 +408,11 @@ def _config_path() -> Path:
 def _rewrite_bar(path: Path, context: str, bar: str) -> None:
     """Replace one ``<context> = "..."`` line inside ``[security.approval_policy]``.
 
-    Line-level, so every comment in a hand-authored config survives. A file
-    with no such line raises rather than growing one somewhere it may not
-    belong.
+    Line-level, so every comment in a hand-authored config survives. A
+    section with no such line gains one after its last setting, so a context
+    added after the config was written (``sandboxed``) can still be set here;
+    a file with no such section raises rather than growing one somewhere it
+    may not belong.
     """
     text = path.read_text(encoding="utf-8")
     section = re.search(
@@ -428,7 +430,18 @@ def _rewrite_bar(path: Path, context: str, bar: str) -> None:
         flags=re.MULTILINE,
     )
     if count != 1:
-        raise ValueError(f"{path} sets no {context} under [security.approval_policy]")
+        lines = body.splitlines(keepends=True)
+        # After the last setting, not at the very end: trailing comments and
+        # blank lines belong to whatever table follows.
+        last = max(
+            (i for i, line in enumerate(lines)
+             if line.strip() and not line.lstrip().startswith("#")),
+            default=-1,
+        )
+        if last >= 0 and not lines[last].endswith("\n"):
+            lines[last] += "\n"
+        lines.insert(last + 1, f'{context} = "{bar}"\n')
+        body = "".join(lines)
     tmp = path.with_name(path.name + ".tmp")
     rewritten = text[: section.start(1)] + body + text[section.end(1) :]
     tmp.write_text(rewritten, encoding="utf-8")
