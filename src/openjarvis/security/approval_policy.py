@@ -8,7 +8,7 @@ gated call unchanged. On:
   install / destructive by :func:`classify_command` — a pure function;
   unrecognised is write; across a pipe or an ``&&`` / ``;`` chain the
   highest class wins;
-- the execution context (interactive / autonomous / headless) names the
+- the execution context (interactive / autonomous / headless / sandboxed) names the
   highest class approved without asking; ``install`` always asks, whatever
   the bar, and a remembered "always allow" does not cover it either;
 - a typed yes / always / no on the channel a request came from answers it.
@@ -42,7 +42,11 @@ _RANK = {NONE: -1, **{cls: i for i, cls in enumerate(CLASSES)}}
 INTERACTIVE = "interactive"
 AUTONOMOUS = "autonomous"
 HEADLESS = "headless"
-CONTEXTS = (INTERACTIVE, AUTONOMOUS, HEADLESS)
+#: A call the caller has already confined (a sandbox with one writable tree). Its
+#: bar also governs ``install``, which asks in every other context: inside the
+#: sandbox an install reaches nothing but the sandbox.
+SANDBOXED = "sandboxed"
+CONTEXTS = (INTERACTIVE, AUTONOMOUS, HEADLESS, SANDBOXED)
 
 SHELL_TOOLS = frozenset({"shell_exec", "docker_shell_exec"})
 TOOL_CLASSES: Dict[str, str] = {
@@ -386,8 +390,8 @@ def threshold(policy: Any, context: str) -> str:
 
 
 def auto_approved(policy: Any, context: str, cls: str) -> bool:
-    """Whether *cls* runs unasked in *context*. Install never does."""
-    if cls == INSTALL:
+    """Whether *cls* runs unasked in *context*. Install never does, except sandboxed."""
+    if cls == INSTALL and context != SANDBOXED:
         return False
     return rank(cls) <= _RANK[threshold(policy, context)]
 
@@ -490,6 +494,7 @@ __all__ = [
     "DENY",
     "DESTRUCTIVE",
     "HEADLESS",
+    "SANDBOXED",
     "INSTALL",
     "INTERACTIVE",
     "NETWORK",

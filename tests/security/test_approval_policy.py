@@ -115,7 +115,8 @@ class TestDefaultOff:
         sec = SecurityConfig()
         assert sec.approval_policy.enabled is False
         assert (sec.approval_policy.interactive, sec.approval_policy.autonomous,
-                sec.approval_policy.headless) == ("write", "read", "none")
+                sec.approval_policy.headless,
+                sec.approval_policy.sandboxed) == ("write", "read", "none", "none")
 
     def test_policy_off_parks_a_read_in_every_context(self, store) -> None:
         for context in ap.CONTEXTS:

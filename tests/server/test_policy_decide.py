@@ -34,12 +34,13 @@ pytestmark = pytest.mark.skipif(not HAS_FASTAPI, reason="fastapi not installed")
 
 
 def _config(*, enabled: bool, interactive="write", autonomous="read",
-            headless="none") -> SimpleNamespace:
+            headless="none", sandboxed="none") -> SimpleNamespace:
     policy = SimpleNamespace(
         enabled=True,
         interactive=interactive,
         autonomous=autonomous,
         headless=headless,
+        sandboxed=sandboxed,
     )
     security = SimpleNamespace(
         policy_decide_endpoint=enabled, approval_policy=policy
@@ -163,6 +164,24 @@ def test_install_asks_even_under_the_highest_bar(store):
         "context": "headless",
     }).json()
     assert (body["decision"], body["class"]) == ("ask", "install")
+
+
+def test_a_sandboxed_call_runs_up_to_its_own_bar_install_included(store):
+    client = _client(_config(enabled=True, sandboxed="destructive"))
+    for command, cls in (("pip install requests", "install"), ("rm -rf build", "destructive")):
+        body = client.post("/v1/policy/decide", json={
+            "tool": "bash", "input": {"command": command}, "context": "sandboxed",
+        }).json()
+        assert (body["decision"], body["class"]) == ("allow", cls)
+    assert store.list_pending() == []
+
+
+def test_sandboxed_asks_for_everything_by_default(store):
+    client = _client(_config(enabled=True))
+    body = client.post("/v1/policy/decide", json={
+        "tool": "bash", "input": {"command": "ls"}, "context": "sandboxed",
+    }).json()
+    assert body["decision"] == "ask"
 
 
 def test_a_tool_without_a_command_uses_the_tool_name_map(on):
@@ -293,7 +312,8 @@ def test_the_policy_reads_the_bars_and_only_agent_rules(store):
     body = _as(_writable(), "surface").get("/v1/policy").json()
     assert body["context"] == "autonomous"
     assert body["bars"] == {
-        "interactive": "write", "autonomous": "read", "headless": "none"
+        "interactive": "write", "autonomous": "read", "headless": "none",
+        "sandboxed": "none",
     }
     assert "install" not in body["choices"] and "install" in body["classes"]
     keys = [r["permission_key"] for r in body["rules"]]
