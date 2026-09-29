@@ -143,3 +143,28 @@ async def test_multi_routes_stream_full_by_model():
         result_b.append(chunk)
 
     assert result_b[0].content == "from B"
+
+
+class _DeadStreamEngine(_FakeStreamFullEngine):
+    async def stream(self, messages, *, model, **kwargs) -> AsyncIterator[str]:
+        raise ConnectionError("upstream unreachable")
+        yield  # pragma: no cover - makes this an async generator
+
+
+@pytest.mark.asyncio
+async def test_instrumented_stream_ends_inference_when_the_backend_raises():
+    """A stream that dies still publishes INFERENCE_END, or the orb stays thinking."""
+    from openjarvis.core.events import EventType
+
+    bus = EventBus(record_history=True)
+    engine = InstrumentedEngine(_DeadStreamEngine([]), bus)
+
+    with pytest.raises(ConnectionError):
+        async for _ in engine.stream(
+            [Message(role=Role.USER, content="test")], model="fake-model"
+        ):
+            pass
+
+    ends = [e for e in bus.history if e.event_type == EventType.INFERENCE_END]
+    assert len(ends) == 1
+    assert ends[0].data["error"]

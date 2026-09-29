@@ -227,6 +227,12 @@ class QueryOrchestrator:
                 s.trace_collector = collector
             else:
                 result = ag.run(query, context=ctx)
+        except BaseException:
+            # An agent that raised mid-turn never published its end; close it
+            # here so a watcher (the cockpit's orb) does not hold "thinking".
+            if getattr(ag, "_turn_open", False):
+                ag._emit_turn_end(error=True)
+            raise
         finally:
             s.bus.unsubscribe(EventType.INFERENCE_END, _on_inference_end)
 

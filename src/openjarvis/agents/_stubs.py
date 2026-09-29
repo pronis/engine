@@ -114,8 +114,13 @@ class BaseAgent(ABC):
     # Concrete helpers
     # ------------------------------------------------------------------
 
+    # True between a published AGENT_TURN_START and its AGENT_TURN_END, so a
+    # caller catching a raise out of ``run`` knows a turn is left open.
+    _turn_open: bool = False
+
     def _emit_turn_start(self, input: str) -> None:
         """Publish ``AGENT_TURN_START`` if an event bus is available."""
+        self._turn_open = bool(self._bus)
         if self._bus:
             self._bus.publish(
                 EventType.AGENT_TURN_START,
@@ -124,6 +129,7 @@ class BaseAgent(ABC):
 
     def _emit_turn_end(self, **data: Any) -> None:
         """Publish ``AGENT_TURN_END`` if an event bus is available."""
+        self._turn_open = False
         if self._bus:
             payload: Dict[str, Any] = {"agent": self.agent_id}
             payload.update(data)
@@ -238,15 +244,24 @@ class BaseAgent(ABC):
             if key in _ALLOWED_ENGINE_OPTION_KEYS
         }
         gen_kwargs.update(extra_kwargs)
-        result = self._engine.generate(
-            messages,
-            model=self._model,
-            temperature=self._temperature,
-            max_tokens=self._max_tokens,
-            **gen_kwargs,
-        )
+        publishes = self._bus and not getattr(self._engine, "_publishes_events", False)
+        try:
+            result = self._engine.generate(
+                messages,
+                model=self._model,
+                temperature=self._temperature,
+                max_tokens=self._max_tokens,
+                **gen_kwargs,
+            )
+        except BaseException as exc:
+            # Pair the START above: watchers hold "thinking" until they see the END.
+            if publishes:
+                self._bus.publish(
+                    EventType.INFERENCE_END, {"model": self._model, "error": repr(exc)}
+                )
+            raise
 
-        if self._bus and not getattr(self._engine, "_publishes_events", False):
+        if publishes:
             usage = result.get("usage", {})
             self._bus.publish(
                 EventType.INFERENCE_END,
