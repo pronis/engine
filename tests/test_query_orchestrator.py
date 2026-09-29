@@ -143,3 +143,56 @@ class TestDetectAgentIntent:
         system = _FakeSystem()
         orchestrator = QueryOrchestrator(system)
         assert orchestrator._detect_agent_intent("what's the weather") is None
+
+
+class _DeadBackend:
+    """A backend that is down: llama-server stopped behind hai-context."""
+
+    engine_id = "llamacpp"
+
+    def generate(self, messages, *, model, **_):
+        raise ConnectionError("upstream unreachable")
+
+    async def stream(self, messages, *, model, **_):
+        raise ConnectionError("upstream unreachable")
+        yield  # pragma: no cover - makes this an async generator
+
+    def list_models(self):
+        return []
+
+
+class TestFailedTurnClosesItsEvents:
+    """Every START a watcher saw gets its END, even when the model call raises.
+
+    The cockpit's orb holds "thinking" from inference_start / agent_turn_start
+    until the matching end; a backend error that skipped both left it stuck.
+    """
+
+    @pytest.mark.parametrize("instrumented", [True, False])
+    def test_a_raising_backend_still_ends_inference_and_turn(self, instrumented):
+        from openjarvis.agents.simple import SimpleAgent
+        from openjarvis.core.events import EventType
+        from openjarvis.core.registry import AgentRegistry
+        from openjarvis.telemetry.instrumented_engine import InstrumentedEngine
+
+        if not AgentRegistry.contains("simple"):
+            AgentRegistry.register_value("simple", SimpleAgent)
+        bus = EventBus(record_history=True)
+        engine = _DeadBackend()
+        if instrumented:
+            engine = InstrumentedEngine(engine, bus)
+        orchestrator = QueryOrchestrator(_FakeSystem(engine=engine, bus=bus))
+
+        with pytest.raises(ConnectionError):
+            orchestrator.ask("hi", context=False, agent="simple")
+
+        types = [e.event_type for e in bus.history]
+        assert types.count(EventType.INFERENCE_START) == 1
+        assert types.count(EventType.INFERENCE_END) == 1
+        assert types.count(EventType.AGENT_TURN_START) == 1
+        assert types.count(EventType.AGENT_TURN_END) == 1
+        ends = [
+            e.data for e in bus.history
+            if e.event_type in (EventType.INFERENCE_END, EventType.AGENT_TURN_END)
+        ]
+        assert all(d.get("error") for d in ends)

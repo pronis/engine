@@ -99,9 +99,29 @@ class InstrumentedEngine(InferenceEngine):
         energy_sample: Optional[Any] = None
         t0 = time.time()
 
-        # Prefer EnergyMonitor over legacy GpuMonitor
-        if self._energy_monitor is not None:
-            with self._energy_monitor.sample() as energy_sample:
+        # A raise must still publish INFERENCE_END: watchers (the cockpit's orb)
+        # hold "thinking" from INFERENCE_START until they see it.
+        try:
+            # Prefer EnergyMonitor over legacy GpuMonitor
+            if self._energy_monitor is not None:
+                with self._energy_monitor.sample() as energy_sample:
+                    result = self._inner.generate(
+                        messages,
+                        model=model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        **kwargs,
+                    )
+            elif self._gpu_monitor is not None:
+                with self._gpu_monitor.sample() as gpu_sample:
+                    result = self._inner.generate(
+                        messages,
+                        model=model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        **kwargs,
+                    )
+            else:
                 result = self._inner.generate(
                     messages,
                     model=model,
@@ -109,23 +129,11 @@ class InstrumentedEngine(InferenceEngine):
                     max_tokens=max_tokens,
                     **kwargs,
                 )
-        elif self._gpu_monitor is not None:
-            with self._gpu_monitor.sample() as gpu_sample:
-                result = self._inner.generate(
-                    messages,
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    **kwargs,
-                )
-        else:
-            result = self._inner.generate(
-                messages,
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                **kwargs,
+        except BaseException as exc:
+            self._bus.publish(
+                EventType.INFERENCE_END, {"model": model, "error": repr(exc)}
             )
+            raise
 
         latency = time.time() - t0
 
@@ -340,8 +348,34 @@ class InstrumentedEngine(InferenceEngine):
         energy_sample: Optional[Any] = None
         gpu_sample: Optional[GpuSample] = None
 
-        if self._energy_monitor is not None:
-            with self._energy_monitor.sample() as energy_sample:
+        # Also on GeneratorExit/CancelledError: a consumer that stops early
+        # still ends the inference its INFERENCE_START opened.
+        try:
+            if self._energy_monitor is not None:
+                with self._energy_monitor.sample() as energy_sample:
+                    async for token in self._inner.stream(
+                        messages,
+                        model=model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        **kwargs,
+                    ):
+                        token_timestamps.append(time.time())
+                        token_count += 1
+                        yield token
+            elif self._gpu_monitor is not None:
+                with self._gpu_monitor.sample() as gpu_sample:
+                    async for token in self._inner.stream(
+                        messages,
+                        model=model,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                        **kwargs,
+                    ):
+                        token_timestamps.append(time.time())
+                        token_count += 1
+                        yield token
+            else:
                 async for token in self._inner.stream(
                     messages,
                     model=model,
@@ -352,29 +386,11 @@ class InstrumentedEngine(InferenceEngine):
                     token_timestamps.append(time.time())
                     token_count += 1
                     yield token
-        elif self._gpu_monitor is not None:
-            with self._gpu_monitor.sample() as gpu_sample:
-                async for token in self._inner.stream(
-                    messages,
-                    model=model,
-                    temperature=temperature,
-                    max_tokens=max_tokens,
-                    **kwargs,
-                ):
-                    token_timestamps.append(time.time())
-                    token_count += 1
-                    yield token
-        else:
-            async for token in self._inner.stream(
-                messages,
-                model=model,
-                temperature=temperature,
-                max_tokens=max_tokens,
-                **kwargs,
-            ):
-                token_timestamps.append(time.time())
-                token_count += 1
-                yield token
+        except BaseException as exc:
+            self._bus.publish(
+                EventType.INFERENCE_END, {"model": model, "error": repr(exc)}
+            )
+            raise
 
         latency = time.time() - t0
         ttft = token_timestamps[0] - t0 if token_timestamps else 0.0
