@@ -168,7 +168,8 @@ def test_install_asks_even_under_the_highest_bar(store):
 
 def test_a_sandboxed_call_runs_up_to_its_own_bar_install_included(store):
     client = _client(_config(enabled=True, sandboxed="destructive"))
-    for command, cls in (("pip install requests", "install"), ("rm -rf build", "destructive")):
+    cases = (("pip install requests", "install"), ("rm -rf build", "destructive"))
+    for command, cls in cases:
         body = client.post("/v1/policy/decide", json={
             "tool": "bash", "input": {"command": command}, "context": "sandboxed",
         }).json()
