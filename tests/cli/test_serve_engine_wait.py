@@ -1,4 +1,4 @@
-"""Startup waits for a pinned engine that is still loading (hai-os D.66)."""
+"""Startup waits for a pinned engine that is still loading."""
 
 from __future__ import annotations
 
