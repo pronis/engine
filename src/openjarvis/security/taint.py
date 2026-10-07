@@ -59,8 +59,9 @@ SINK_POLICY: Dict[str, Set[TaintLabel]] = {
 
 # Sinks that EXTERNAL content (a channel message, a fetched document, a web,
 # browser or MCP tool result) may only drive after an explicit approval.
+# ``remember`` writes a line every later prompt recalls.
 EXTERNAL_SINKS: FrozenSet[str] = frozenset(
-    {"channel_send", "shell_exec", "file_write", "git_tool"}
+    {"channel_send", "shell_exec", "file_write", "git_tool", "remember"}
 )
 
 # JSON-safe metadata keys written at ingest points.

@@ -141,6 +141,7 @@ class TestExternalSinks:
             "shell_exec",
             "file_write",
             "git_tool",
+            "remember",
         }
 
     @pytest.mark.parametrize("name", sorted(EXTERNAL_SINKS))
