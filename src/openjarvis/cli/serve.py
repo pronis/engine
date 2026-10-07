@@ -30,6 +30,16 @@ logger = logging.getLogger(__name__)
 _DEFAULT_TOOLS = frozenset({"think", "calculator", "web_search"})
 
 
+def _resolve_server_cors_origins(configured: object) -> list[str]:
+    """Resolve server CORS origins with environment taking precedence."""
+    raw = os.environ.get("OPENJARVIS_CORS_ORIGINS", "").strip()
+    if raw:
+        return [origin.strip() for origin in raw.split(",") if origin.strip()]
+    if isinstance(configured, list):
+        return [origin for origin in configured if isinstance(origin, str)]
+    return []
+
+
 def _resolve_allowed_tools(config: object) -> tuple[set[str], bool]:
     """Return configured tool names and whether the selection was explicit.
 
@@ -189,7 +199,7 @@ def serve(
 
     # Resolve host/port from CLI args or config
     bind_host = host or config.server.host
-    bind_port = port or config.server.port
+    bind_port = port if port is not None else config.server.port
 
     # Set up engine
     register_builtin_models()
@@ -235,8 +245,6 @@ def serve(
     # If cloud API keys are set, prepare a cloud engine. We build the
     # MultiEngine after local discovery so healthy local fallbacks such as
     # Ollama stay visible even when the configured preferred engine is MLX.
-    import os
-
     cloud_engine = None
     _has_cloud = (
         os.environ.get("OPENAI_API_KEY")
@@ -359,11 +367,14 @@ def serve(
             if AgentRegistry.contains(agent_key):
                 agent_cls = AgentRegistry.get(agent_key)
                 agent_kwargs = {"bus": bus}
-                if sec.capability_policy is not None:
-                    agent_kwargs["capability_policy"] = sec.capability_policy
 
                 # Load tools for agents that support them
                 if getattr(agent_cls, "accepts_tools", False):
+                    agent_kwargs["agent_id"] = agent_key
+                    if sec.capability_policy is not None:
+                        agent_kwargs["capability_policy"] = sec.capability_policy
+                    if sec.rate_limiter is not None:
+                        agent_kwargs["rate_limiter"] = sec.rate_limiter
                     import openjarvis.tools  # noqa: F401  # trigger registration
                     from openjarvis.core.registry import ToolRegistry
                     from openjarvis.tools._stubs import BaseTool
@@ -406,6 +417,17 @@ def serve(
                 if getattr(agent_cls, "accepts_tools", False):
                     agent_kwargs["max_turns"] = config.agent.max_turns
 
+                from openjarvis.security.runtime import agent_security_kwargs
+
+                agent_kwargs.update(
+                    agent_security_kwargs(
+                        agent_cls,
+                        capability_policy=sec.capability_policy,
+                        rate_limiter=sec.rate_limiter,
+                        agent_id=agent_key,
+                    )
+                )
+
                 # Wire the SystemPromptBuilder so SOUL.md / MEMORY.md / USER.md
                 # reach the model on the SERVE path too. ``ask.py`` has done
                 # this since the persona system landed; ``serve.py`` never did,
@@ -428,6 +450,15 @@ def serve(
                     )
 
                 agent = agent_cls(engine, model_name, **agent_kwargs)
+                from openjarvis.security.runtime import wire_agent_security
+
+                wire_agent_security(
+                    agent,
+                    bus=bus,
+                    capability_policy=sec.capability_policy,
+                    rate_limiter=sec.rate_limiter,
+                    agent_id=agent_key,
+                )
                 # Pin MCP transports to the agent's lifetime so HTTP
                 # connections don't close mid-request (#461).
                 if mcp_clients:
@@ -515,6 +546,9 @@ def serve(
             tools=_channel_tools,
             mcp_tools=managed_mcp_tools,
             _mcp_clients=mcp_clients,
+            capability_policy=sec.capability_policy,
+            audit_logger=sec.audit_logger,
+            rate_limiter=sec.rate_limiter,
         )
         _wire_system.wire_channel(channel_bridge)
 
@@ -637,7 +671,14 @@ def serve(
             from openjarvis.system.builder import lane_confirm_kwargs
 
             _sched_tool_executor = (
-                ToolExecutor(resolved_tools, bus, **lane_confirm_kwargs(config, bus))
+                ToolExecutor(
+                    resolved_tools,
+                    bus,
+                    capability_policy=sec.capability_policy,
+                    agent_id=agent_key or "scheduler",
+                    rate_limiter=sec.rate_limiter,
+                    **lane_confirm_kwargs(config, bus),
+                )
                 if resolved_tools
                 else None
             )
@@ -658,6 +699,8 @@ def serve(
                 trace_store=_trace_store,
                 session_store=_sched_session_store,
                 capability_policy=sec.capability_policy,
+                audit_logger=sec.audit_logger,
+                rate_limiter=sec.rate_limiter,
                 agent_manager=agent_manager,
                 agent_executor=executor,
                 _mcp_clients=mcp_clients,
@@ -766,6 +809,7 @@ def serve(
         except Exception as exc:
             logger.debug("ChannelBridge init skipped: %s", exc)
 
+    cors_origins = _resolve_server_cors_origins(config.server.cors_origins)
     app = create_app(
         engine,
         model_name,
@@ -783,10 +827,13 @@ def serve(
         agent_scheduler=agent_scheduler,
         mcp_tools=managed_mcp_tools,
         mcp_clients=mcp_clients,
+        capability_policy=sec.capability_policy,
+        rate_limiter=sec.rate_limiter,
+        audit_logger=sec.audit_logger,
         api_key=api_key,
         tokens=tokens,
         webhook_config=webhook_config,
-        cors_origins=config.server.cors_origins,
+        cors_origins=cors_origins,
     )
 
     console.print(
@@ -805,11 +852,13 @@ def serve(
     except ValueError:
         _is_loop = bind_host in ("localhost", "")
 
-    if not _is_loop and "*" in config.server.cors_origins:
+    if not _is_loop and "*" in cors_origins:
         console.print(
             "[yellow bold]WARNING:[/yellow bold] Wildcard CORS with credentials "
             "enabled on non-loopback interface. This allows any website to make "
             "authenticated requests to your instance."
         )
 
-    uvicorn.run(app, host=bind_host, port=bind_port, log_level="info")
+    from openjarvis.server.daemon import run_server
+
+    run_server(app, host=bind_host, port=bind_port, log_level="info")

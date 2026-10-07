@@ -297,8 +297,7 @@ def _available_memory_gb(hw: HardwareInfo) -> float:
 
 # Explicit tier table: (max_ram_gb, model_id).
 # Walked in order — first tier where available_gb <= max_ram is chosen.
-# Uses Qwen3.5 MoE models — better quality per GB than dense models since
-# only a fraction of parameters are active per token.
+# Uses dense Qwen3.5 models at increasing parameter sizes.
 _MODEL_TIERS = [
     (8, "qwen3.5:2b"),
     (16, "qwen3.5:4b"),
@@ -1117,12 +1116,23 @@ class BrowserConfig:
 
 
 @dataclass(slots=True)
+class WeatherToolConfig:
+    """Native weather tool settings (credentials stay outside config.toml)."""
+
+    provider: str = "openweathermap"
+    default_location: str = ""
+    units: str = "metric"
+    lang: str = "en"
+
+
+@dataclass(slots=True)
 class ToolsConfig:
     """Tools primitive settings — wraps storage and MCP configuration."""
 
     storage: StorageConfig = field(default_factory=StorageConfig)
     mcp: MCPConfig = field(default_factory=MCPConfig)
     browser: BrowserConfig = field(default_factory=BrowserConfig)
+    weather: WeatherToolConfig = field(default_factory=WeatherToolConfig)
     enabled: str = ""  # comma-separated default tools
 
 
@@ -1441,6 +1451,7 @@ class CapabilitiesConfig:
 
     enabled: bool = False
     policy_path: str = ""
+    default_deny: bool = False
 
 
 @dataclass(slots=True)
@@ -1624,6 +1635,7 @@ _SECURITY_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "rate_limit_enabled": True,
             "local_engine_bypass": False,
             "local_tool_bypass": False,
+            "capabilities": {"enabled": True, "default_deny": True},
         },
         "server": {
             "host": "127.0.0.1",
@@ -1637,6 +1649,7 @@ _SECURITY_PROFILES: Dict[str, Dict[str, Dict[str, Any]]] = {
             "rate_limit_burst": 5,
             "local_engine_bypass": False,
             "local_tool_bypass": False,
+            "capabilities": {"enabled": True, "default_deny": True},
         },
         "server": {
             "host": "0.0.0.0",
@@ -1670,6 +1683,18 @@ def apply_security_profile(
     pdef = _SECURITY_PROFILES[profile]
 
     for key, value in pdef.get("security", {}).items():
+        if key == "capabilities" and isinstance(value, dict):
+            # Preserve explicitly selected fields while inheriting the
+            # profile's remaining defaults. A policy_path alone must not
+            # silently disable the profile's capability gate.
+            if "capabilities" in _overrides:
+                continue
+            for cap_key, cap_value in value.items():
+                if f"capabilities.{cap_key}" not in _overrides and hasattr(
+                    security_cfg.capabilities, cap_key
+                ):
+                    setattr(security_cfg.capabilities, cap_key, cap_value)
+            continue
         if key not in _overrides and hasattr(security_cfg, key):
             setattr(security_cfg, key, value)
 
@@ -1759,6 +1784,14 @@ class SpeechConfig:
     language: str = ""  # Empty = auto-detect
     device: str = "auto"  # "auto", "cpu", "cuda"
     compute_type: str = "float16"  # "float16", "int8", "float32"
+    # Text-to-speech. ``voice_id`` is interpreted by ``tts_backend`` only --
+    # voice IDs are not portable between backends, so if voice output falls
+    # back to a different backend that backend's own default voice is used.
+    # Kokoro IDs: bm_george / bm_lewis (British male), bf_emma / bf_isabella
+    # (British female), af_* / am_* (American).
+    tts_backend: str = "kokoro"  # "kokoro", "openai_tts", "cartesia"
+    voice_id: str = "bm_george"
+    voice_speed: float = 1.0
 
 
 @dataclass(slots=True)
@@ -1973,6 +2006,11 @@ def validate_config_key(dotted_key: str) -> type:
     """
     from dataclasses import fields as dc_fields
 
+    def contains_dataclass(annotation: Any) -> bool:
+        if is_dataclass(annotation):
+            return True
+        return any(contains_dataclass(arg) for arg in get_args(annotation))
+
     parts = dotted_key.split(".")
     if len(parts) < 2:
         raise ValueError(
@@ -2007,7 +2045,18 @@ def validate_config_key(dotted_key: str) -> type:
             fld_type = eval(fld_type, vars(_cfg_mod))  # noqa: S307
 
         if i == len(parts) - 1:
-            # Leaf — return the primitive type
+            if contains_dataclass(fld_type):
+                suggestions = ""
+                if is_dataclass(fld_type):
+                    child_keys = [
+                        f"{dotted_key}.{child.name}" for child in dc_fields(fld_type)
+                    ]
+                    suggestions = f"; set one of: {', '.join(child_keys)}"
+                raise ValueError(
+                    f"Config key {dotted_key!r} names a section, not a settable value"
+                    f"{suggestions}"
+                )
+            # Leaf — return the primitive/container type
             return fld_type
         else:
             # Must be a nested dataclass
@@ -2244,7 +2293,13 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
                 setattr(cfg, key, data[key])
 
         # Expand security profile (user TOML overrides take precedence)
-        _user_security_keys = set(data.get("security", {}).keys())
+        _security_data = data.get("security", {})
+        _user_security_keys = set(_security_data)
+        if isinstance(_security_data.get("capabilities"), dict):
+            _user_security_keys.discard("capabilities")
+            _user_security_keys.update(
+                f"capabilities.{key}" for key in _security_data["capabilities"]
+            )
         apply_security_profile(cfg.security, cfg.server, overrides=_user_security_keys)
 
         # Mining: dedicated parser for tagged-union submit_target
@@ -2410,8 +2465,18 @@ enabled = true
 # viewport_width = 1280
 # viewport_height = 720
 
+# Weather API credentials belong in credentials.toml or the environment, not here.
+# [tools.weather]
+# provider = "openweathermap"
+# default_location = ""
+# units = "metric"             # metric or imperial
+# lang = "en"                  # OpenWeatherMap language code
+
 [server]
-host = "0.0.0.0"
+# Loopback is safe for local use and works without API authentication.
+host = "127.0.0.1"
+# To serve other machines, configure an API key before using:
+# host = "0.0.0.0"
 port = 8000
 agent = "orchestrator"
 
@@ -2596,6 +2661,7 @@ __all__ = [
     "VLLMEngineConfig",
     "WebChatChannelConfig",
     "WebhookChannelConfig",
+    "WeatherToolConfig",
     "WhatsAppBaileysChannelConfig",
     "WhatsAppChannelConfig",
     "WorkflowConfig",

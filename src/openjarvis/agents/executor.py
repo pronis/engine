@@ -36,6 +36,52 @@ _MAX_RETRIES = 3
 _AGENT_TICK_DEFAULT_MODEL = "gemma4:31b"
 
 
+def _should_retry_empty_result(result: AgentResult) -> bool:
+    """Retry only a genuinely empty turn with no completed tool effects."""
+
+    return not (result.content or "").strip() and not result.tool_results
+
+
+def _resolve_tick_model(config: dict[str, Any], system: Any) -> str:
+    """Resolve a managed tick model without hiding the system default."""
+
+    return (
+        config.get("model")
+        or (getattr(system, "model", "") if system is not None else "")
+        or _AGENT_TICK_DEFAULT_MODEL
+    )
+
+
+def _available_tick_models(engine: Any, resolved_model: str) -> list[str]:
+    """Return every model the active engine can actually route to.
+
+    Keep the resolved default first when the engine confirms it is available,
+    preserving the existing fallback behavior. Some remote engines cannot list
+    models, so retain the resolved model as a last-resort singleton when model
+    discovery fails or returns no usable identifiers.
+    """
+
+    try:
+        listed = engine.list_models()
+    except Exception as exc:
+        logger.warning("Could not list models for managed-agent routing: %s", exc)
+        return [resolved_model] if resolved_model else []
+
+    candidates = [listed] if isinstance(listed, str) else listed or []
+    available: list[str] = []
+    for candidate in candidates:
+        normalized = candidate.strip() if isinstance(candidate, str) else ""
+        if normalized and normalized not in available:
+            available.append(normalized)
+
+    if not available:
+        return [resolved_model] if resolved_model else []
+    if resolved_model in available:
+        available.remove(resolved_model)
+        available.insert(0, resolved_model)
+    return available
+
+
 def _tool_calls_for_storage(result: AgentResult) -> list[dict[str, Any]] | None:
     """Convert executor tool results to the managed-message storage contract."""
 
@@ -104,10 +150,53 @@ class AgentExecutor:
         from openjarvis.core.registry import AgentRegistry
 
         agent_cls = AgentRegistry.get(agent_type)
-        agent = agent_cls(
-            engine=getattr(self._manager, "_engine", None),
+        engine = (
+            getattr(self._system, "engine", None)
+            if self._system is not None
+            else getattr(self._manager, "_engine", None)
+        )
+        if not tools:
+            agent = agent_cls(
+                engine=engine,
+                system_prompt=system_prompt,
+                bus=self._bus,
+            )
+            return agent.run(input_text)
+
+        # Session-expiry persistence asks a simple agent to use memory/skill
+        # tools. A SimpleAgent cannot call them, so resolve the requested tools
+        # and use the standard secured function-calling agent for this
+        # ephemeral turn instead of silently ignoring ``tools``.
+        import openjarvis.tools  # noqa: F401
+        from openjarvis.agents.orchestrator import OrchestratorAgent
+        from openjarvis.core.registry import ToolRegistry
+        from openjarvis.tools._stubs import BaseTool
+
+        instances = []
+        for name in tools:
+            if not ToolRegistry.contains(name):
+                continue
+            registered = ToolRegistry.get(name)
+            if isinstance(registered, BaseTool):
+                instances.append(registered)
+            elif isinstance(registered, type) and issubclass(registered, BaseTool):
+                instances.append(registered())
+
+        execution_cls = (
+            agent_cls
+            if getattr(agent_cls, "accepts_tools", False)
+            else OrchestratorAgent
+        )
+        system = self._system
+        agent = execution_cls(
+            engine=engine,
+            model=getattr(system, "model", "") or _AGENT_TICK_DEFAULT_MODEL,
             system_prompt=system_prompt,
+            tools=instances,
             bus=self._bus,
+            capability_policy=getattr(system, "capability_policy", None),
+            rate_limiter=getattr(system, "rate_limiter", None),
+            agent_id=f"ephemeral:{agent_type}",
         )
         return agent.run(input_text)
 
@@ -288,11 +377,7 @@ class AgentExecutor:
         engine = self._system.engine if self._system else None
         if engine is None:
             raise FatalError("No engine available in JarvisSystem")
-        model = (
-            config.get("model")
-            or _AGENT_TICK_DEFAULT_MODEL
-            or (self._system.model if self._system else "")
-        )
+        model = _resolve_tick_model(config, self._system)
         if not model:
             raise FatalError("No model configured for agent")
 
@@ -437,6 +522,19 @@ class AgentExecutor:
         # actively invoking web_search/memory_*/etc.
         if self._bus is not None:
             agent_kwargs["bus"] = self._bus
+        # Wire RBAC/rate-limiting from the system's SecurityContext into the
+        # agent's own ToolExecutor. Without this, every managed-agent tick
+        # went through ToolUsingAgent's default capability_policy=None /
+        # rate_limiter=None, so tool calls were never actually gated even
+        # when the config had capabilities/rate-limiting enabled.
+        if self._system is not None:
+            cap_policy = getattr(self._system, "capability_policy", None)
+            if cap_policy is not None:
+                agent_kwargs["capability_policy"] = cap_policy
+            rate_limiter = getattr(self._system, "rate_limiter", None)
+            if rate_limiter is not None:
+                agent_kwargs["rate_limiter"] = rate_limiter
+        agent_kwargs["agent_id"] = agent["id"]
         # Propagate confirmation policy from the AgentExecutor down to the
         # agent's own ToolExecutor. Set by CLI paths like `jarvis agents ask`
         # so non-interactive runs can auto-approve tool execution.
@@ -541,14 +639,20 @@ class AgentExecutor:
         if resolved_toolkit.mcp_clients:
             agent_instance._mcp_clients = resolved_toolkit.mcp_clients
 
-        # Inject the managed-agent UUID into the agent's ToolExecutor so
-        # emitted TOOL_CALL_START/END events carry it; the trace subscriber
-        # below filters by ``event.data["agent"] == agent_id`` and would
-        # otherwise drop every tool call (the class-level agent_id like
-        # "monitor_operative" doesn't match the runtime UUID).
+        # Re-apply runtime security after constructor fallbacks and inject the
+        # managed UUID into both direct-operation agents and ToolExecutors.
+        # The trace subscriber also relies on this identity.
+        from openjarvis.security.runtime import wire_agent_security
+
+        wire_agent_security(
+            agent_instance,
+            bus=self._bus,
+            capability_policy=getattr(self._system, "capability_policy", None),
+            rate_limiter=getattr(self._system, "rate_limiter", None),
+            agent_id=agent["id"],
+        )
+        # The pending-message taint below is seeded into this executor.
         inner_executor = getattr(agent_instance, "_executor", None)
-        if inner_executor is not None and hasattr(inner_executor, "_agent_id"):
-            inner_executor._agent_id = agent["id"]
 
         logger.info(
             "Agent %s: tool wiring — %d tools resolved (%s), agent class %s",
@@ -690,7 +794,7 @@ class AgentExecutor:
 
             # Retry once if the model returned empty content (common with
             # Qwen3.5 thinking mode consuming all tokens).
-            if not (result.content or "").strip():
+            if _should_retry_empty_result(result):
                 self._set_activity(
                     agent["id"],
                     "Retrying (empty response)...",

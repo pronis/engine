@@ -95,7 +95,7 @@ def test_serve_loads_configured_plugin_modules(monkeypatch, plugin_flag_module):
 
     with (
         patch("openjarvis.server.app.create_app", return_value=MagicMock(name="app")),
-        patch("uvicorn.run", lambda *a, **k: None),
+        patch("openjarvis.server.daemon.run_server", lambda *a, **k: None),
     ):
         result = CliRunner().invoke(cli, ["serve"], catch_exceptions=False)
 

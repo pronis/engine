@@ -63,6 +63,8 @@ class BaseAgent(ABC):
     # function-calling loop.  Specialized agents keep their own execution
     # class even when process-wide MCP tools are available.
     supports_managed_tool_fallback: bool = False
+    required_capabilities: tuple[str, ...] = ()
+    uses_direct_operations: bool = False
 
     def __init__(
         self,
@@ -74,12 +76,18 @@ class BaseAgent(ABC):
         max_tokens: Optional[int] = None,
         prompt_builder: Optional[Any] = None,
         engine_options: Optional[Dict[str, Any]] = None,
+        capability_policy: Optional[Any] = None,
+        rate_limiter: Optional[Any] = None,
+        agent_id: Optional[str] = None,
     ) -> None:
         self._engine = engine
         self._model = model
         self._bus = bus
         self._prompt_builder = prompt_builder
         self._engine_options: Dict[str, Any] = dict(engine_options or {})
+        self._capability_policy = capability_policy
+        self._rate_limiter = rate_limiter
+        self._runtime_agent_id = agent_id or getattr(self, "agent_id", "")
 
         # Three-tier resolution: explicit arg > config > class default > hardcoded
         if temperature is not None and max_tokens is not None:
@@ -117,6 +125,47 @@ class BaseAgent(ABC):
     # True between a published AGENT_TURN_START and its AGENT_TURN_END, so a
     # caller catching a raise out of ``run`` knows a turn is left open.
     _turn_open: bool = False
+
+    def _execution_denied_result(
+        self,
+        required_capabilities: Optional[List[str]] = None,
+        *,
+        operation: str = "agent_run",
+    ) -> Optional[AgentResult]:
+        """Return a denial result when a direct agent operation is forbidden."""
+        required = list(
+            required_capabilities
+            if required_capabilities is not None
+            else self.required_capabilities
+        )
+        if not required:
+            return None
+        result = self._authorize_direct_operation(required, operation=operation)
+        if result.success:
+            return None
+        return AgentResult(
+            content=result.content,
+            tool_results=[result],
+            metadata={"error": True, "security_denied": True},
+        )
+
+    def _authorize_direct_operation(
+        self,
+        required_capabilities: List[str],
+        *,
+        operation: str,
+    ) -> ToolResult:
+        """Authorize a non-BaseTool operation using this runtime identity."""
+        from openjarvis.security.runtime import authorize_secured_operation
+
+        return authorize_secured_operation(
+            operation,
+            required_capabilities,
+            bus=self._bus,
+            capability_policy=self._capability_policy,
+            rate_limiter=self._rate_limiter,
+            agent_id=self._runtime_agent_id,
+        )
 
     def _emit_turn_start(self, input: str) -> None:
         """Publish ``AGENT_TURN_START`` if an event bus is available."""
@@ -382,6 +431,7 @@ class ToolUsingAgent(BaseAgent):
         loop_guard_config: Optional[Any] = None,
         capability_policy: Optional[Any] = None,
         agent_id: Optional[str] = None,
+        rate_limiter: Optional[Any] = None,
         interactive: bool = False,
         confirm_callback: Optional[Any] = None,
         skill_few_shot_examples: Optional[List[str]] = None,
@@ -394,6 +444,9 @@ class ToolUsingAgent(BaseAgent):
             temperature=temperature,
             max_tokens=max_tokens,
             prompt_builder=prompt_builder,
+            capability_policy=capability_policy,
+            rate_limiter=rate_limiter,
+            agent_id=agent_id,
         )
         from openjarvis.tools._stubs import ToolExecutor
 
@@ -409,6 +462,7 @@ class ToolUsingAgent(BaseAgent):
             agent_id=_aid,
             interactive=interactive,
             confirm_callback=confirm_callback,
+            rate_limiter=rate_limiter,
         )
         # Resolve max_turns: explicit arg > config > class default > 10
         if max_turns is not None:
@@ -433,6 +487,39 @@ class ToolUsingAgent(BaseAgent):
                 self._loop_guard = LoopGuard(loop_guard_config, bus=bus)
         except ImportError:
             pass
+
+    def _emit_turn_start(self, input: str) -> None:
+        # A ToolUsingAgent instance may serve many unrelated requests. Start
+        # each run with fresh taint seeded only from the new user input;
+        # _build_messages below replaces this with full conversation history
+        # for agents that receive an AgentContext.
+        executor = getattr(self, "_executor", None)
+        if executor is not None:
+            executor.begin_session([input])
+        super()._emit_turn_start(input)
+
+    def _build_messages(
+        self,
+        input: str,
+        context: Optional[AgentContext] = None,
+        *,
+        system_prompt: Optional[str] = None,
+    ) -> list[Message]:
+        messages = super()._build_messages(
+            input,
+            context,
+            system_prompt=system_prompt,
+        )
+        self._begin_tool_session_from_messages(messages)
+        return messages
+
+    def _begin_tool_session_from_messages(self, messages: List[Message]) -> None:
+        """Seed executor taint from the complete conversation for this run."""
+        executor = getattr(self, "_executor", None)
+        if executor is not None:
+            executor.begin_session(
+                [message.text for message in messages if message.text]
+            )
 
 
 __all__ = ["AgentContext", "AgentResult", "BaseAgent", "ToolUsingAgent"]

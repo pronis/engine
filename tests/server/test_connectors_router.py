@@ -12,6 +12,24 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(scope="module", autouse=True)
+def _no_embedder():
+    """Keep sync threads off the network for the whole module.
+
+    Sync runs probe for an embedder before ingesting. Several tests here
+    kick off a background sync and return immediately, so a function-scoped
+    patch would be undone while that thread is still running and it would
+    fall through to a real daemon lookup -- slow enough on some hosts to
+    leave the connector "syncing" into the next test.
+    """
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            "openjarvis.connectors.embeddings.OllamaEmbedder.is_available",
+            lambda self: False,
+        )
+        yield
+
+
 @pytest.fixture
 def app():
     try:
@@ -230,7 +248,7 @@ def test_disconnect_timeout_preserves_source_and_guards_reconnect(
 
     started = threading.Event()
     released = threading.Event()
-    finished = threading.Event()
+    sync_thread: threading.Thread | None = None
     disconnect_called = threading.Event()
 
     class StuckConnector:
@@ -246,9 +264,10 @@ def test_disconnect_timeout_preserves_source_and_guards_reconnect(
             return self._connected
 
         def sync(self, **kwargs):
+            nonlocal sync_thread
+            sync_thread = threading.current_thread()
             started.set()
             released.wait(timeout=3)
-            finished.set()
             if False:
                 yield
 
@@ -284,7 +303,10 @@ def test_disconnect_timeout_preserves_source_and_guards_reconnect(
         assert app.post("/v1/connectors/obsidian/sync").status_code == 409
 
         released.set()
-        assert finished.wait(timeout=2)
+        assert sync_thread is not None
+        # Generator completion precedes the worker's checkpoint and cleanup.
+        sync_thread.join(timeout=2)
+        assert not sync_thread.is_alive()
         assert app.get("/v1/connectors/obsidian/sync").json()["state"] == "stopping"
         response = app.post("/v1/connectors/obsidian/disconnect")
         assert response.status_code == 200
@@ -292,6 +314,8 @@ def test_disconnect_timeout_preserves_source_and_guards_reconnect(
         assert not connector.is_connected()
     finally:
         released.set()
+        if sync_thread is not None:
+            sync_thread.join(timeout=3)
         _instances.pop("obsidian", None)
 
 

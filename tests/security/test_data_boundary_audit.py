@@ -20,6 +20,7 @@ from openjarvis.security.data_boundary_audit import (
     LOCAL_ACCESS_TOOLS,
     OUTBOUND_TOOL_SURFACES,
     RUNTIME_CREDENTIAL_ENV_KEYS,
+    WEATHER_TOOLS,
     WEB_SEARCH_TOOLS,
     build_data_boundary_report,
 )
@@ -34,6 +35,7 @@ EXPECTED_BROWSER_TOOLS = {
 }
 
 EXPECTED_GENERIC_NETWORK_TOOLS = {"http_request"}
+EXPECTED_WEATHER_TOOLS = {"get_weather"}
 EXPECTED_CHANNEL_OUTBOUND_TOOLS = {"channel_send"}
 EXPECTED_CLOUD_MEDIA_TOOLS = {
     "audio_transcribe",
@@ -89,6 +91,7 @@ CLASSIFIED_TOOLS = (
     WEB_SEARCH_TOOLS
     | BROWSER_TOOLS
     | GENERIC_NETWORK_TOOLS
+    | WEATHER_TOOLS
     | CHANNEL_OUTBOUND_TOOLS
     | CLOUD_MEDIA_TOOLS
     | KNOWLEDGE_ENGINE_TOOLS
@@ -805,17 +808,53 @@ def test_required_registered_tool_names_are_classified():
     assert EXPECTED_BROWSER_TOOLS <= BROWSER_TOOLS
     assert EXPECTED_LOCAL_ACCESS_TOOLS <= LOCAL_ACCESS_TOOLS
     assert EXPECTED_GENERIC_NETWORK_TOOLS <= GENERIC_NETWORK_TOOLS
+    assert EXPECTED_WEATHER_TOOLS <= WEATHER_TOOLS
     assert EXPECTED_CHANNEL_OUTBOUND_TOOLS <= CHANNEL_OUTBOUND_TOOLS
     assert EXPECTED_CLOUD_MEDIA_TOOLS <= CLOUD_MEDIA_TOOLS
     assert EXPECTED_KNOWLEDGE_ENGINE_TOOLS <= KNOWLEDGE_ENGINE_TOOLS
     assert (
         EXPECTED_GENERIC_NETWORK_TOOLS
+        | EXPECTED_WEATHER_TOOLS
         | EXPECTED_CHANNEL_OUTBOUND_TOOLS
         | EXPECTED_CLOUD_MEDIA_TOOLS
         | EXPECTED_BROWSER_TOOLS
         | EXPECTED_KNOWLEDGE_ENGINE_TOOLS
     ) <= OUTBOUND_TOOL_SURFACES
     assert EXPECTED_KNOWLEDGE_ENGINE_TOOLS <= EXTERNAL_TOOL_SURFACES
+
+
+@pytest.mark.parametrize("tool_name", sorted(EXPECTED_WEATHER_TOOLS))
+def test_weather_tool_produces_outbound_warn(tmp_path, tool_name):
+    config = _low_noise_config()
+    config.tools.enabled = tool_name
+
+    report = build_data_boundary_report(config, tmp_path)
+    payload = report.to_dict(show_paths=True)
+
+    findings = {finding.id: finding for finding in report.findings}
+    finding = findings["weather-tool-configured"]
+    assert finding.status == "warn"
+    assert tool_name in finding.evidence
+    assert "location query" in finding.potential_data_path
+    assert "OPENWEATHERMAP_API_KEY" not in str(payload)
+
+
+def test_openweathermap_api_key_presence_is_reported_without_value(
+    tmp_path, monkeypatch
+):
+    config = _low_noise_config()
+    config.tools.enabled = "get_weather"
+    secret = "weather-key-that-must-not-leak"
+    monkeypatch.setenv("OPENWEATHERMAP_API_KEY", secret)
+
+    report = build_data_boundary_report(config, tmp_path)
+    payload = report.to_dict(show_paths=True)
+    findings = {finding.id: finding for finding in report.findings}
+
+    finding = findings["env-credential-openweathermap_api_key"]
+    assert finding.status == "warn"
+    assert "OPENWEATHERMAP_API_KEY is set" in finding.evidence
+    assert secret not in str(payload)
 
 
 def test_builtin_registry_tools_are_classified_or_explicitly_exempt():
@@ -1386,3 +1425,95 @@ enabled = [
     assert "cloud-provider-configured" not in findings
     assert "frontend-credential-storage-not-inspected" not in findings
     assert report.verdict == "no fail or warn findings detected"
+
+
+class TestWebSearchDestination:
+    """The default search engine is keyless, so no credential finding covers
+    it — the tool-surface finding has to name the destination itself (#923)."""
+
+    def _clear(self, monkeypatch):
+        for key in (
+            "TAVILY_API_KEY",
+            "YOUDOTCOM_API_KEY",
+            "SERPLY_API_KEY",
+            "SERPLY_PROXY_LOCATION",
+            "OPENJARVIS_WEB_SEARCH_ENGINE",
+        ):
+            monkeypatch.delenv(key, raising=False)
+
+    def test_keyless_youcom_is_named(self, monkeypatch):
+        from openjarvis.security.data_boundary_audit import _web_search_destination
+
+        self._clear(monkeypatch)
+        assert "You.com" in _web_search_destination()
+        assert "keyless" in _web_search_destination()
+
+    def test_keyed_youcom_is_named(self, monkeypatch):
+        from openjarvis.security.data_boundary_audit import _web_search_destination
+
+        self._clear(monkeypatch)
+        monkeypatch.setenv("YOUDOTCOM_API_KEY", "ydc-key")
+        assert "keyed" in _web_search_destination()
+
+    def test_tavily_is_named(self, monkeypatch):
+        from openjarvis.security.data_boundary_audit import _web_search_destination
+
+        self._clear(monkeypatch)
+        monkeypatch.setenv("TAVILY_API_KEY", "tvly-key")
+        assert "Tavily" in _web_search_destination()
+
+    def test_duckduckgo_is_named(self, monkeypatch):
+        from openjarvis.security.data_boundary_audit import _web_search_destination
+
+        self._clear(monkeypatch)
+        monkeypatch.setenv("OPENJARVIS_WEB_SEARCH_ENGINE", "duckduckgo")
+        assert "DuckDuckGo" in _web_search_destination()
+
+    def test_serply_is_named(self, monkeypatch):
+        from openjarvis.security.data_boundary_audit import _web_search_destination
+
+        self._clear(monkeypatch)
+        monkeypatch.setenv("SERPLY_API_KEY", "srp-key")
+        assert "Serply" in _web_search_destination()
+
+    def test_serply_region_is_named_when_configured(self, monkeypatch):
+        """The proxy region decides which country's Google answers the query,
+        so the audit has to disclose it and not just the vendor."""
+        from openjarvis.security.data_boundary_audit import _web_search_destination
+
+        self._clear(monkeypatch)
+        monkeypatch.setenv("SERPLY_API_KEY", "srp-key")
+        monkeypatch.setenv("SERPLY_PROXY_LOCATION", "DE")
+        assert "region DE" in _web_search_destination()
+
+    def test_matches_the_tool_resolution(self, monkeypatch):
+        """Guard against the audit's copy of the precedence rule drifting from
+        WebSearchTool._resolve_engine, which is the source of truth."""
+        from openjarvis.security.data_boundary_audit import _web_search_destination
+        from openjarvis.tools.web_search import WebSearchTool
+
+        labels = {
+            "youcom": "You.com",
+            "tavily": "Tavily",
+            "duckduckgo": "DuckDuckGo",
+            "serply": "Serply",
+        }
+        engines = (None, "auto", "youcom", "tavily", "duckduckgo", "serply")
+        for tavily in (None, "tvly-key"):
+            for youcom in (None, "ydc-key"):
+                for serply in (None, "srp-key"):
+                    for engine in engines:
+                        self._clear(monkeypatch)
+                        if tavily:
+                            monkeypatch.setenv("TAVILY_API_KEY", tavily)
+                        if youcom:
+                            monkeypatch.setenv("YOUDOTCOM_API_KEY", youcom)
+                        if serply:
+                            monkeypatch.setenv("SERPLY_API_KEY", serply)
+                        if engine:
+                            monkeypatch.setenv("OPENJARVIS_WEB_SEARCH_ENGINE", engine)
+                        resolved = WebSearchTool()._resolve_engine()
+                        assert labels[resolved] in _web_search_destination(), (
+                            f"tavily={tavily} youcom={youcom} serply={serply} "
+                            f"engine={engine}"
+                        )

@@ -81,7 +81,13 @@ API_KEY_ENV_VARS = {
     "MINIMAX_API_KEY": ("MiniMax cloud inference", {"minimax"}),
     "OPENAI_API_KEY": ("OpenAI cloud inference", {"openai", "gpt"}),
     "OPENROUTER_API_KEY": ("OpenRouter cloud inference", {"openrouter"}),
+    "OPENWEATHERMAP_API_KEY": (
+        "OpenWeatherMap weather lookup",
+        {"get_weather", "openweathermap", "weather"},
+    ),
     "TAVILY_API_KEY": ("Tavily web search", {"tavily", "web_search"}),
+    "YOUDOTCOM_API_KEY": ("You.com web search", {"youcom", "web_search"}),
+    "SERPLY_API_KEY": ("Serply web search", {"serply", "web_search"}),
 }
 
 CHANNEL_SECRET_FIELDS: tuple[tuple[str, str, str], ...] = (
@@ -228,6 +234,7 @@ BROWSER_TOOLS = {
     "web_browser",
 }
 GENERIC_NETWORK_TOOLS = {"http_request"}
+WEATHER_TOOLS = {"get_weather"}
 CHANNEL_OUTBOUND_TOOLS = {"channel_send"}
 CLOUD_MEDIA_TOOLS = {"audio_transcribe", "image_generate", "text_to_speech"}
 CLOUD_TTS_BACKENDS = {"cartesia", "openai", "openai_tts"}
@@ -238,12 +245,13 @@ EXTERNAL_TOOL_SURFACES = (
     WEB_SEARCH_TOOLS
     | BROWSER_TOOLS
     | GENERIC_NETWORK_TOOLS
+    | WEATHER_TOOLS
     | CHANNEL_OUTBOUND_TOOLS
     | CLOUD_MEDIA_TOOLS
     | KNOWLEDGE_ENGINE_TOOLS
 )
 # Narrower cloud inference / media API key surfaces (not browser-only egress).
-CLOUD_API_SURFACES = CLOUD_MEDIA_TOOLS | WEB_SEARCH_TOOLS
+CLOUD_API_SURFACES = CLOUD_MEDIA_TOOLS | WEB_SEARCH_TOOLS | WEATHER_TOOLS
 OUTBOUND_TOOL_SURFACES = EXTERNAL_TOOL_SURFACES
 LOCAL_ACCESS_TOOLS = {
     "apply_patch",
@@ -963,12 +971,15 @@ def _audit_tool_surfaces(config: Any, builder: _FindingBuilder) -> None:
     tools = _configured_tools(config)
 
     if tools & WEB_SEARCH_TOOLS:
+        destination = _web_search_destination()
         builder.add(
             finding_id="web-search-tool-configured",
             status="warn",
             title="Web search tool is configured",
-            potential_data_path="user or agent search query -> external search service",
-            evidence=f"configured tool(s) = {_format_tools(tools & WEB_SEARCH_TOOLS)}",
+            potential_data_path=(f"user or agent search query -> {destination}"),
+            evidence=(
+                f"configured tool(s) = {_format_tools(tools & WEB_SEARCH_TOOLS)}"
+            ),
             recommendation=(
                 "Review search queries before using web search with sensitive prompts."
             ),
@@ -998,6 +1009,21 @@ def _audit_tool_surfaces(config: Any, builder: _FindingBuilder) -> None:
             recommendation=(
                 "Review request destinations and payloads before using HTTP tools with "
                 "sensitive data."
+            ),
+        )
+
+    if tools & WEATHER_TOOLS:
+        builder.add(
+            finding_id="weather-tool-configured",
+            status="warn",
+            title="External weather lookup tool is configured",
+            potential_data_path=(
+                "user or agent location query -> OpenWeatherMap weather service"
+            ),
+            evidence=f"configured tool(s) = {_format_tools(tools & WEATHER_TOOLS)}",
+            recommendation=(
+                "Avoid sending sensitive or precise locations unless the external "
+                "weather lookup is intentional."
             ),
         )
 
@@ -1068,6 +1094,40 @@ def _audit_tool_surfaces(config: Any, builder: _FindingBuilder) -> None:
                 "sensitive prompts or tool arguments."
             ),
         )
+
+
+def _web_search_destination() -> str:
+    """Name the service ``web_search`` sends queries to, from env keys alone.
+
+    The default engine is keyless, so no credential is involved and the
+    credential-driven findings above cannot see this egress — hence a separate
+    resolution here. It mirrors ``WebSearchTool._resolve_engine``, which is the
+    source of truth; ``test_data_boundary_audit`` asserts the two agree.
+    """
+    engine = (os.environ.get("OPENJARVIS_WEB_SEARCH_ENGINE") or "auto").strip().lower()
+    if engine not in {"auto", "youcom", "tavily", "duckduckgo", "serply"}:
+        engine = "auto"
+    if engine == "auto":
+        if os.environ.get("TAVILY_API_KEY"):
+            engine = "tavily"
+        elif os.environ.get("YOUDOTCOM_API_KEY"):
+            engine = "youcom"
+        elif os.environ.get("SERPLY_API_KEY"):
+            engine = "serply"
+        else:
+            engine = "youcom"
+
+    if engine == "tavily":
+        return "Tavily web search API"
+    if engine == "duckduckgo":
+        return "DuckDuckGo (HTML scrape)"
+    if engine == "serply":
+        location = os.environ.get("SERPLY_PROXY_LOCATION")
+        if location:
+            return f"Serply web search API (Google SERP, region {location})"
+        return "Serply web search API (Google SERP)"
+    tier = "keyed" if os.environ.get("YOUDOTCOM_API_KEY") else "keyless free tier"
+    return f"You.com web search API ({tier})"
 
 
 def _iter_local_store_targets(

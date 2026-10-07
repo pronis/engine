@@ -6,7 +6,7 @@ import asyncio
 import logging
 import re as _re
 import threading
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from openjarvis.agents.manager import AgentManager
 from openjarvis.agents.tool_resolver import (
@@ -239,6 +239,8 @@ class _LightweightSystem:
         self.model = model
         self.config = config
         self._runtime = runtime
+        self.capability_policy = getattr(runtime, "capability_policy", None)
+        self.rate_limiter = getattr(runtime, "rate_limiter", None)
         # Wire the configured memory backend so an agent's memory_store /
         # memory_retrieve tools work when the tick runs through the server.
         # The executor injects system.memory_backend into those tools; this
@@ -393,12 +395,16 @@ def build_tools_list() -> List[Dict[str, Any]]:
         # the property descriptor and crashed on spec.description,
         # silently dropping every real tool from the picker.
         try:
-            spec = tool_cls().spec
+            tool_instance = tool_cls()
+            spec = tool_instance.spec
         except Exception as exc:
             logger.debug("Could not instantiate tool %s: %s", name, exc)
             spec = None
         cred_keys = TOOL_CREDENTIALS.get(name, [])
         has_fallback = bool(spec and spec.metadata.get("fallback"))
+        credentials_configured = (
+            spec.metadata.get("credentials_configured") if spec else None
+        )
         items.append(
             {
                 "name": name,
@@ -408,7 +414,12 @@ def build_tools_list() -> List[Dict[str, Any]]:
                 "requires_credentials": len(cred_keys) > 0 and not has_fallback,
                 "credential_keys": cred_keys,
                 "configured": (
-                    has_fallback or all(bool(os.environ.get(k)) for k in cred_keys)
+                    has_fallback
+                    or (
+                        bool(credentials_configured)
+                        if credentials_configured is not None
+                        else all(bool(os.environ.get(k)) for k in cred_keys)
+                    )
                     if cred_keys
                     else True
                 ),
@@ -881,12 +892,15 @@ async def _stream_managed_agent(
     engine: Any,
     bus: Any,
     app_state: Any = None,
+    on_complete: Optional[Callable[[], None]] = None,
 ) -> StreamingResponse:
     """Run a managed agent with real LLM token streaming via SSE.
 
     Uses ``engine.stream_full()`` to yield tokens as they arrive from the
     LLM. Supports multi-turn tool-calling: when the model emits tool_calls,
-    they are executed and the results fed back for the next turn.
+    they are executed and the results fed back for the next turn. When
+    ``on_complete`` is provided, it runs after either streaming branch has
+    finished its response-local cleanup.
     """
     import json
     import uuid
@@ -896,6 +910,21 @@ async def _stream_managed_agent(
     from openjarvis.core.types import Message, Role
 
     agent_id = agent_record["id"]
+
+    completion_lock = threading.Lock()
+    completion_called = False
+
+    def _complete_stream() -> None:
+        nonlocal completion_called
+        with completion_lock:
+            if completion_called or on_complete is None:
+                return
+            completion_called = True
+        try:
+            on_complete()
+        except Exception:
+            logger.warning("Managed agent stream cleanup failed", exc_info=True)
+
     config = agent_record.get("config", {})
     # Resolve the model: prefer the agent's own config, then the server's
     # resolved model (app.state.model — what the engine was booted with),
@@ -982,6 +1011,16 @@ async def _stream_managed_agent(
     if agent_type == "deep_research":
         dr_tools = resolved_toolkit.instances
         if dr_tools:
+            worker_owns_tick = threading.Event()
+
+            def _complete_research_response() -> None:
+                # A disconnected/timed-out response cannot release a tick
+                # while its synchronous research worker is still executing.
+                if not worker_owns_tick.is_set():
+                    try:
+                        resolved_toolkit.close()
+                    finally:
+                        _complete_stream()
 
             async def generate_deep_research():
                 """Run DeepResearchAgent in thread, stream progress + result."""
@@ -1013,6 +1052,10 @@ async def _stream_managed_agent(
                     engine=engine,
                     model=model,
                     tools=dr_tools,
+                    bus=getattr(app_state, "bus", None),
+                    capability_policy=getattr(app_state, "capability_policy", None),
+                    rate_limiter=getattr(app_state, "rate_limiter", None),
+                    agent_id=agent_id,
                     max_turns=int(config.get("max_turns", 8)),
                     temperature=float(config.get("temperature", 0.3)),
                     interactive=True,
@@ -1123,14 +1166,22 @@ async def _stream_managed_agent(
                         }
                     )
 
+                def _run_with_tick_cleanup():
+                    try:
+                        _run_agent()
+                    finally:
+                        _complete_stream()
+
+                worker_owns_tick.set()
                 try:
                     _start_managed_worker(
                         app_state,
-                        _run_agent,
+                        _run_with_tick_cleanup,
                         name=f"managed-agent-deep-research-{agent_id}",
                     )
                 except Exception as exc:
-                    resolved_toolkit.close()
+                    worker_owns_tick.clear()
+                    _complete_research_response()
                     progress_q.put(
                         {
                             "type": "error",
@@ -1263,13 +1314,21 @@ async def _stream_managed_agent(
                         )
                         break
 
+            async def guarded_deep_research():
+                try:
+                    async for chunk in generate_deep_research():
+                        yield chunk
+                finally:
+                    _complete_research_response()
+
             return StreamingResponse(
-                generate_deep_research(),
+                guarded_deep_research(),
                 media_type="text/event-stream",
                 headers={
                     "Cache-Control": "no-cache",
                     "Connection": "keep-alive",
                 },
+                background=BackgroundTask(_complete_research_response),
             )
 
     # The canonical resolver exposes the same live instances as OpenAI specs
@@ -1281,11 +1340,24 @@ async def _stream_managed_agent(
     from openjarvis.tools._stubs import ToolExecutor
 
     resolved_by_name = resolved_toolkit.by_name
+    # Previously constructed with no capability_policy/rate_limiter/agent_id
+    # at all — this is the live SSE chat path for managed agents (what
+    # Tailscale/remote exposure actually hits), so tool calls made here ran
+    # with zero RBAC gating and zero rate limiting regardless of config.
     stream_tool_executor = ToolExecutor(
         tools=resolved_toolkit.instances,
         bus=bus,
         interactive=True,
         confirm_callback=_confirm_callback_for(app_config, bus),
+        capability_policy=getattr(app_state, "capability_policy", None),
+        rate_limiter=getattr(app_state, "rate_limiter", None),
+        agent_id=agent_id,
+    )
+    # The executor is request-local, but the conversation is not: seed taint
+    # from replayed history so data returned by a tool in an earlier request
+    # remains protected in this turn.
+    stream_tool_executor.begin_session(
+        [message.text for message in llm_messages if message.text]
     )
 
     # Forward any per-agent sampler params (repetition_penalty, top_p, …) so
@@ -1338,7 +1410,10 @@ async def _stream_managed_agent(
         try:
             _persist_final()
         finally:
-            resolved_toolkit.close()
+            try:
+                resolved_toolkit.close()
+            finally:
+                _complete_stream()
 
     async def generate():
         """Async generator yielding SSE-formatted chunks with real token streaming."""
@@ -1836,6 +1911,16 @@ def create_agent_manager_router(
                                     engine=engine,
                                     model=getattr(engine, "_model", ""),
                                     tools=tools,
+                                    bus=getattr(request.app.state, "bus", None),
+                                    capability_policy=getattr(
+                                        request.app.state,
+                                        "capability_policy",
+                                        None,
+                                    ),
+                                    rate_limiter=getattr(
+                                        request.app.state, "rate_limiter", None
+                                    ),
+                                    agent_id=agent_id,
                                     interactive=True,
                                     confirm_callback=_confirm_callback_for(
                                         getattr(request.app.state, "config", None),
@@ -1912,6 +1997,16 @@ def create_agent_manager_router(
                                     engine=engine,
                                     model=model_name,
                                     tools=tools,
+                                    bus=getattr(request.app.state, "bus", None),
+                                    capability_policy=getattr(
+                                        request.app.state,
+                                        "capability_policy",
+                                        None,
+                                    ),
+                                    rate_limiter=getattr(
+                                        request.app.state, "rate_limiter", None
+                                    ),
+                                    agent_id=agent_id,
                                     interactive=True,
                                     confirm_callback=_confirm_callback_for(
                                         getattr(request.app.state, "config", None),
@@ -2042,8 +2137,29 @@ def create_agent_manager_router(
         ):
             manager.update_agent(agent_id, status="idle")
 
+        stream_tick_acquired = False
+        stream_engine = None
+        if req.stream:
+            stream_engine = getattr(request.app.state, "engine", None)
+            if stream_engine is not None:
+                # Unlike the queued/immediate paths, streaming runs directly
+                # in the request, so it must acquire the same tick guard here.
+                try:
+                    manager.start_tick(agent_id)
+                    stream_tick_acquired = True
+                except ValueError:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Agent is already running",
+                    )
+
         # Store user message in DB (always, regardless of stream mode)
-        msg = manager.send_message(agent_id, req.content, mode=req.mode)
+        try:
+            msg = manager.send_message(agent_id, req.content, mode=req.mode)
+        except Exception:
+            if stream_tick_acquired:
+                manager.end_tick(agent_id)
+            raise
 
         if not req.stream and req.mode != "immediate":
             return msg
@@ -2123,7 +2239,7 @@ def create_agent_manager_router(
             return msg
 
         # --- Streaming mode: run agent and return SSE response ---
-        engine = getattr(request.app.state, "engine", None)
+        engine = stream_engine
         bus = getattr(request.app.state, "bus", None)
         if engine is None:
             raise HTTPException(
@@ -2131,15 +2247,21 @@ def create_agent_manager_router(
                 detail="Engine not available for streaming",
             )
 
-        return await _stream_managed_agent(
-            manager=manager,
-            agent_record=agent_record,
-            user_content=req.content,
-            message_id=msg["id"],
-            engine=engine,
-            bus=bus,
-            app_state=request.app.state,
-        )
+        try:
+            return await _stream_managed_agent(
+                manager=manager,
+                agent_record=agent_record,
+                user_content=req.content,
+                message_id=msg["id"],
+                engine=engine,
+                bus=bus,
+                app_state=request.app.state,
+                on_complete=lambda: manager.end_tick(agent_id),
+            )
+        except Exception:
+            if stream_tick_acquired:
+                manager.end_tick(agent_id)
+            raise
 
     # ── State inspection ─────────────────────────────────────
 

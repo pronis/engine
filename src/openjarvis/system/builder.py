@@ -251,6 +251,7 @@ class SystemBuilder:
 
         sec = setup_security(config, engine, bus)
         engine = sec.engine
+        agent_name = self._agent_name or config.agent.default_agent
 
         if telemetry_enabled:
             from openjarvis.telemetry.instrumented_engine import (
@@ -276,10 +277,19 @@ class SystemBuilder:
             model,
             memory_backend,
             channel_backend,
+            bus=bus,
+            capability_policy=sec.capability_policy,
+            rate_limiter=sec.rate_limiter,
         )
         lane_kwargs = lane_confirm_kwargs(config, bus)
+        executor_kwargs = dict(
+            capability_policy=sec.capability_policy,
+            agent_id=agent_name,
+            rate_limiter=sec.rate_limiter,
+            **lane_kwargs,
+        )
         tool_executor = (
-            ToolExecutor(tool_list, bus, **lane_kwargs) if tool_list else None
+            ToolExecutor(tool_list, bus, **executor_kwargs) if tool_list else None
         )
 
         skill_manager = None
@@ -306,12 +316,11 @@ class SystemBuilder:
                 )
                 tool_list.extend(skill_tools)
                 if tool_list:
-                    tool_executor = ToolExecutor(tool_list, bus, **lane_kwargs)
+                    tool_executor = ToolExecutor(tool_list, bus, **executor_kwargs)
                 skill_few_shot_examples = skill_manager.get_few_shot_examples()
             except Exception as exc:
                 logger.warning("Failed to initialize skills: %s", exc)
 
-        agent_name = self._agent_name or config.agent.default_agent
         container_runner = self._setup_sandbox(config)
         scheduler_store, task_scheduler = self._setup_scheduler(config, bus)
         workflow_engine = self._setup_workflow(config, bus)
@@ -404,6 +413,7 @@ class SystemBuilder:
             session_store=session_store,
             capability_policy=capability_policy,
             audit_logger=sec.audit_logger,
+            rate_limiter=sec.rate_limiter,
             agent_manager=agent_manager,
             agent_scheduler=agent_scheduler,
             agent_executor=agent_executor,
@@ -512,12 +522,26 @@ class SystemBuilder:
             return None
 
     def _resolve_tools(
-        self, config, engine, model, memory_backend, channel_backend=None
+        self,
+        config,
+        engine,
+        model,
+        memory_backend,
+        channel_backend=None,
+        *,
+        bus=None,
+        capability_policy=None,
+        rate_limiter=None,
     ):
         """Resolve tool instances via MCPServer (primary) + external MCP servers."""
         from openjarvis.mcp.server import MCPServer
 
-        internal_server = MCPServer()
+        internal_server = MCPServer(
+            bus=bus,
+            capability_policy=capability_policy,
+            rate_limiter=rate_limiter,
+            agent_id="system:mcp",
+        )
         for tool in internal_server.get_tools():
             self._inject_tool_deps(tool, engine, model, memory_backend, channel_backend)
 

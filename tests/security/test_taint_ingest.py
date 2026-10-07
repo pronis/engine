@@ -157,6 +157,16 @@ class TestExternalSinks:
         assert sink.calls == []
         assert violations[0].data["labels"] == ["external"]
 
+    def test_an_agent_run_does_not_wash_out_the_lane_taint(self) -> None:
+        # Upstream's begin_session reseeds taint at every agent run; the lane's
+        # entry point stamped EXTERNAL before the run, and that must survive.
+        sink = _Sink()
+        executor = ToolExecutor([sink], taint_tracking=True)
+        executor.reset_taint(EXTERNAL)
+        executor.begin_session(["send it on"])
+        assert executor.execute(_call()).success is False
+        assert sink.calls == []
+
     def test_tainted_channel_send_denied_by_approval(self) -> None:
         sink = _Sink()
         executor = ToolExecutor(

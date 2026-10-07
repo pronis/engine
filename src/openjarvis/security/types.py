@@ -37,6 +37,7 @@ class SecurityEventType(str, Enum):
     TOOL_BLOCKED = "tool_blocked"
     TOOL_CALL = "tool_call"
     TOOL_APPROVAL = "tool_approval"
+    TOOL_EXECUTED = "tool_executed"
 
 
 # ---------------------------------------------------------------------------

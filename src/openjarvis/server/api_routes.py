@@ -9,7 +9,14 @@ import logging
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import (
+    APIRouter,
+    HTTPException,
+    Request,
+    Response,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -25,6 +32,12 @@ class AgentCreateRequest(BaseModel):
 
 class AgentMessageRequest(BaseModel):
     message: str
+
+
+class SpeechSynthesizeRequest(BaseModel):
+    text: str
+    voice_id: Optional[str] = None
+    speed: Optional[float] = None
 
 
 class MemoryStoreRequest(BaseModel):
@@ -73,9 +86,45 @@ class OptimizeRunRequest(BaseModel):
 agents_router = APIRouter(prefix="/v1/agents", tags=["agents"])
 
 
+def _execute_agent_admin_tool(request: Request, tool: Any, params: Dict[str, Any]):
+    """Execute an agent lifecycle operation through server security gates."""
+    from openjarvis.security.runtime import execute_secured_tool
+
+    state = request.app.state
+    return execute_secured_tool(
+        tool,
+        params,
+        bus=getattr(state, "bus", None),
+        capability_policy=getattr(state, "capability_policy", None),
+        rate_limiter=getattr(state, "rate_limiter", None),
+        agent_id="server:api",
+    )
+
+
+def _raise_agent_tool_failure(result: Any, *, not_found: bool = False) -> None:
+    if result.success:
+        return
+    if "Capability '" in result.content and " denied " in result.content:
+        raise HTTPException(status_code=403, detail=result.content)
+    if result.content.startswith("Rate limit exceeded"):
+        raise HTTPException(status_code=429, detail=result.content)
+    raise HTTPException(status_code=404 if not_found else 400, detail=result.content)
+
+
 @agents_router.get("")
 async def list_agents(request: Request):
     """List available agent types and running agents."""
+    try:
+        from openjarvis.tools.agent_tools import AgentListTool
+
+        # Registry names and live agent metadata are administrative state,
+        # just like spawn/send/kill.  Authorize before reading either source
+        # so default-deny and rate-limit policies cannot be bypassed by GET.
+        result = _execute_agent_admin_tool(request, AgentListTool(), {})
+        _raise_agent_tool_failure(result)
+    except ImportError:
+        raise HTTPException(status_code=501, detail="Agent tools not available")
+
     registered = []
     try:
         import openjarvis.agents  # noqa: F401 — side-effect registration
@@ -116,9 +165,8 @@ async def create_agent(req: AgentCreateRequest, request: Request):
             params["tools"] = ",".join(req.tools)
         if req.agent_id:
             params["agent_id"] = req.agent_id
-        result = tool.execute(**params)
-        if not result.success:
-            raise HTTPException(status_code=400, detail=result.content)
+        result = _execute_agent_admin_tool(request, tool, params)
+        _raise_agent_tool_failure(result)
         return {
             "status": "created",
             "content": result.content,
@@ -135,9 +183,8 @@ async def kill_agent(agent_id: str, request: Request):
         from openjarvis.tools.agent_tools import AgentKillTool
 
         tool = AgentKillTool()
-        result = tool.execute(agent_id=agent_id)
-        if not result.success:
-            raise HTTPException(status_code=404, detail=result.content)
+        result = _execute_agent_admin_tool(request, tool, {"agent_id": agent_id})
+        _raise_agent_tool_failure(result, not_found=True)
         return {"status": "stopped", "agent_id": agent_id}
     except ImportError:
         raise HTTPException(status_code=501, detail="Agent tools not available")
@@ -150,9 +197,12 @@ async def message_agent(agent_id: str, req: AgentMessageRequest, request: Reques
         from openjarvis.tools.agent_tools import AgentSendTool
 
         tool = AgentSendTool()
-        result = tool.execute(agent_id=agent_id, message=req.message)
-        if not result.success:
-            raise HTTPException(status_code=404, detail=result.content)
+        result = _execute_agent_admin_tool(
+            request,
+            tool,
+            {"agent_id": agent_id, "message": req.message},
+        )
+        _raise_agent_tool_failure(result, not_found=True)
         return {"status": "sent", "content": result.content}
     except ImportError:
         raise HTTPException(status_code=501, detail="Agent tools not available")
@@ -246,7 +296,7 @@ def memory_wrap_cancel(req: MemoryWrapCancelRequest, request: Request):
 
 
 @memory_router.post("/store")
-async def memory_store(req: MemoryStoreRequest, request: Request):
+def memory_store(req: MemoryStoreRequest, request: Request):
     """Store content in memory."""
     backend = _get_memory_backend(request)
     if backend is None:
@@ -261,7 +311,7 @@ async def memory_store(req: MemoryStoreRequest, request: Request):
 
 
 @memory_router.post("/search")
-async def memory_search(req: MemorySearchRequest, request: Request):
+def memory_search(req: MemorySearchRequest, request: Request):
     """Search memory for relevant content."""
     backend = _get_memory_backend(request)
     if backend is None:
@@ -282,7 +332,7 @@ async def memory_search(req: MemorySearchRequest, request: Request):
 
 
 @memory_router.get("/stats")
-async def memory_stats(request: Request):
+def memory_stats(request: Request):
     """Get memory backend statistics."""
     backend = _get_memory_backend(request)
     if backend is None:
@@ -346,7 +396,7 @@ async def memory_config(request: Request):
 
 
 @memory_router.post("/index")
-async def memory_index(req: MemoryIndexRequest, request: Request):
+def memory_index(req: MemoryIndexRequest, request: Request):
     """Index files from a path into memory."""
     try:
         import os
@@ -715,6 +765,40 @@ async def prometheus_metrics(request: Request):
 # ---- WebSocket streaming routes ----
 
 websocket_router = APIRouter(tags=["websocket"])
+_SYNC_STREAM_END = object()
+
+
+async def _next_sync_stream(iterator: Any) -> Any:
+    """Fetch one sync-stream item without blocking or racing cancellation."""
+    next_task = asyncio.create_task(asyncio.to_thread(next, iterator, _SYNC_STREAM_END))
+    try:
+        return await asyncio.shield(next_task)
+    except asyncio.CancelledError:
+        # ``to_thread`` cannot stop a running ``next()``. Wait for it before
+        # allowing the iterator to be closed so cancellation cannot race a
+        # generator that is still executing in the worker thread.
+        try:
+            await next_task
+        except Exception:
+            pass
+        raise
+
+
+async def _iterate_sync_stream(iterator: Any):
+    """Adapt a blocking iterator to an async generator, closing it safely."""
+    try:
+        while True:
+            item = await _next_sync_stream(iterator)
+            if item is _SYNC_STREAM_END:
+                return
+            yield item
+    finally:
+        close = getattr(iterator, "close", None)
+        if callable(close):
+            try:
+                await asyncio.to_thread(close)
+            except Exception as exc:
+                logger.warning("Failed to close synchronous engine stream: %s", exc)
 
 
 def _record_ws_trace(
@@ -821,9 +905,9 @@ async def websocket_chat_stream(websocket: WebSocket):
                                     {"type": "chunk", "content": token},
                                 )
                         else:
-                            # Sync generator — iterate in a thread to avoid
-                            # blocking the event loop
-                            for token in gen:
+                            # Each ``next()`` can perform a blocking upstream
+                            # read, so offload iteration one item at a time.
+                            async for token in _iterate_sync_stream(iter(gen)):
                                 full_content += token
                                 await websocket.send_json(
                                     {"type": "chunk", "content": token},
@@ -1032,6 +1116,139 @@ async def speech_health(request: Request):
         "available": available,
         "backend": backend.backend_id,
         **({"reason": reason} if reason else {}),
+    }
+
+
+# Synthesis is CPU-bound and runs in a worker thread; cap the input so one
+# request cannot occupy that thread for minutes.
+_MAX_TTS_CHARS = 5000
+
+
+async def _resolve_tts_backend(request: Request):
+    """Return a healthy TTS backend, resolved once and cached on app state.
+
+    Backends load models on construction, so this stays lazy: a server whose
+    users never ask for audio never pays for it.
+    """
+    app = request.app
+    if getattr(app.state, "tts_resolved", False):
+        return getattr(app.state, "tts_backend", None)
+
+    # The first health probe can load Kokoro's model. A shared task keeps that
+    # work off the event loop and coalesces concurrent probes, including when
+    # the backend is unavailable. A later request may retry that failure.
+    task = getattr(app.state, "tts_resolution_task", None)
+    if task is None:
+
+        def discover():
+            from openjarvis.speech._tts_discovery import (
+                get_tts_backend,
+                voice_preferences,
+            )
+
+            config = getattr(app.state, "config", None)
+            if config is None:
+                from openjarvis.core.config import load_config
+
+                config = load_config()
+
+            preferred, _, _ = voice_preferences(config)
+            return get_tts_backend(preferred)
+
+        task = asyncio.create_task(asyncio.to_thread(discover))
+        app.state.tts_resolution_task = task
+
+    try:
+        backend = await asyncio.shield(task)
+    finally:
+        if task.done() and getattr(app.state, "tts_resolution_task", None) is task:
+            app.state.tts_resolution_task = None
+
+    if backend is not None:
+        app.state.tts_backend = backend
+        app.state.tts_resolved = True
+    return backend
+
+
+def _tts_voice_and_speed(request: Request, backend) -> tuple[str, float]:
+    """Resolve the voice ID and speed to use with *backend*.
+
+    Voice IDs are not portable between backends, so a configured ``voice_id``
+    applies only when the resolved backend is the configured one; otherwise the
+    fallback backend's own default is used.
+    """
+    from openjarvis.speech._tts_discovery import default_voice_for, voice_preferences
+
+    config = getattr(request.app.state, "config", None)
+    if config is None:
+        return "", 1.0
+
+    preferred, voice_id, speed = voice_preferences(config)
+    active = getattr(backend, "backend_id", "")
+    if active and active != preferred:
+        voice_id = default_voice_for(active)
+    return voice_id, speed
+
+
+@speech_router.post("/synthesize")
+async def synthesize_speech(request: Request, body: SpeechSynthesizeRequest):
+    """Synthesize text to speech and return the audio as WAV."""
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Missing 'text'")
+    if len(text) > _MAX_TTS_CHARS:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Text exceeds {_MAX_TTS_CHARS} characters",
+        )
+
+    backend = await _resolve_tts_backend(request)
+    if backend is None:
+        raise HTTPException(
+            status_code=501, detail="No text-to-speech backend available"
+        )
+
+    voice_id, speed = _tts_voice_and_speed(request, backend)
+    if body.voice_id:
+        voice_id = body.voice_id
+    if body.speed is not None:
+        speed = body.speed
+
+    try:
+        result = await asyncio.to_thread(
+            backend.synthesize,
+            text,
+            voice_id=voice_id,
+            speed=speed,
+            output_format="wav",
+        )
+    except Exception as exc:
+        logger.exception("Speech synthesis failed")
+        raise HTTPException(status_code=500, detail="Speech synthesis failed") from exc
+
+    return Response(
+        content=result.audio,
+        media_type="audio/wav",
+        headers={
+            "X-Voice-Id": result.voice_id or voice_id,
+            "X-Sample-Rate": str(result.sample_rate),
+        },
+    )
+
+
+@speech_router.get("/tts/health")
+async def tts_health(request: Request):
+    """Report whether voice output is available, and with which voice."""
+    backend = await _resolve_tts_backend(request)
+    if backend is None:
+        return {"available": False, "reason": "No text-to-speech backend available"}
+
+    voice_id, speed = _tts_voice_and_speed(request, backend)
+    return {
+        "available": True,
+        "backend": getattr(backend, "backend_id", ""),
+        "voice_id": voice_id,
+        "speed": speed,
     }
 
 
