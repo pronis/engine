@@ -64,3 +64,33 @@ def test_nothing_is_written_when_memory_is_off(config: JarvisConfig):
 def test_an_empty_fact_is_refused(config: JarvisConfig):
     assert RememberTool().execute(fact="  ").success is False
     assert not Path(config.memory.facts_path).exists()
+
+
+def test_a_turn_barred_from_memory_writes_nothing(config: JarvisConfig):
+    from openjarvis.memory.service import MEMORY_WRITES
+
+    token = MEMORY_WRITES.set(False)
+    try:
+        result = RememberTool().execute(fact="My test bicycle is teal.")
+    finally:
+        MEMORY_WRITES.reset(token)
+
+    assert not result.success
+    assert load_configured_facts(config) == []
+
+
+def test_the_tool_runner_carries_the_turn_context_to_its_worker(config: JarvisConfig):
+    from openjarvis.core.types import ToolCall
+    from openjarvis.memory.service import MEMORY_WRITES
+    from openjarvis.tools._stubs import ToolExecutor
+
+    token = MEMORY_WRITES.set(False)
+    try:
+        result = ToolExecutor([RememberTool()]).execute(
+            ToolCall(id="1", name="remember", arguments='{"fact": "x is y."}')
+        )
+    finally:
+        MEMORY_WRITES.reset(token)
+
+    assert "may not write" in result.content
+    assert load_configured_facts(config) == []

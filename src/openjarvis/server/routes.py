@@ -167,8 +167,17 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         and (not request_body.stream or bool(getattr(agent, "_tools", None)))
     )
 
-    # Inject memory context into messages before dispatching
     config = getattr(request.app.state, "config", None)
+    # Set for this request's task; asyncio.to_thread and the tool runner carry
+    # it to the agent and its tools.
+    security = getattr(config, "security", None)
+    writers = getattr(security, "memory_write_principals", None)
+    if writers:
+        from openjarvis.memory.service import MEMORY_WRITES
+
+        MEMORY_WRITES.set(getattr(request.state, "principal", None) in writers)
+
+    # Inject memory context into messages before dispatching
     memory_backend = getattr(request.app.state, "memory_backend", None)
     if (
         config is not None
@@ -391,6 +400,10 @@ def _record_completed_exchange(
 ) -> None:
     """Publish or submit a completed exchange without blocking a reply."""
     if not user_text:
+        return
+    from openjarvis.memory.service import MEMORY_WRITES
+
+    if not MEMORY_WRITES.get():
         return
     try:
         if bus is not None:

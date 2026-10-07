@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import atexit
 import concurrent.futures
+import contextvars
+import functools
 import json
 import logging
 import queue
@@ -514,7 +516,11 @@ class ToolExecutor:
         # Execute with timeout
         timeout = tool.spec.timeout_seconds or self._default_timeout
         t0 = time.time()
-        future = _TOOL_RUNNER.submit(tool.execute, **params)
+        # The workers are shared threads; carry this turn's context variables
+        # (e.g. whether it may write memory) into the one that runs the tool.
+        future = _TOOL_RUNNER.submit(
+            functools.partial(contextvars.copy_context().run, tool.execute), **params
+        )
         try:
             if future is None:
                 result = ToolResult(

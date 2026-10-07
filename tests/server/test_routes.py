@@ -217,6 +217,37 @@ class TestMemoryServiceWiring:
         assert events[0].data["user_text"] == "stream event"
         assert events[0].data["assistant_text"] == "Hello world"
 
+    @pytest.mark.parametrize("stream", [False, True])
+    def test_only_named_principals_feed_memory(self, stream):
+        engine = _make_engine(content="reply")
+        spy = _SpyMemoryService()
+        config = _test_config()
+        config.security.memory_write_principals = ["gateway"]
+        app = create_app(
+            engine,
+            "test-model",
+            memory_service=spy,
+            config=config,
+            tokens={"gateway": "owner-secret", "evals": "test-secret"},
+        )
+        client = TestClient(app)
+
+        def chat(secret: str, text: str) -> None:
+            resp = client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": f"Bearer {secret}"},
+                json={
+                    "model": "test-model",
+                    "messages": [{"role": "user", "content": text}],
+                    "stream": stream,
+                },
+            )
+            assert resp.status_code == 200
+
+        chat("test-secret", "smoke test question")
+        chat("owner-secret", "my bike is teal")
+        assert [user for user, _ in spy.submissions] == ["my bike is teal"]
+
     def test_no_memory_service_is_noop(self):
         engine = _make_engine()
         app = create_app(

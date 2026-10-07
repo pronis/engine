@@ -12,7 +12,7 @@ from typing import Any
 from openjarvis.core.config import load_config
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.memory.service import MemoryService, _build_scanner
+from openjarvis.memory.service import MEMORY_WRITES, MemoryService, _build_scanner
 from openjarvis.memory.store import TRUST_AUTO, TRUST_UNTRUSTED, create_fact_store
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
@@ -51,6 +51,11 @@ class RememberTool(BaseTool):
         fact = str(params.get("fact", "") or "").strip()
         if not fact:
             return self._result(False, "Nothing to remember: the fact is empty.")
+        if not MEMORY_WRITES.get():
+            return self._result(
+                False,
+                "Not saved: this conversation's sender may not write long-term memory.",
+            )
         memory = load_config().memory
         if not memory.enabled:
             return self._result(
