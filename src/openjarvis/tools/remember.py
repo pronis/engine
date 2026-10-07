@@ -29,8 +29,10 @@ class RememberTool(BaseTool):
             name="remember",
             description=(
                 "Save a fact to long-term memory so it is known in later "
-                "conversations. Use it when the user asks you to remember "
-                "something. Write the fact as one short, self-contained sentence."
+                "conversations. Call this whenever the user asks you to remember, "
+                "note or keep something: replying that you will remember does not "
+                "save anything, only this call does. Write the fact as one short, "
+                "self-contained sentence."
             ),
             parameters={
                 "type": "object",
