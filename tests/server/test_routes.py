@@ -1553,6 +1553,21 @@ class TestHealthEndpoint:
         assert resp.status_code == 503
 
 
+class TestLivenessEndpoint:
+    """/livez answers for the process alone: a supervisor's start gate must not
+    reach the engine, whose first connection can load a model."""
+
+    def test_answers_without_touching_the_engine(self):
+        engine = _make_engine()
+        engine.health.return_value = False
+        client = TestClient(create_app(engine, "test-model", config=_test_config()))
+        resp = client.get("/livez")
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "ok"
+        engine.health.assert_not_called()
+        engine.list_models.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # App creation tests
 # ---------------------------------------------------------------------------
