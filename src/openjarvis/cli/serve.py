@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
+import time
 
 import click
 from rich.console import Console
 
 from openjarvis.cli._banner import print_banner
-from openjarvis.core.config import load_config
+from openjarvis.core.config import JarvisConfig, load_config
 from openjarvis.core.credentials import inject_credentials
 from openjarvis.core.events import EventBus
 from openjarvis.core.paths import get_config_dir
@@ -59,6 +61,29 @@ def _unique_model_ids(model_ids: list[str]) -> list[str]:
             seen.add(model_id)
             unique.append(model_id)
     return unique
+
+
+# A pinned engine may still be loading when the server starts: a socket-activated
+# llama-server holds the first connection through a cold model load (~20 s), longer
+# than the engine's own 2 s health probe. Only a pinned engine is waited for; without
+# -e the caller is choosing whatever answers now. OPENJARVIS_ENGINE_WAIT_S overrides.
+PINNED_ENGINE_WAIT_S = 60.0
+
+
+def _resolve_engine(
+    config: JarvisConfig,
+    engine_key: str | None,
+    model: str | None,
+    wait_s: float | None = None,
+):
+    if wait_s is None:
+        wait_s = float(os.environ.get("OPENJARVIS_ENGINE_WAIT_S", PINNED_ENGINE_WAIT_S))
+    deadline = time.monotonic() + wait_s
+    resolved = get_engine(config, engine_key, model=model)
+    while resolved is None and engine_key and time.monotonic() < deadline:
+        time.sleep(1.0)
+        resolved = get_engine(config, engine_key, model=model)
+    return resolved
 
 
 def _safe_list_models(engine: object) -> list[str]:
@@ -191,7 +216,7 @@ def serve(
     selection_model = (
         model_name or config.server.model or config.intelligence.default_model or None
     )
-    resolved = get_engine(config, engine_key, model=selection_model)
+    resolved = _resolve_engine(config, engine_key, selection_model)
     if resolved is None:
         console.print(
             "[red bold]No inference engine available.[/red bold]\n\n"
