@@ -1418,6 +1418,13 @@ async def server_info(request: Request):
     }
 
 
+@router.get("/livez")
+async def livez():
+    """Process liveness only: never touches the engine, so probing it cannot
+    wake a model that loads on its first connection."""
+    return {"status": "ok"}
+
+
 @router.get("/health")
 async def health(request: Request):
     """Health check endpoint."""
