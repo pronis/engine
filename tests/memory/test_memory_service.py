@@ -162,7 +162,7 @@ def test_long_unicode_injection_cannot_kill_memory_worker(tmp_path):
         assert svc._thread is not None and svc._thread.is_alive()
 
         assert svc.submit("I like tea", "noted") is True
-        assert _wait_until(lambda: ("I like tea", "noted") in extractor.calls)
+        assert _wait_until(lambda: ("I like tea", "") in extractor.calls)
         assert svc._thread.is_alive()
     finally:
         svc.stop()
@@ -254,6 +254,15 @@ def test_legacy_third_party_store_api_remains_supported():
     assert [fact.text for fact in store.list()] == ["User likes tea"]
 
 
+def test_only_the_user_message_is_extracted(tmp_path):
+    extractor = FakeExtractor(["User likes tea"])
+    svc = _service(tmp_path, extractor)
+
+    svc._process(("I like tea", "Your Wi-Fi is called OfficeNet."))
+
+    assert extractor.calls == [("I like tea", "")]
+
+
 def test_submit_extracts_and_stores(tmp_path):
     extractor = FakeExtractor(["User likes hiking"])
     svc = _service(tmp_path, extractor)
@@ -280,7 +289,7 @@ def test_completed_exchange_event_extracts_and_stores(tmp_path):
             source="test",
         )
         assert _wait_until(lambda: svc.fact_count() == 1)
-        assert extractor.calls == [("I like jazz", "Noted.")]
+        assert extractor.calls == [("I like jazz", "")]
     finally:
         svc.stop()
 

@@ -15,6 +15,7 @@ The service is started and stopped as part of the OpenJarvis lifecycle (see
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import queue
 import threading
@@ -37,6 +38,11 @@ _BLOCKING_THREAT_LEVELS = frozenset({"high", "critical"})
 
 # Sentinel pushed onto the queue to wake the worker for shutdown.
 _STOP = object()
+
+# Whether the turn being served may write long-term memory. The chat route sets
+# it from ``security.memory_write_principals``; paths with no caller to judge
+# (the CLI REPL, channels) leave the default.
+MEMORY_WRITES = contextvars.ContextVar("memory_writes", default=True)
 
 
 class MemoryService:
@@ -210,15 +216,18 @@ class MemoryService:
         return name in _BLOCKING_THREAT_LEVELS
 
     def _process(self, job: Any) -> None:
-        user_text, assistant_text = job
+        # Only the user's own words are extracted: the reply can hold the
+        # model's inventions or a document it quoted, and either would become
+        # a standing prompt line.
+        user_text, _assistant_text = job
         # Scan BEFORE extraction so an overt injection attempt never reaches the
         # extraction model or the store at all.
-        if self._blocks_exchange(self._scan(f"{user_text}\n{assistant_text}")):
+        if self._blocks_exchange(self._scan(user_text)):
             # info, not debug: a silently-dropped exchange must be distinguishable
             # from "nothing to extract" in the logs.
             logger.info("Memory extraction skipped: injection detected in exchange")
             return
-        facts = self._extractor.extract(user_text, assistant_text)
+        facts = self._extractor.extract(user_text)
         if not facts:
             return
         # Provenance is per fact, not per exchange: a fact whose own text trips

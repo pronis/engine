@@ -1590,6 +1590,11 @@ class SecurityConfig:
     # closes a session on that store without opening it a second time, which
     # unlinks the server's WAL. Only a principal named here may call them.
     memory_wrap_principals: list[str] = field(default_factory=list)
+    # Empty = upstream: every chat may feed long-term memory. Named, a chat
+    # request writes facts (the automatic extractor and the ``remember`` tool)
+    # only when its principal is listed, so a smoke test or an eval run under
+    # its own token never becomes a standing prompt line.
+    memory_write_principals: list[str] = field(default_factory=list)
     # Off = upstream: with no [server.auth] api_key configured the server
     # attaches no auth middleware at all, so every /v1/*, /api/* and /metrics
     # route is open to any process that can reach the port — loopback included,
