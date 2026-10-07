@@ -7,10 +7,16 @@ import { VitePWA } from 'vite-plugin-pwa';
 // VITE_SUPABASE_ANON_KEY is intentionally NOT required here: a missing key
 // disables the savings leaderboard at runtime (see src/lib/supabase.ts) rather
 // than failing the build, so the package/app stays publishable without it.
+// jarvis gui sets the proxy target without exposing an absolute API URL to the
+// browser, so requests stay on Vite's origin even on a custom frontend port.
+const apiTarget = process.env.OPENJARVIS_VITE_PROXY_TARGET
+  || process.env.VITE_API_URL
+  || 'http://localhost:8000';
+
 export default defineConfig({
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   plugins: [
@@ -39,14 +45,20 @@ export default defineConfig({
   build: {
     outDir: '../src/openjarvis/server/static',
     emptyOutDir: true,
-    minify: 'esbuild',
-    rollupOptions: {
+    // Preserve the Vite 6 browser baseline for existing desktop webviews.
+    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
+    rolldownOptions: {
       output: {
-        manualChunks: {
-          react: ['react', 'react-dom'],
-          markdown: ['react-markdown', 'rehype-highlight', 'remark-gfm'],
-          charts: ['recharts'],
-          router: ['react-router'],
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules[\\/](react|react-dom)[\\/]/ },
+            {
+              name: 'markdown',
+              test: /node_modules[\\/](react-markdown|rehype-highlight|remark-gfm)[\\/]/,
+            },
+            { name: 'charts', test: /node_modules[\\/]recharts[\\/]/ },
+            { name: 'router', test: /node_modules[\\/]react-router[\\/]/ },
+          ],
         },
       },
     },
@@ -59,12 +71,12 @@ export default defineConfig({
       // opens — no error, no close event, just silence — and every live agent
       // view sits empty in dev while working in a production build.
       '/v1': {
-        target: process.env.VITE_API_URL || 'http://localhost:8000',
+        target: apiTarget,
         changeOrigin: true,
         ws: true,
       },
-      '/health': process.env.VITE_API_URL || 'http://localhost:8000',
-      '/api': process.env.VITE_API_URL || 'http://localhost:8000',
+      '/health': apiTarget,
+      '/api': apiTarget,
     },
   },
 });

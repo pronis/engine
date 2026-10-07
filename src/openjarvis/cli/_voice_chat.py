@@ -7,7 +7,24 @@ from typing import Any, Optional
 from rich.markup import escape
 
 VOICE_EXIT = object()
-_TTS_BACKEND_ORDER = ("kokoro", "openai_tts", "cartesia")
+
+# Backend selection is shared with the API server and lives in
+# openjarvis.speech._tts_discovery. Importing that at module level would pull
+# the whole speech stack -- numpy included -- into every `jarvis` invocation,
+# which tests/cli/test_cli.py guards against, so these aliases resolve lazily.
+_LAZY_TTS_NAMES = {
+    "_TTS_BACKEND_ORDER": "TTS_BACKEND_ORDER",
+    "_BACKEND_DEFAULT_VOICE": "BACKEND_DEFAULT_VOICE",
+}
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_TTS_NAMES.get(name)
+    if target is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from openjarvis.speech import _tts_discovery
+
+    return getattr(_tts_discovery, target)
 
 
 def _terminal_safe_text(value: object) -> str:
@@ -27,6 +44,8 @@ class VoiceSession:
         self._stt_backend: Any = None
         self._tts_backend: Any = None
         self._tts_attempted: set[str] = set()
+        self._voice_prefs: tuple[str, str, float] | None = None
+        self._voice_warned: set[str] = set()
 
     def get_stt_backend(self) -> Any:
         """Resolve and health-check STT once, then reuse the loaded backend."""
@@ -44,25 +63,46 @@ class VoiceSession:
         if self._tts_backend is not None:
             return self._tts_backend
 
-        # Import triggers built-in backend registration only when voice output
-        # is actually requested.
-        import openjarvis.speech  # noqa: F401
-        from openjarvis.core.registry import TTSRegistry
+        from openjarvis.speech._tts_discovery import get_tts_backend
 
-        for key in _TTS_BACKEND_ORDER:
-            if key in self._tts_attempted:
-                continue
-            self._tts_attempted.add(key)
-            if not TTSRegistry.contains(key):
-                continue
-            try:
-                candidate = TTSRegistry.get(key)()
-                if candidate.health():
-                    self._tts_backend = candidate
-                    return candidate
-            except Exception:
-                continue
-        return None
+        preferred, _, _ = self.get_voice_preferences()
+        self._tts_backend = get_tts_backend(preferred, attempted=self._tts_attempted)
+        return self._tts_backend
+
+    def get_voice_preferences(self) -> tuple[str, str, float]:
+        """Resolve configured (tts_backend, voice_id, speed), cached per session."""
+        if self._voice_prefs is None:
+            from openjarvis.core.config import load_config
+            from openjarvis.speech._tts_discovery import voice_preferences
+
+            config = self._config if self._config is not None else load_config()
+            self._voice_prefs = voice_preferences(config)
+        return self._voice_prefs
+
+    def voice_for_backend(self, backend: Any, console: Any = None) -> tuple[str, float]:
+        """Return the voice ID valid for ``backend``, plus the configured speed.
+
+        Voice IDs are not portable across backends, so the configured
+        ``speech.voice_id`` is honored only when ``backend`` is the configured
+        ``speech.tts_backend``. Otherwise the fallback backend's own default is
+        used and the substitution is reported once per session.
+        """
+        want_backend, voice_id, speed = self.get_voice_preferences()
+        active = getattr(backend, "backend_id", "") or ""
+        if active == want_backend:
+            return voice_id, speed
+
+        from openjarvis.speech._tts_discovery import default_voice_for
+
+        substitute = default_voice_for(active)
+        if console is not None and active not in self._voice_warned:
+            self._voice_warned.add(active)
+            console.print(
+                f"[dim yellow]Voice: {want_backend!r} unavailable — using "
+                f"{active!r} with its default voice "
+                f"({substitute or 'backend default'}).[/dim yellow]"
+            )
+        return substitute, speed
 
     def discard_tts_backend(self) -> None:
         """Forget a backend that failed synthesis and allow the next fallback."""
@@ -129,13 +169,31 @@ def speak(text: str, console: Any, session: VoiceSession | None = None) -> None:
     from openjarvis.speech.voice_io import play_wav
 
     active_session = session or VoiceSession()
+
+    # Resolved before the loop: a bad config value must surface as a config
+    # error, not be swallowed by the per-backend fallback handler below.
+    try:
+        active_session.get_voice_preferences()
+    except Exception as exc:
+        console.print(f"[red]Invalid speech config: {_terminal_safe_text(exc)}[/red]")
+        return
+
     while (backend := active_session.get_tts_backend()) is not None:
         try:
-            result = backend.synthesize(text, output_format="wav")
+            voice_id, speed = active_session.voice_for_backend(backend, console)
+            synth_kwargs: dict[str, Any] = {"output_format": "wav", "speed": speed}
+            if voice_id:
+                synth_kwargs["voice_id"] = voice_id
+            result = backend.synthesize(text, **synth_kwargs)
             if result.audio:
                 play_wav(result.audio, sample_rate=result.sample_rate)
             return
-        except Exception:
+        except Exception as exc:
+            console.print(
+                f"[dim yellow]Voice backend "
+                f"{getattr(backend, 'backend_id', '?')!r} failed: "
+                f"{_terminal_safe_text(exc)}[/dim yellow]"
+            )
             active_session.discard_tts_backend()
 
     console.print(

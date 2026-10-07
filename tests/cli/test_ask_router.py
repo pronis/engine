@@ -5,9 +5,11 @@ from __future__ import annotations
 import importlib
 from unittest import mock
 
+import pytest
 from click.testing import CliRunner
 
 from openjarvis.cli import cli
+from openjarvis.core.config import JarvisConfig
 
 _ask_mod = importlib.import_module("openjarvis.cli.ask")
 
@@ -103,6 +105,7 @@ class TestAskModelResolution:
             mock.patch.object(
                 _ask_mod,
                 "load_config",
+                return_value=JarvisConfig(),
             ) as mock_config,
         ):
             cfg = mock_config.return_value
@@ -115,8 +118,9 @@ class TestAskModelResolution:
             cfg.agent.default_agent = ""
             cfg.security.audit_log_path = str(audit_db)
             result = CliRunner().invoke(cli, ["ask", "Hello"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         assert audit_db.exists()
+        assert engine.generate.call_args.kwargs["model"] == "test-model"
 
     def test_fallback_to_fallback_model(self, tmp_path) -> None:
         """When default_model is empty and no engine models, uses fallback_model."""
@@ -138,6 +142,7 @@ class TestAskModelResolution:
             mock.patch.object(
                 _ask_mod,
                 "load_config",
+                return_value=JarvisConfig(),
             ) as mock_config,
         ):
             cfg = mock_config.return_value
@@ -150,5 +155,202 @@ class TestAskModelResolution:
             cfg.agent.default_agent = ""
             cfg.security.audit_log_path = str(audit_db)
             result = CliRunner().invoke(cli, ["ask", "Hello"])
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         assert audit_db.exists()
+        assert engine.generate.call_args.kwargs["model"] == "fallback-model"
+
+    def test_router_selects_code_model_for_code_query(self) -> None:
+        """When routing is enabled, a code query routes to coder model."""
+        engine = _mock_engine()
+        patches = _patch_engine(engine)
+        models = ["llama3.2:3b", "qwen2.5-coder:7b"]
+        with (
+            patches[0],
+            patches[1],
+            mock.patch.object(
+                _ask_mod,
+                "discover_models",
+                return_value={"mock": models},
+            ),
+            patches[3],
+            patches[4],
+            patches[5],
+            mock.patch.object(
+                _ask_mod,
+                "load_config",
+                return_value=JarvisConfig(),
+            ) as mock_config,
+        ):
+            cfg = mock_config.return_value
+            cfg.telemetry.enabled = False
+            cfg.learning.enabled = True
+            cfg.learning.routing.policy = "heuristic"
+            cfg.intelligence.default_model = "llama3.2:3b"
+            cfg.agent.default_agent = ""
+            result = CliRunner().invoke(
+                cli,
+                ["ask", "Write a Python function to parse JSON: def parse(): pass"],
+            )
+        assert result.exit_code == 0, result.output
+        assert engine.generate.call_args.kwargs["model"] == "qwen2.5-coder:7b"
+
+    @pytest.mark.parametrize("unavailable_setting", ["default", "fallback"])
+    def test_router_excludes_models_missing_from_active_engine(
+        self, unavailable_setting: str
+    ) -> None:
+        """Routing must not choose a configured model absent from this engine."""
+        engine = _mock_engine()
+        patches = _patch_engine(engine)
+        available_model = "llama3.2:3b"
+        unavailable_model = "qwen2.5-coder:7b"
+        with (
+            patches[0],
+            patches[1],
+            mock.patch.object(
+                _ask_mod,
+                "discover_models",
+                return_value={"mock": [available_model]},
+            ),
+            patches[3],
+            patches[4],
+            patches[5],
+            mock.patch.object(
+                _ask_mod,
+                "load_config",
+                return_value=JarvisConfig(),
+            ) as mock_config,
+        ):
+            cfg = mock_config.return_value
+            cfg.telemetry.enabled = False
+            cfg.learning.enabled = True
+            cfg.learning.routing.policy = "heuristic"
+            cfg.intelligence.default_model = (
+                unavailable_model
+                if unavailable_setting == "default"
+                else available_model
+            )
+            cfg.intelligence.fallback_model = (
+                unavailable_model
+                if unavailable_setting == "fallback"
+                else available_model
+            )
+            cfg.agent.default_agent = ""
+            result = CliRunner().invoke(
+                cli,
+                ["ask", "Write a Python function to parse JSON: def parse(): pass"],
+            )
+        assert result.exit_code == 0, result.output
+        assert engine.generate.call_args.kwargs["model"] == available_model
+
+    def test_router_selects_small_model_for_simple_query(self) -> None:
+        """When routing is enabled, a low complexity query routes to smallest model."""
+        from openjarvis.intelligence.model_catalog import register_builtin_models
+
+        register_builtin_models()
+        engine = _mock_engine()
+        patches = _patch_engine(engine)
+        models = ["llama3.2:3b", "qwen2.5-coder:7b"]
+        with (
+            patches[0],
+            patches[1],
+            mock.patch.object(
+                _ask_mod,
+                "discover_models",
+                return_value={"mock": models},
+            ),
+            patches[3],
+            patches[4],
+            patches[5],
+            mock.patch.object(
+                _ask_mod,
+                "load_config",
+                return_value=JarvisConfig(),
+            ) as mock_config,
+        ):
+            cfg = mock_config.return_value
+            cfg.telemetry.enabled = False
+            cfg.learning.enabled = True
+            cfg.learning.routing.policy = "heuristic"
+            cfg.intelligence.default_model = "qwen2.5-coder:7b"
+            cfg.agent.default_agent = ""
+            result = CliRunner().invoke(cli, ["ask", "hi"])
+        assert result.exit_code == 0, result.output
+        assert engine.generate.call_args.kwargs["model"] == "llama3.2:3b"
+
+    def test_cli_route_flag_overrides_config(self) -> None:
+        """The --route flag enables router even when learning is disabled in config."""
+        engine = _mock_engine()
+        patches = _patch_engine(engine)
+        models = ["llama3.2:3b", "qwen2.5-coder:7b"]
+        with (
+            patches[0],
+            patches[1],
+            mock.patch.object(
+                _ask_mod,
+                "discover_models",
+                return_value={"mock": models},
+            ),
+            patches[3],
+            patches[4],
+            patches[5],
+            mock.patch.object(
+                _ask_mod,
+                "load_config",
+                return_value=JarvisConfig(),
+            ) as mock_config,
+        ):
+            cfg = mock_config.return_value
+            cfg.telemetry.enabled = False
+            cfg.learning.enabled = False
+            cfg.intelligence.default_model = "llama3.2:3b"
+            cfg.agent.default_agent = ""
+            result = CliRunner().invoke(
+                cli,
+                [
+                    "ask",
+                    "--route",
+                    "heuristic",
+                    "Write a Python function to parse JSON: def parse(): pass",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert engine.generate.call_args.kwargs["model"] == "qwen2.5-coder:7b"
+
+    def test_explicit_model_flag_bypasses_router(self) -> None:
+        """The -m flag overrides router policy completely."""
+        engine = _mock_engine()
+        patches = _patch_engine(engine)
+        models = ["llama3.2:3b", "qwen2.5-coder:7b"]
+        with (
+            patches[0],
+            patches[1],
+            mock.patch.object(
+                _ask_mod,
+                "discover_models",
+                return_value={"mock": models},
+            ),
+            patches[3],
+            patches[4],
+            patches[5],
+            mock.patch.object(
+                _ask_mod,
+                "load_config",
+                return_value=JarvisConfig(),
+            ) as mock_config,
+        ):
+            cfg = mock_config.return_value
+            cfg.telemetry.enabled = False
+            cfg.learning.enabled = True
+            cfg.learning.routing.policy = "heuristic"
+            cfg.agent.default_agent = ""
+            result = CliRunner().invoke(
+                cli,
+                [
+                    "ask",
+                    "-m",
+                    "forced-model",
+                    "Write a Python function: def parse(): pass",
+                ],
+            )
+        assert result.exit_code == 0, result.output
+        assert engine.generate.call_args.kwargs["model"] == "forced-model"

@@ -6,6 +6,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+from functools import wraps
 from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
@@ -22,10 +23,22 @@ _TOOL_EVENT_TYPES = {
     EventType.TOOL_CALL_START: SecurityEventType.TOOL_CALL,
     EventType.TOOL_CALL_END: SecurityEventType.TOOL_CALL,
     EventType.CAPABILITY_DENIED: SecurityEventType.TOOL_BLOCKED,
+    EventType.RATE_LIMITED: SecurityEventType.TOOL_BLOCKED,
     EventType.TAINT_VIOLATION: SecurityEventType.TOOL_BLOCKED,
     EventType.APPROVAL_REQUESTED: SecurityEventType.TOOL_APPROVAL,
     EventType.APPROVAL_RESOLVED: SecurityEventType.TOOL_APPROVAL,
 }
+
+
+def _db_locked(func):
+    """Serialize access to an audit connection shared by worker threads."""
+
+    @wraps(func)
+    def wrapped(self, *args, **kwargs):
+        with self._db_lock:
+            return func(self, *args, **kwargs)
+
+    return wrapped
 
 
 class AuditLogger:
@@ -49,13 +62,11 @@ class AuditLogger:
         from openjarvis.security.file_utils import secure_create
 
         secure_create(self._db_path)
-        # One connection shared by every thread — the orchestrator runs tool calls
-        # in a pool and each one publishes a tool event straight onto this bus — so
-        # every use of it is serialized here. Two threads inside the same sqlite3
-        # connection raise InterfaceError, and log()'s read-then-insert would
-        # otherwise interleave and fork the hash chain.
-        self._lock = threading.RLock()
-        self._conn = sqlite3.connect(str(self._db_path), check_same_thread=False)
+        self._db_lock = threading.RLock()
+        self._conn = sqlite3.connect(
+            str(self._db_path), check_same_thread=False, timeout=30.0
+        )
+        self._conn.execute("PRAGMA busy_timeout = 30000")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS security_events (
@@ -80,6 +91,7 @@ class AuditLogger:
             for event_type in _TOOL_EVENT_TYPES:
                 bus.subscribe(event_type, self._on_tool_event)
 
+    @_db_locked
     def _migrate_schema(self) -> None:
         """Add row_hash/prev_hash columns if missing (schema migration)."""
         columns = {
@@ -100,6 +112,7 @@ class AuditLogger:
 
     # -- public API ----------------------------------------------------------
 
+    @_db_locked
     def log(self, event: SecurityEvent) -> None:
         """Insert a security event into the audit log with Merkle hash chain."""
         findings_json = json.dumps(
@@ -116,11 +129,11 @@ class AuditLogger:
             ]
         )
 
-        # Compute hash chain. Reading the tail and appending to it is one
-        # critical section: two threads that both read the same tail write two
-        # rows claiming the same prev_hash, and verify_chain() then reports the
-        # second one as a broken link.
-        with self._lock:
+        # Serialize writers across both threads and independent connections.
+        # A deferred transaction would let two writers read the same tail
+        # before either insert commits, breaking the Merkle chain.
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
             prev_hash = self.tail_hash()
             hash_input = (
                 f"{prev_hash}|{event.timestamp}|{event.event_type.value}"
@@ -146,7 +159,11 @@ class AuditLogger:
                 ),
             )
             self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
 
+    @_db_locked
     def query(
         self,
         *,
@@ -172,8 +189,7 @@ class AuditLogger:
         sql += " ORDER BY timestamp DESC LIMIT ?"
         params.append(limit)
 
-        with self._lock:
-            rows = self._conn.execute(sql, params).fetchall()
+        rows = self._conn.execute(sql, params).fetchall()
         events: List[SecurityEvent] = []
         for row in rows:
             ts, etype, findings_json, preview, action = row
@@ -200,14 +216,15 @@ class AuditLogger:
             )
         return events
 
+    @_db_locked
     def tail_hash(self) -> str:
         """Return the hash of the last row in the chain, or empty string."""
-        with self._lock:
-            row = self._conn.execute(
-                "SELECT row_hash FROM security_events ORDER BY id DESC LIMIT 1"
-            ).fetchone()
+        row = self._conn.execute(
+            "SELECT row_hash FROM security_events ORDER BY id DESC LIMIT 1"
+        ).fetchone()
         return row[0] if row and row[0] else ""
 
+    @_db_locked
     def verify_chain(self) -> Tuple[bool, Optional[int]]:
         """Verify the Merkle hash chain integrity.
 
@@ -217,12 +234,11 @@ class AuditLogger:
             ``(True, None)`` if the chain is valid, or
             ``(False, row_id)`` where *row_id* is the first broken link.
         """
-        with self._lock:
-            rows = self._conn.execute(
-                "SELECT id, timestamp, event_type, findings_json,"
-                " content_preview, action_taken, row_hash, prev_hash"
-                " FROM security_events ORDER BY id"
-            ).fetchall()
+        rows = self._conn.execute(
+            "SELECT id, timestamp, event_type, findings_json,"
+            " content_preview, action_taken, row_hash, prev_hash"
+            " FROM security_events ORDER BY id"
+        ).fetchall()
 
         expected_prev = ""
         for row in rows:
@@ -242,16 +258,16 @@ class AuditLogger:
 
         return True, None
 
+    @_db_locked
     def count(self) -> int:
         """Return the total number of logged security events."""
-        with self._lock:
-            row = self._conn.execute("SELECT COUNT(*) FROM security_events").fetchone()
+        row = self._conn.execute("SELECT COUNT(*) FROM security_events").fetchone()
         return row[0] if row else 0
 
+    @_db_locked
     def close(self) -> None:
         """Close the SQLite connection."""
-        with self._lock:
-            self._conn.close()
+        self._conn.close()
 
     # -- EventBus handler ----------------------------------------------------
 
@@ -290,15 +306,22 @@ class AuditLogger:
         self.log(sec_event)
 
     def _on_tool_event(self, event: Event) -> None:
-        """Log tool-call, denial and approval events (no findings)."""
+        """Log tool-call, denial, rate-limit and approval events (no findings)."""
         data = event.data
-        subject = data.get("tool") or data.get("permission_key") or data.get("id")
-        outcome = (
-            data.get("status")
-            or data.get("violation")
-            or data.get("capability")
-            or event.event_type.value
-        )
+        if data.get("tool"):
+            agent = data.get("agent") or data.get("agent_id") or ""
+            subject = f"tool={data['tool']} agent={agent}"
+        else:
+            subject = data.get("permission_key") or data.get("id")
+        if event.event_type == EventType.TOOL_CALL_END:
+            outcome = "success" if data.get("success") else "failure"
+        else:
+            outcome = (
+                data.get("status")
+                or data.get("violation")
+                or data.get("capability")
+                or event.event_type.value
+            )
         self.log(
             SecurityEvent(
                 event_type=_TOOL_EVENT_TYPES[event.event_type],

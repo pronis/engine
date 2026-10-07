@@ -137,7 +137,8 @@ export interface SetupStatus {
   server_ready: boolean;
   model_ready: boolean;
   error: string | null;
-  source?: 'ollama' | 'custom'; // drives source-aware setup labels
+  source: 'unconfigured' | 'ollama' | 'custom';
+  requires_source: boolean;
 }
 
 export async function getSetupStatus(): Promise<SetupStatus | null> {
@@ -147,6 +148,28 @@ export async function getSetupStatus(): Promise<SetupStatus | null> {
     return await invoke<SetupStatus>('get_setup_status');
   } catch {
     return null;
+  }
+}
+
+/** Start desktop services after an inference source has been persisted. */
+export async function startBackend(): Promise<void> {
+  if (!isTauri()) throw new Error('The desktop backend is available in the desktop app only.');
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke<void>('start_backend');
+  } catch (e: any) {
+    throw new Error(e?.message ?? e ?? 'Failed to start the desktop backend');
+  }
+}
+
+/** Stop an in-flight setup and return the desktop to its inert source chooser. */
+export async function resetInferenceSource(): Promise<void> {
+  if (!isTauri()) throw new Error('Inference setup recovery is available in the desktop app only.');
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke<void>('reset_inference_source');
+  } catch (e: any) {
+    throw new Error(e?.message ?? e ?? 'Failed to reset inference setup');
   }
 }
 
@@ -279,7 +302,13 @@ export async function checkHealth(): Promise<boolean> {
       return false;
     }
   };
+  // In browser mode Vite serves the SPA on a different port than the API.
+  // Probe the configured API base first; the relative fallback supports
+  // production deployments where both are served from one origin.
+  const base = getBase().replace(/\/+$/, '');
+  if (base && await probe(`${base}/health`)) return true;
   if (await probe('/health')) return true;
+  if (base && await probe(`${base}/v1/connectors`)) return true;
   return probe('/v1/connectors');
 }
 
@@ -362,6 +391,43 @@ export async function transcribeAudio(audioBlob: Blob, filename = 'recording.web
     }
     throw new Error(detail || `Transcription failed: ${res.status}`);
   }
+  return res.json();
+}
+
+export interface TtsHealth {
+  available: boolean;
+  backend?: string;
+  voice_id?: string;
+  speed?: number;
+  reason?: string;
+}
+
+export async function synthesizeSpeech(
+  text: string,
+  opts: { voiceId?: string; speed?: number; signal?: AbortSignal } = {},
+): Promise<Blob> {
+  const res = await apiFetch(`/v1/speech/synthesize`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ text, voice_id: opts.voiceId, speed: opts.speed }),
+    signal: opts.signal,
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = typeof body.detail === 'string' ? body.detail : '';
+    } catch {
+      // Keep the status-only message below when the body is not JSON.
+    }
+    throw new Error(detail || `Speech synthesis failed: ${res.status}`);
+  }
+  return res.blob();
+}
+
+export async function fetchTtsHealth(): Promise<TtsHealth> {
+  const res = await apiFetch(`/v1/speech/tts/health`);
+  if (!res.ok) return { available: false };
   return res.json();
 }
 
@@ -1029,8 +1095,16 @@ async function memoryErrorDetail(res: Response, fallback: string): Promise<strin
 }
 
 export async function getMemoryStats(): Promise<MemoryStats> {
-  const res = await apiFetch(`/v1/memory/stats`);
-  if (!res.ok) throw new Error('Failed to fetch memory stats');
+  let res: Response;
+  try {
+    res = await apiFetch(`/v1/memory/stats`);
+  } catch {
+    throw new Error('Could not reach the OpenJarvis API. Check the server status and API URL, then retry.');
+  }
+  if (!res.ok) {
+    const detail = await memoryErrorDetail(res, 'Memory status request failed');
+    throw new Error(`${detail} (HTTP ${res.status})`);
+  }
   return res.json();
 }
 
@@ -1128,6 +1202,7 @@ export async function getInferenceSource(): Promise<InferenceSource> {
 
 export async function setInferenceSource(
   src: InferenceSource & { apiKey?: string },
+  options: { pending?: boolean } = {},
 ): Promise<void> {
   if (!isTauri()) throw new Error('Inference source is configurable in the desktop app only.');
   try {
@@ -1138,6 +1213,7 @@ export async function setInferenceSource(
       host: src.host ?? null,
       engine: src.engine ?? null,
       apiKey: src.apiKey ?? null,
+      pending: options.pending ?? null,
     });
   } catch (e: any) {
     // Surface the backend's actionable error strings (e.g. "A server URL is
@@ -1145,3 +1221,8 @@ export async function setInferenceSource(
     throw new Error(e?.message ?? e ?? 'Failed to save inference source');
   }
 }
+
+/** Stage a first-run choice; Rust confirms it only after backend readiness. */
+export const stageInferenceSource = (
+  src: InferenceSource & { apiKey?: string },
+): Promise<void> => setInferenceSource(src, { pending: true });
