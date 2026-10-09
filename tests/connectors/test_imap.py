@@ -44,7 +44,7 @@ def _authenticated_client(uidvalidity: int = 777) -> MagicMock:
     return client
 
 
-def _sync_client(raw_email: bytes | None = None) -> MagicMock:
+def _sync_client(raw_email: bytes | None = None, flags: bytes = b"") -> MagicMock:
     client = _authenticated_client()
     raw_email = raw_email or _message()
 
@@ -52,8 +52,8 @@ def _sync_client(raw_email: bytes | None = None) -> MagicMock:
         if command == "SEARCH":
             return "OK", [b"41"]
         if command == "FETCH":
-            assert args == (b"41", "(RFC822)")
-            return "OK", [(b"41 (RFC822 {1})", raw_email)]
+            assert args == (b"41", "(FLAGS RFC822)")
+            return "OK", [(b"41 (FLAGS (" + flags + b") RFC822 {1})", raw_email)]
         raise AssertionError(f"Unexpected UID command: {command}")
 
     client.uid.side_effect = uid
@@ -375,7 +375,7 @@ def test_sync_uses_uids_and_generic_document_identity(tmp_path: Path) -> None:
         docs = list(conn.sync())
 
     assert client.uid.call_args_list[0].args == ("SEARCH", None, "ALL")
-    assert client.uid.call_args_list[1].args == ("FETCH", b"41", "(RFC822)")
+    assert client.uid.call_args_list[1].args == ("FETCH", b"41", "(FLAGS RFC822)")
     client.search.assert_not_called()
     client.fetch.assert_not_called()
     assert len(docs) == 1
@@ -466,7 +466,7 @@ def test_sync_reconnects_by_uid_on_dropped_connection() -> None:
 
     def second_uid(command: str, *args):
         assert command == "FETCH"
-        assert args == (b"41", "(RFC822)")
+        assert args == (b"41", "(FLAGS RFC822)")
         return "OK", [(b"41 (RFC822 {1})", _message())]
 
     second.uid.side_effect = second_uid
@@ -543,17 +543,17 @@ def test_server_rejects_private_custom_host_without_saving_credentials(
     assert not (tmp_path / "imap.json").exists()
 
 
-def _mailbox(sender: bytes) -> MagicMock:
+def _mailbox(sender: bytes, flags: bytes = b"") -> MagicMock:
     raw = _message(message_id=b"<" + sender + b">").replace(
         b"From: sender@test.com", b"From: " + sender
     )
-    return _sync_client(raw + b"\r\n")
+    return _sync_client(raw + b"\r\n", flags)
 
 
 def test_a_second_address_joins_others_and_both_sync(tmp_path: Path) -> None:
     path = str(tmp_path / "imap.json")
     clients = {
-        "imap.one.example": _mailbox(b"ada@one.example"),
+        "imap.one.example": _mailbox(b"ada@one.example", b"\\Answered \\Seen"),
         "imap.two.example": _mailbox(b"bob@two.example"),
     }
 
@@ -583,6 +583,7 @@ def test_a_second_address_joins_others_and_both_sync(tmp_path: Path) -> None:
         "ada@one.example",
         "bob@two.example",
     ]
+    assert [d.metadata["seen"] for d in docs] == [True, False]
     assert fresh.reached == {"me@one.example": True, "me@two.example": True}
 
 

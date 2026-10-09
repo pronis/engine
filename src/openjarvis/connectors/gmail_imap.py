@@ -468,7 +468,7 @@ class GmailIMAPConnector(BaseConnector):
             while index < len(ordered):
                 message_uid = ordered[index]
                 try:
-                    status, msg_data = imap.uid("FETCH", message_uid, "(RFC822)")
+                    status, msg_data = imap.uid("FETCH", message_uid, "(FLAGS RFC822)")
                     message_record = next(
                         (
                             item
@@ -483,6 +483,8 @@ class GmailIMAPConnector(BaseConnector):
                         index += 1
                         continue
                     raw = message_record[1]
+                    # INBOX is selected read-only, so this FETCH never sets \Seen.
+                    seen = b"\\Seen" in imaplib.ParseFlags(message_record[0])
                     msg = email_lib.message_from_bytes(raw)
                 except (IMAP4.abort, OSError) as exc:
                     if consecutive_reconnects >= max_reconnects:
@@ -557,6 +559,7 @@ class GmailIMAPConnector(BaseConnector):
                         "imap_uid": uid_text,
                         "imap_uidvalidity": uidvalidity,
                         "account": em,
+                        "seen": seen,
                         "headers": {
                             name: " ".join(_decode_header(msg.get(name)).split())
                             for name in _KEPT_HEADERS

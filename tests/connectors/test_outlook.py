@@ -90,4 +90,4 @@ def test_outlook_sync_source_is_outlook(tmp_path: Path) -> None:
     assert docs[0].doc_id.startswith("outlook:")
     assert docs[0].title == "Test Email"
     assert mock_imap.uid.call_args_list[0].args == ("SEARCH", None, "ALL")
-    assert mock_imap.uid.call_args_list[1].args == ("FETCH", b"1", "(RFC822)")
+    assert mock_imap.uid.call_args_list[1].args == ("FETCH", b"1", "(FLAGS RFC822)")
