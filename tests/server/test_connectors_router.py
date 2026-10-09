@@ -731,3 +731,43 @@ def test_connect_news_rss_requires_and_persists_feeds(app, tmp_path: Path) -> No
         ]
     finally:
         _instances.pop("news_rss", None)
+
+
+@pytest.mark.parametrize(
+    "principal, writers, allowed",
+    [
+        ("surface", ["cockpit"], False),
+        (None, ["cockpit"], False),
+        ("cockpit", ["cockpit"], True),
+        ("surface", [], True),
+    ],
+)
+def test_only_a_named_principal_changes_the_connectors(principal, writers, allowed):
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openjarvis.server.connectors_router import create_connectors_router
+
+    app = FastAPI()
+    app.include_router(create_connectors_router())
+    app.state.config = SimpleNamespace(
+        security=SimpleNamespace(connectors_write_principals=writers)
+    )
+
+    @app.middleware("http")
+    async def _principal(request, call_next):
+        if principal:
+            request.state.principal = principal
+        return await call_next(request)
+
+    client = TestClient(app)
+    for path, body in (
+        ("connect", {"token": "x"}),
+        ("disconnect", None),
+        ("sync", None),
+    ):
+        status = client.post(f"/v1/connectors/no-such/{path}", json=body).status_code
+        # Past the gate, an unknown connector is a 404; at it, a 403.
+        assert status == (404 if allowed else 403), (path, status)

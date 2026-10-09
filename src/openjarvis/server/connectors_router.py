@@ -41,6 +41,28 @@ def _taint_tracking() -> bool:
         return False
 
 
+def _require_writer(request: Request) -> None:
+    """``security.connectors_write_principals``: empty keeps upstream (every
+    caller may connect, disconnect and sync); named, only those principals may,
+    so an agent holding its own token cannot add or remove the owner's accounts.
+    """
+    from fastapi import HTTPException
+
+    config = getattr(request.app.state, "config", None)
+    writers = getattr(
+        getattr(config, "security", None), "connectors_write_principals", None
+    )
+    if not writers:
+        return
+    caller = getattr(request.state, "principal", None)
+    if caller not in writers:
+        raise HTTPException(
+            status_code=403,
+            detail=f"principal {caller!r} may not change the connectors; "
+            "[security] connectors_write_principals names who may",
+        )
+
+
 def _knowledge_sources(connector_id: str, connector: Any = None) -> tuple[str, ...]:
     """Return the KnowledgeStore source values owned by a connector."""
     if connector is not None and not isinstance(connector, type):
@@ -128,7 +150,7 @@ def create_connectors_router():
     this package.
     """
     try:
-        from fastapi import APIRouter, HTTPException
+        from fastapi import APIRouter, Depends, HTTPException
     except ImportError as exc:
         raise ImportError(
             "fastapi and pydantic are required for the connectors router"
@@ -140,6 +162,7 @@ def create_connectors_router():
     from openjarvis.core.registry import ConnectorRegistry
 
     router = APIRouter(prefix="/v1/connectors", tags=["connectors"])
+    writer = [Depends(_require_writer)]
 
     # ------------------------------------------------------------------
     # Helpers
@@ -518,7 +541,7 @@ def create_connectors_router():
             "oauth_setup": oauth_setup,
         }
 
-    @router.post("/{connector_id}/connect")
+    @router.post("/{connector_id}/connect", dependencies=writer)
     @_serialized_async
     async def connect_connector(connector_id: str, req: ConnectRequest):
         """Connect a connector using the supplied credentials."""
@@ -655,7 +678,7 @@ def create_connectors_router():
             "sync_status": sync_status,
         }
 
-    @router.post("/{connector_id}/disconnect")
+    @router.post("/{connector_id}/disconnect", dependencies=writer)
     @_serialized_async
     async def disconnect_connector(connector_id: str):
         """Disconnect a connector and clear its credentials."""
@@ -895,7 +918,7 @@ def create_connectors_router():
             )
         )
 
-    @router.post("/{connector_id}/sync")
+    @router.post("/{connector_id}/sync", dependencies=writer)
     @_serialized_sync
     def trigger_sync(connector_id: str) -> Dict[str, Any]:
         """Trigger a sync in the background and return immediately."""

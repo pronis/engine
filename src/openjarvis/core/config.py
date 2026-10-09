@@ -1594,6 +1594,9 @@ class SecurityConfig:
     # token holder reaches /v1/*, a coding agent's child included, so only a
     # principal named here may. Empty = nobody.
     mail_read_principals: list[str] = field(default_factory=list)
+    # POST /v1/connectors/{id}/connect|disconnect|sync add, remove or re-read the
+    # owner's accounts. Empty = upstream: every caller may. Named, only those.
+    connectors_write_principals: list[str] = field(default_factory=list)
     # Empty = upstream: every chat may feed long-term memory. Named, a chat
     # request writes facts (the automatic extractor and the ``remember`` tool)
     # only when its principal is listed, so a smoke test or an eval run under
