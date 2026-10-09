@@ -256,6 +256,10 @@ class ApprovalStore:
                 "permission_key": action.permission_key,
                 "tier": action.tier,
                 "expires_at": action.expires_at,
+                # The cockpit tab an outside agent asked from, never the
+                # arguments: this event also reaches the audit log and channels.
+                **({"terminal": action.payload["terminal"]}
+                   if "terminal" in action.payload else {}),
             },
         )
         return action

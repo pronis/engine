@@ -471,3 +471,36 @@ def test_always_on_an_agent_call_needs_a_writer_but_once_does_not(store):
     always = owner.post(f"/v1/approvals/{second}/approve", json={"always": True})
     assert always.status_code == 200
     assert store.get_permission("agent_tool_call:bash:network") is not None
+
+
+@pytest.mark.parametrize("route", ["/v1/policy/decide", "/v1/approvals"])
+def test_the_terminal_rides_on_the_row_and_its_event(store, route):
+    """The cockpit tab the asking agent runs in reaches the parked row and the
+    bus event, so the cockpit can mark the approval seen with that tab; a name
+    that is not a plain tmux session name is dropped, not stored."""
+    from fastapi import Request
+
+    events = []
+    store.bus = SimpleNamespace(publish=lambda kind, data: events.append(data))
+    app = _client(_config(enabled=True)).app
+
+    @app.middleware("http")
+    async def _principal(request: Request, call_next):
+        request.state.principal = "claude-code"
+        return await call_next(request)
+
+    client = TestClient(app)
+    ask = {"tool": "bash", "input": {"command": "rm -rf build"},
+           "context": "interactive"}
+
+    def park(terminal):
+        body = client.post(route, json={**ask, "terminal": terminal}).json()
+        return store.get_action((body.get("approval") or body)["action_id"])
+
+    action = park("hai-claude-2")
+    assert action.payload["terminal"] == "hai-claude-2"
+    assert events[-1]["terminal"] == "hai-claude-2"
+    for bad in ("../hai; rm", "", 7, "x" * 65):
+        action = park(bad)
+        assert "terminal" not in action.payload
+        assert "terminal" not in events[-1]
