@@ -1,0 +1,93 @@
+"""``GET /v1/mail/recent``: the connected IMAP accounts' newest headers, owner only."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+fastapi = pytest.importorskip("fastapi")
+from fastapi import FastAPI  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from openjarvis.connectors._stubs import Document  # noqa: E402
+from openjarvis.core.registry import ConnectorRegistry  # noqa: E402
+from openjarvis.server import mail_router  # noqa: E402
+
+READER = "cockpit"
+
+
+class FakeMailbox:
+    """Two accounts: one answering with a message, one whose login was refused."""
+
+    def __init__(self, max_messages=None):
+        self.max_messages = max_messages
+        self.reached = {}
+
+    def is_connected(self):
+        return True
+
+    def sync(self):
+        yield Document(
+            doc_id="imap:<1@x>",
+            source="imap",
+            doc_type="email",
+            content="body never leaves",
+            metadata={"account": "me@one.example", "headers": {"subject": "hi"}},
+        )
+        self.reached = {"me@one.example": True, "me@two.example": False}
+
+
+@pytest.fixture
+def mailbox(monkeypatch):
+    monkeypatch.setattr(mail_router, "MAIL_CONNECTORS", ("imap",))
+    ConnectorRegistry.register_value("imap", FakeMailbox)
+
+
+def _as(principal, readers=(READER,)) -> TestClient:
+    app = FastAPI()
+    app.include_router(mail_router.router)
+    app.state.config = SimpleNamespace(
+        security=SimpleNamespace(mail_read_principals=list(readers))
+    )
+
+    @app.middleware("http")
+    async def _principal(request, call_next):
+        if principal:
+            request.state.principal = principal
+        return await call_next(request)
+
+    return TestClient(app)
+
+
+@pytest.mark.parametrize(
+    "principal, readers",
+    [(None, (READER,)), ("surface", (READER,)), (READER, ())],
+)
+def test_only_a_named_principal_reads_the_mail(mailbox, principal, readers):
+    assert _as(principal, readers).get("/v1/mail/recent").status_code == 403
+
+
+def test_each_account_answers_with_headers_and_whether_it_was_reached(mailbox):
+    response = _as(READER).get("/v1/mail/recent?limit=5")
+    assert response.status_code == 200
+    accounts = response.json()["accounts"]
+    assert accounts == [
+        {
+            "connector": "imap",
+            "account": "me@one.example",
+            "reached": True,
+            "messages": [{"id": "imap:<1@x>", "headers": {"subject": "hi"}}],
+        },
+        {
+            "connector": "imap",
+            "account": "me@two.example",
+            "reached": False,
+            "messages": [],
+        },
+    ]
+    assert "body never leaves" not in response.text
+
+
+def test_the_limit_is_bounded(mailbox):
+    assert _as(READER).get("/v1/mail/recent?limit=500").status_code == 422
