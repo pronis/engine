@@ -171,6 +171,22 @@ RELAY_ACTION_TYPE = "agent_permission_prompt"
 MESSAGE_MAX = 2000
 
 
+#: A tmux session name as the cockpit makes them (`hai-claude-2`).
+_TERMINAL = re.compile(r"[A-Za-z0-9._-]{1,64}")
+
+
+def _terminal_of(body: Mapping[str, Any]) -> Dict[str, str]:
+    """The cockpit tab the asking agent says it runs in, if well formed.
+
+    Taken on the agent's word: it only decides which tab, once shown, marks
+    the approval seen in the cockpit, never who may answer it.
+    """
+    terminal = body.get("terminal")
+    if isinstance(terminal, str) and _TERMINAL.fullmatch(terminal):
+        return {"terminal": terminal}
+    return {}
+
+
 def _refuse_own_relay(request: Request, action: PendingAction) -> None:
     """A relayed prompt is answered by the owner, never by the agent that raised it."""
     if action.action_type != RELAY_ACTION_TYPE:
@@ -209,7 +225,8 @@ async def relay_permission_prompt(
     action = _get_store().queue_action(
         action_type=RELAY_ACTION_TYPE,
         description=f"{caller} asks to run {tool}",
-        payload={"agent": caller, "tool": tool, "arguments": tool_input or {}},
+        payload={"agent": caller, "tool": tool, "arguments": tool_input or {},
+                 **_terminal_of(body)},
         permission_key=f"{RELAY_ACTION_TYPE}:{tool}",
         tier=TIER_HIGH,
         ttl_hours=1,
@@ -371,6 +388,7 @@ async def decide_tool_call(
             "arguments": tool_input,
             "class": cls,
             "context": context,
+            **_terminal_of(body),
         },
         permission_key=fine_key,
         tier=tier_for(cls),
