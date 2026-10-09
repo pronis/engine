@@ -41,4 +41,19 @@ printf '%s\n' "$out" | grep -q ' failed' && { echo "FAIL: failures above"; exit 
 if [ -n "$(git status --porcelain)" ]; then
   echo "FAIL: the gate left the tree dirty — $(git status --porcelain | head -3 | tr '\n' ' ')"; exit 1
 fi
+# A sidecar beside this checkout that locks openjarvis from ../EvolveJarvis goes
+# stale whenever this pyproject's dependencies change, and install.sh's
+# `uv sync --locked` then stops every box's setup. Skipped outside a composition.
+for py in ../hai-*/pyproject.toml; do
+  [ -f "$py" ] && grep -q 'EvolveJarvis' "$py" || continue
+  dir=${py%/pyproject.toml}
+  # Only uv's own verdict fails the gate; a uv that cannot run here (a sandbox, no
+  # network) is a SKIP, not a stale lock.
+  lock_out=$(cd "$dir" && uv lock --check 2>&1) && continue
+  case "$lock_out" in
+    *"needs to be updated"*)
+      echo "FAIL: $dir/uv.lock is stale against this pyproject — run \`uv lock\` there and commit it"; exit 1 ;;
+    *) echo "SKIP: could not check $dir/uv.lock: $(printf '%s' "$lock_out" | tail -1)" ;;
+  esac
+done
 echo "OK: no leaked name; ruff; $passed passed (floor $FLOOR)"
