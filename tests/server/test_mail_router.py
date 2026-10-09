@@ -33,7 +33,11 @@ class FakeMailbox:
             source="imap",
             doc_type="email",
             content="body never leaves",
-            metadata={"account": "me@one.example", "headers": {"subject": "hi"}},
+            metadata={
+                "account": "me@one.example",
+                "headers": {"subject": "hi"},
+                "seen": True,
+            },
         )
         self.reached = {"me@one.example": True, "me@two.example": False}
 
@@ -77,7 +81,9 @@ def test_each_account_answers_with_headers_and_whether_it_was_reached(mailbox):
             "connector": "imap",
             "account": "me@one.example",
             "reached": True,
-            "messages": [{"id": "imap:<1@x>", "headers": {"subject": "hi"}}],
+            "messages": [
+                {"id": "imap:<1@x>", "headers": {"subject": "hi"}, "read": True}
+            ],
         },
         {
             "connector": "imap",

@@ -57,6 +57,7 @@ def _connector_accounts(connector_id: str, limit: int) -> List[Dict[str, Any]]:
             {
                 "id": doc.doc_id,
                 "headers": dict(doc.metadata.get("headers") or {}),
+                "read": doc.metadata.get("seen") is True,
             }
         )
     reached = getattr(connector, "reached", {})
