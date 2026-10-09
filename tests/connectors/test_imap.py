@@ -541,3 +541,85 @@ def test_server_rejects_private_custom_host_without_saving_credentials(
     assert response.status_code == 400
     assert "non-public" in response.json()["detail"]
     assert not (tmp_path / "imap.json").exists()
+
+
+def _mailbox(sender: bytes) -> MagicMock:
+    raw = _message(message_id=b"<" + sender + b">").replace(
+        b"From: sender@test.com", b"From: " + sender
+    )
+    return _sync_client(raw + b"\r\n")
+
+
+def test_a_second_address_joins_others_and_both_sync(tmp_path: Path) -> None:
+    path = str(tmp_path / "imap.json")
+    clients = {
+        "imap.one.example": _mailbox(b"ada@one.example"),
+        "imap.two.example": _mailbox(b"bob@two.example"),
+    }
+
+    def client_for(self, host, port, security):
+        return clients[host]
+
+    with patch.object(IMAPConnector, "_make_imap_client", client_for):
+        conn = IMAPConnector(credentials_path=path)
+        conn.connect_with_credentials("me@one.example", "first")
+        conn.connect_with_credentials("me@two.example", "second")
+        # Connecting the same address again replaces it, never adds a third.
+        conn.connect_with_credentials("me@two.example", "renewed")
+
+        stored = load_tokens(path)
+        assert stored is not None
+        assert stored["email"] == "me@one.example"
+        assert [o["email"] for o in stored["others"]] == ["me@two.example"]
+        assert stored["others"][0]["password"] == "renewed"
+        assert stored["others"][0]["imap_host"] == "imap.two.example"
+
+        fresh = IMAPConnector(credentials_path=path)
+        assert fresh.is_connected() is True
+        docs = list(fresh.sync())
+
+    assert [d.metadata["account"] for d in docs] == ["me@one.example", "me@two.example"]
+    assert [d.metadata["headers"]["from"] for d in docs] == [
+        "ada@one.example",
+        "bob@two.example",
+    ]
+    assert fresh.reached == {"me@one.example": True, "me@two.example": True}
+
+
+def test_a_refused_further_account_is_reported_not_raised(tmp_path: Path) -> None:
+    path = tmp_path / "imap.json"
+    path.write_text(
+        json.dumps(
+            {
+                "email": "me@one.example",
+                "password": "ok",
+                "imap_host": "imap.one.example",
+                "validated": True,
+                "others": [
+                    {
+                        "email": "me@two.example",
+                        "password": "revoked",
+                        "imap_host": "imap.two.example",
+                        "validated": True,
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    refused = _authenticated_client()
+    refused.login.side_effect = IMAP4.error("bad credentials")
+    clients = {
+        "imap.one.example": _mailbox(b"ada@one.example"),
+        "imap.two.example": refused,
+    }
+
+    def client_for(self, host, port, security):
+        return clients[host]
+
+    conn = IMAPConnector(credentials_path=str(path))
+    with patch.object(IMAPConnector, "_make_imap_client", client_for):
+        docs = list(conn.sync())
+
+    assert [d.metadata["account"] for d in docs] == ["me@one.example"]
+    assert conn.reached == {"me@one.example": True, "me@two.example": False}

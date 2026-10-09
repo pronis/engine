@@ -31,6 +31,23 @@ _IMAP_TIMEOUT_SECONDS = 30
 _SECURITY_TLS = "tls"
 _SECURITY_STARTTLS = "starttls"
 _UIDVALIDITY_ATTRIBUTE = "_openjarvis_uidvalidity"
+#: Headers kept verbatim on each message: enough for a reader to tell a person
+#: from a list or a robot, and an urgent message from the rest, without the body.
+_KEPT_HEADERS = (
+    "from",
+    "to",
+    "cc",
+    "subject",
+    "date",
+    "list-id",
+    "list-unsubscribe",
+    "list-post",
+    "precedence",
+    "auto-submitted",
+    "importance",
+    "x-priority",
+    "priority",
+)
 
 
 def _normalize_imap_security(value: str) -> str:
@@ -173,6 +190,9 @@ class GmailIMAPConnector(BaseConnector):
         self._max_messages = max_messages
         self._items_synced = 0
         self._items_total = 0
+        # Set on the per-account connectors `accounts()` builds, so one of them
+        # never reads the `others` list again.
+        self._account_only = False
 
     def _resolve_credentials(self) -> tuple[str, str]:
         """Return (email, password) — direct args take priority."""
@@ -265,16 +285,36 @@ class GmailIMAPConnector(BaseConnector):
         )
         self._close_imap(imap)
 
+        account = {
+            "email": email_address,
+            "password": app_password,
+            "imap_host": host,
+            "imap_port": port,
+            "imap_security": security,
+            "validated": True,
+        }
+        # The first account stays flat at the top of the file, as every older
+        # reader expects; another address joins `others` beside it.
+        stored = load_tokens(self._credentials_path) or {}
+        primary = str(stored.get("email", "")).strip().lower()
+        others = [
+            other
+            for other in stored.get("others") or []
+            if isinstance(other, dict)
+            and str(other.get("email", "")).strip().lower() != email_address.lower()
+        ]
+        if (
+            stored.get("validated") is True
+            and primary
+            and primary != email_address.lower()
+        ):
+            save_tokens(
+                self._credentials_path, {**stored, "others": [*others, account]}
+            )
+            return
         save_tokens(
             self._credentials_path,
-            {
-                "email": email_address,
-                "password": app_password,
-                "imap_host": host,
-                "imap_port": port,
-                "imap_security": security,
-                "validated": True,
-            },
+            {**account, **({"others": others} if others else {})},
         )
         self._email = email_address
         self._password = app_password
@@ -352,7 +392,44 @@ class GmailIMAPConnector(BaseConnector):
             except Exception:
                 pass
 
+    def accounts(self) -> List["GmailIMAPConnector"]:
+        """This connector's own account, then one per stored `others` entry."""
+        if self._account_only:
+            return [self]
+        found: List[GmailIMAPConnector] = [self]
+        for other in (load_tokens(self._credentials_path) or {}).get("others") or []:
+            if not isinstance(other, dict) or other.get("validated") is not True:
+                continue
+            account = type(self)(
+                str(other.get("email", "")),
+                str(other.get("password", "")),
+                self._credentials_path,
+                imap_host=str(other.get("imap_host", "")),
+                imap_port=other.get("imap_port"),
+                imap_security=str(other.get("imap_security", "")),
+                max_messages=self._max_messages,
+            )
+            account._account_only = True
+            account._credentials_validated = True
+            found.append(account)
+        return found
+
     def sync(
+        self,
+        *,
+        since: Optional[datetime] = None,
+        cursor: Optional[str] = None,
+    ) -> Iterator[Document]:
+        # Address -> whether its login held, for a reader that must tell a
+        # refused account from an empty inbox once the sync has run through.
+        self.reached: dict[str, bool] = {}
+        for account in self.accounts():
+            yield from account._sync_account(since=since, cursor=cursor)
+            address = account._resolve_credentials()[0]
+            if address:
+                self.reached[address] = account._credentials_validated is not False
+
+    def _sync_account(
         self,
         *,
         since: Optional[datetime] = None,
@@ -449,8 +526,12 @@ class GmailIMAPConnector(BaseConnector):
                 body = _extract_text_body(msg)
                 timestamp = _parse_date(msg)
                 uid_text = message_uid.decode("ascii", errors="replace")
+                # A further account's UIDs can repeat the first one's; its address
+                # keeps the fallback id apart, the first's stays as it always was.
                 message_id = _decode_header(msg.get("Message-ID", "")) or (
-                    f"{uidvalidity}:{uid_text}"
+                    f"{em}:{uidvalidity}:{uid_text}"
+                    if self._account_only
+                    else f"{uidvalidity}:{uid_text}"
                 )
 
                 synced += 1
@@ -475,6 +556,12 @@ class GmailIMAPConnector(BaseConnector):
                         "message_id": message_id,
                         "imap_uid": uid_text,
                         "imap_uidvalidity": uidvalidity,
+                        "account": em,
+                        "headers": {
+                            name: " ".join(_decode_header(msg.get(name)).split())
+                            for name in _KEPT_HEADERS
+                            if msg.get(name)
+                        },
                     },
                 )
         finally:

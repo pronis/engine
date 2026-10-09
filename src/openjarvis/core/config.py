@@ -1590,6 +1590,10 @@ class SecurityConfig:
     # closes a session on that store without opening it a second time, which
     # unlinks the server's WAL. Only a principal named here may call them.
     memory_wrap_principals: list[str] = field(default_factory=list)
+    # GET /v1/mail/recent reads the owner's connected IMAP accounts; every
+    # token holder reaches /v1/*, a coding agent's child included, so only a
+    # principal named here may. Empty = nobody.
+    mail_read_principals: list[str] = field(default_factory=list)
     # Empty = upstream: every chat may feed long-term memory. Named, a chat
     # request writes facts (the automatic extractor and the ``remember`` tool)
     # only when its principal is listed, so a smoke test or an eval run under
