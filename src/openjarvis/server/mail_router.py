@@ -8,14 +8,21 @@ same connector ``sync`` that fills the knowledge store.
 Every authenticated principal reaches ``/v1/*``, and a coding agent's child
 holds one of those tokens, so the owner's mail answers only a principal named
 in ``security.mail_read_principals``. Nobody is the default.
+
+Each message carries its plain-text body, cut at ``BODY_CHARS``, so the panel
+can open one without a second login: ``sync`` already fetched it. With it come
+``uid`` and ``uidvalidity``, which ``POST /v1/mail/seen`` takes back to mark that
+message read on the server once the owner has opened it.
 """
 
 from __future__ import annotations
 
+import imaplib
 import logging
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from openjarvis.core.registry import ConnectorRegistry
@@ -24,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 #: Connectors whose accounts are mailboxes read over IMAP.
 MAIL_CONNECTORS = ("gmail_imap", "imap")
+#: Body characters kept per message: enough to read a letter, not a newsletter archive.
+BODY_CHARS = 20000
 
 router = APIRouter(prefix="/v1/mail", tags=["mail"])
 
@@ -58,6 +67,9 @@ def _connector_accounts(connector_id: str, limit: int) -> List[Dict[str, Any]]:
                 "id": doc.doc_id,
                 "headers": dict(doc.metadata.get("headers") or {}),
                 "read": doc.metadata.get("seen") is True,
+                "body": (doc.content or "")[:BODY_CHARS],
+                "uid": str(doc.metadata.get("imap_uid", "")),
+                "uidvalidity": str(doc.metadata.get("imap_uidvalidity", "")),
             }
         )
     reached = getattr(connector, "reached", {})
@@ -76,7 +88,7 @@ def _connector_accounts(connector_id: str, limit: int) -> List[Dict[str, Any]]:
 async def recent_mail(
     request: Request, limit: int = Query(12, ge=1, le=50)
 ) -> Dict[str, Any]:
-    """The newest *limit* messages' headers per connected account; no bodies."""
+    """The newest *limit* messages per connected account: headers and body."""
     _require_reader(request)
     accounts: List[Dict[str, Any]] = []
     for connector_id in MAIL_CONNECTORS:
@@ -88,3 +100,40 @@ async def recent_mail(
             # One connector's broken file or network must not hide the others.
             logger.warning("mail: %s could not be read: %s", connector_id, exc)
     return {"accounts": accounts}
+
+
+class SeenRequest(BaseModel):
+    connector: str
+    account: str
+    uid: str
+    uidvalidity: str
+
+
+@router.post("/seen")
+async def mark_seen(request: Request, body: SeenRequest) -> Dict[str, Any]:
+    """Mark one message read on its server, as ``/recent`` named it.
+
+    The same principals as the read: the flag changes nothing but what the
+    owner's own clients show as unread.
+    """
+    _require_reader(request)
+    import openjarvis.connectors  # noqa: F401  (registers the connectors)
+
+    if body.connector not in MAIL_CONNECTORS or not ConnectorRegistry.contains(
+        body.connector
+    ):
+        raise HTTPException(404, detail=f"no mail connector {body.connector!r}")
+    connector = ConnectorRegistry.get(body.connector)()
+    try:
+        seen = await run_in_threadpool(
+            connector.mark_seen, body.account, body.uid, body.uidvalidity
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (OSError, imaplib.IMAP4.error) as exc:
+        raise HTTPException(status_code=502, detail=f"the mail server: {exc}") from exc
+    if not seen:
+        raise HTTPException(
+            status_code=409, detail="that message is no longer where it was read"
+        )
+    return {"seen": True}

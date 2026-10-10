@@ -624,3 +624,35 @@ def test_a_refused_further_account_is_reported_not_raised(tmp_path: Path) -> Non
 
     assert [d.metadata["account"] for d in docs] == ["me@one.example"]
     assert conn.reached == {"me@one.example": True, "me@two.example": False}
+
+
+def _seen_client(uidvalidity: int = 777) -> MagicMock:
+    client = _authenticated_client(uidvalidity)
+    client.uid.return_value = ("OK", [])
+    return client
+
+
+def test_mark_seen_stores_the_flag_on_a_writable_inbox(tmp_path: Path) -> None:
+    conn = IMAPConnector(credentials_path=str(tmp_path / "imap.json"))
+    _connect(conn)
+    client = _seen_client()
+    with patch.object(conn, "_make_imap_client", return_value=client):
+        assert conn.mark_seen("User@Example.org", "41", "777") is True
+    assert client.select.call_args_list[-1].args == ("INBOX",)
+    assert client.select.call_args_list[-1].kwargs == {}
+    client.uid.assert_called_once_with("STORE", "41", "+FLAGS", "(\\Seen)")
+    client.logout.assert_called()
+
+
+def test_mark_seen_refuses_a_new_mailbox_generation_a_set_or_a_stranger(
+    tmp_path: Path,
+) -> None:
+    conn = IMAPConnector(credentials_path=str(tmp_path / "imap.json"))
+    _connect(conn)
+    client = _seen_client(uidvalidity=778)
+    with patch.object(conn, "_make_imap_client", return_value=client):
+        assert conn.mark_seen("user@example.org", "41", "777") is False
+        assert conn.mark_seen("other@example.org", "41", "777") is False
+        with pytest.raises(ValueError):
+            conn.mark_seen("user@example.org", "1:*", "777")
+    client.uid.assert_not_called()
