@@ -1,4 +1,4 @@
-"""``GET /v1/mail/recent``: the connected IMAP accounts' newest headers, owner only."""
+"""``GET /v1/mail/recent``: the connected IMAP accounts' newest messages, owner only."""
 
 from __future__ import annotations
 
@@ -24,17 +24,27 @@ class FakeMailbox:
         self.max_messages = max_messages
         self.reached = {}
 
+    marked = []
+
     def is_connected(self):
         return True
+
+    def mark_seen(self, address, uid, uidvalidity):
+        if not uid.isdigit():
+            raise ValueError("uid and uidvalidity must be numbers")
+        FakeMailbox.marked.append((address, uid, uidvalidity))
+        return uidvalidity == "777"
 
     def sync(self):
         yield Document(
             doc_id="imap:<1@x>",
             source="imap",
             doc_type="email",
-            content="body never leaves",
+            content="the letter itself",
             metadata={
                 "account": "me@one.example",
+                "imap_uid": "41",
+                "imap_uidvalidity": "777",
                 "headers": {"subject": "hi"},
                 "seen": True,
             },
@@ -72,7 +82,7 @@ def test_only_a_named_principal_reads_the_mail(mailbox, principal, readers):
     assert _as(principal, readers).get("/v1/mail/recent").status_code == 403
 
 
-def test_each_account_answers_with_headers_and_whether_it_was_reached(mailbox):
+def test_each_account_answers_with_messages_and_whether_it_was_reached(mailbox):
     response = _as(READER).get("/v1/mail/recent?limit=5")
     assert response.status_code == 200
     accounts = response.json()["accounts"]
@@ -82,7 +92,14 @@ def test_each_account_answers_with_headers_and_whether_it_was_reached(mailbox):
             "account": "me@one.example",
             "reached": True,
             "messages": [
-                {"id": "imap:<1@x>", "headers": {"subject": "hi"}, "read": True}
+                {
+                    "id": "imap:<1@x>",
+                    "headers": {"subject": "hi"},
+                    "read": True,
+                    "body": "the letter itself",
+                    "uid": "41",
+                    "uidvalidity": "777",
+                }
             ],
         },
         {
@@ -92,8 +109,43 @@ def test_each_account_answers_with_headers_and_whether_it_was_reached(mailbox):
             "messages": [],
         },
     ]
-    assert "body never leaves" not in response.text
+
+
+def test_a_long_body_is_cut(mailbox, monkeypatch):
+    monkeypatch.setattr(mail_router, "BODY_CHARS", 3)
+    accounts = _as(READER).get("/v1/mail/recent").json()["accounts"]
+    assert accounts and accounts[0]["messages"][0]["body"] == "the"
 
 
 def test_the_limit_is_bounded(mailbox):
     assert _as(READER).get("/v1/mail/recent?limit=500").status_code == 422
+
+
+SEEN = {
+    "connector": "imap",
+    "account": "me@one.example",
+    "uid": "41",
+    "uidvalidity": "777",
+}
+
+
+def test_opening_a_message_marks_it_seen_on_its_server(mailbox):
+    FakeMailbox.marked.clear()
+    response = _as(READER).post("/v1/mail/seen", json=SEEN)
+    assert response.status_code == 200 and response.json() == {"seen": True}
+    assert FakeMailbox.marked == [("me@one.example", "41", "777")]
+
+
+@pytest.mark.parametrize(
+    "change, status",
+    [({"uidvalidity": "1"}, 409), ({"uid": "1:*"}, 422), ({"connector": "gmail"}, 404)],
+)
+def test_a_stale_or_widened_mark_is_refused(mailbox, change, status):
+    response = _as(READER).post("/v1/mail/seen", json={**SEEN, **change})
+    assert response.status_code == status
+
+
+def test_only_a_named_principal_marks_mail_seen(mailbox):
+    FakeMailbox.marked.clear()
+    assert _as("surface").post("/v1/mail/seen", json=SEEN).status_code == 403
+    assert FakeMailbox.marked == []

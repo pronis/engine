@@ -414,6 +414,39 @@ class GmailIMAPConnector(BaseConnector):
             found.append(account)
         return found
 
+    def mark_seen(self, address: str, uid: str, uidvalidity: str) -> bool:
+        """Set ``\\Seen`` on one INBOX message of *address*, so every client
+        (Thunderbird on its next sync) shows it read.
+
+        False when no account holds *address* or the mailbox is no longer the
+        generation the UID came from. *uid* must be one number: a set such as
+        ``1:*`` would mark the whole inbox.
+        """
+        if not (uid.isdigit() and uidvalidity.isdigit()):
+            raise ValueError("uid and uidvalidity must be numbers")
+        account = next(
+            (
+                a
+                for a in self.accounts()
+                if a._resolve_credentials()[0].lower() == address.lower()
+            ),
+            None,
+        )
+        if account is None:
+            return False
+        imap = account._open_imap()
+        try:
+            # The sync's connection is read-only; a flag needs INBOX writable.
+            status, _ = imap.select("INBOX")
+            if status != "OK":
+                raise IMAP4.error("Unable to select INBOX")
+            if _read_uidvalidity(imap) != uidvalidity:
+                return False
+            status, _ = imap.uid("STORE", uid, "+FLAGS", "(\\Seen)")
+            return status == "OK"
+        finally:
+            account._close_imap(imap)
+
     def sync(
         self,
         *,
