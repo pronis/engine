@@ -276,7 +276,10 @@ def serve(
         try:
             from openjarvis.telemetry.energy_monitor import create_energy_monitor
 
-            energy_mon = create_energy_monitor()
+            # nvmlInit holds /dev/nvidia* open for the process lifetime, which
+            # keeps a hybrid laptop's dGPU out of runtime suspend (PATCHES #25).
+            if config.telemetry.gpu_metrics:
+                energy_mon = create_energy_monitor()
             if energy_mon is not None:
                 console.print(
                     f"  Energy: [cyan]{energy_mon.vendor().value}[/cyan] "
