@@ -51,13 +51,21 @@ def _posix_process_state(pid: int) -> str | None:
     """Return a POSIX process state letter, or ``None`` when unavailable."""
     proc_root = "/proc"
     try:
+        # A pid file that outlived a reboot can name what is now a thread of
+        # another process: kill(tid, 0) and /proc/<tid> both answer for it.
+        with open(f"{proc_root}/{pid}/status", encoding="utf-8") as status_file:
+            for line in status_file:
+                if line.startswith("Tgid:"):
+                    if int(line.split()[1]) != pid:
+                        return "X"
+                    break
         with open(f"{proc_root}/{pid}/stat", encoding="utf-8") as stat_file:
             # The command name is parenthesized and may itself contain ``)``.
             return stat_file.read().rsplit(") ", 1)[1][:1]
     except FileNotFoundError:
         if os.path.isdir(proc_root):
             return "X"
-    except (IndexError, OSError):
+    except (IndexError, OSError, ValueError):
         pass
 
     # macOS and other POSIX hosts do not expose /proc. ``ps`` lets us

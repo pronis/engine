@@ -29,6 +29,30 @@ class TestProcessAlive:
     def test_none_pid_not_alive(self) -> None:
         assert process_alive(None) is False
 
+    @pytest.mark.skipif(not os.path.isdir("/proc"), reason="needs /proc")
+    def test_thread_id_is_not_a_process(self) -> None:
+        # A pid file outliving a reboot can name what is now a thread id in an
+        # unrelated process; kill(tid, 0) succeeds for it.
+        import threading
+
+        started, done = threading.Event(), threading.Event()
+        tids: list[int] = []
+
+        def run() -> None:
+            tids.append(threading.get_native_id())
+            started.set()
+            done.wait(5)
+
+        worker = threading.Thread(target=run)
+        worker.start()
+        try:
+            started.wait(5)
+            assert tids and tids[0] != os.getpid()
+            assert process_alive(tids[0]) is False
+        finally:
+            done.set()
+            worker.join()
+
     def test_nonpositive_pid_not_alive(self) -> None:
         assert process_alive(0) is False
         assert process_alive(-1) is False
