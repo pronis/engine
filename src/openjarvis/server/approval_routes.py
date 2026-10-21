@@ -111,14 +111,14 @@ async def approve_action(
 
     The gate reads permission_memory on every call, so the rule applies to
     the next call without a restart. On an outside agent's parked call,
-    "always" is a rule write and needs a policy writer: the agent's own token
-    may answer its row once (the terminal dialog does), never forever.
+    "always" is a rule write and needs a policy writer; the principal that
+    parked the row may not answer it at all (its terminal withdraws instead).
     """
     store = _get_store()
     action = store.get_action(action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
-    _refuse_own_relay(request, action)
+    _refuse_own_row(request, action)
     always = bool(body and body.get("always"))
     if always and action.action_type == RELAY_ACTION_TYPE:
         # The agent that asked keeps its own rules; a rule written here would
@@ -149,7 +149,7 @@ async def deny_action(
     action = store.get_action(action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
-    _refuse_own_relay(request, action)
+    _refuse_own_row(request, action)
     message = str((body or {}).get("message") or "").strip()[:MESSAGE_MAX]
     if message:
         # Before the status: a poller that sees "denied" must already see why.
@@ -187,12 +187,21 @@ def _terminal_of(body: Mapping[str, Any]) -> Dict[str, str]:
     return {}
 
 
-def _refuse_own_relay(request: Request, action: PendingAction) -> None:
-    """A relayed prompt is answered by the owner, never by the agent that raised it."""
-    if action.action_type != RELAY_ACTION_TYPE:
-        return
+def _raised_by(action: PendingAction) -> Optional[str]:
+    """The principal that parked a relayed prompt or an outside agent's call."""
+    if action.action_type == RELAY_ACTION_TYPE:
+        return action.payload.get("agent")
+    if action.action_type == POLICY_ACTION_TYPE:
+        return action.payload.get("principal")
+    return None
+
+
+def _refuse_own_row(request: Request, action: PendingAction) -> None:
+    """A parked row is answered by the owner, never by the principal that raised
+    it: an agent can read its own token off its environment."""
+    raiser = _raised_by(action)
     caller = getattr(request.state, "principal", None)
-    if caller is not None and caller == action.payload.get("agent"):
+    if caller is not None and caller == raiser:
         raise HTTPException(
             status_code=403,
             detail=f"principal {caller!r} raised this prompt and may not answer it",
@@ -237,14 +246,15 @@ async def relay_permission_prompt(
 
 @router.post("/v1/approvals/{action_id}/withdraw")
 async def withdraw_relay(request: Request, action_id: str) -> Dict[str, Any]:
-    """The agent that raised a prompt got its answer elsewhere; take the card down."""
+    """The agent that raised a row got its answer elsewhere (its own terminal);
+    take the card down."""
     _require_enabled(request)
     store = _get_store()
     action = store.get_action(action_id)
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
     caller = getattr(request.state, "principal", None)
-    if action.action_type != RELAY_ACTION_TYPE or caller != action.payload.get("agent"):
+    if caller is None or caller != _raised_by(action):
         raise HTTPException(
             status_code=403, detail="only the agent that raised a prompt withdraws it"
         )
@@ -353,6 +363,7 @@ async def decide_tool_call(
             detail=f"`context` must be one of {', '.join(CONTEXTS)}",
         )
     agent = str(body.get("agent") or "")
+    caller = getattr(request.state, "principal", None)
 
     cls = classify_proposal(tool, tool_input or {})
     policy = getattr(request.app.state.config.security, "approval_policy", None)
@@ -388,6 +399,7 @@ async def decide_tool_call(
             "arguments": tool_input,
             "class": cls,
             "context": context,
+            **({"principal": caller} if caller else {}),
             **_terminal_of(body),
         },
         permission_key=fine_key,
