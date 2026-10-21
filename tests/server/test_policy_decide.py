@@ -16,6 +16,7 @@ from openjarvis.tools.approval_store import (
     DECISION_ALWAYS_APPROVE,
     DECISION_ALWAYS_DENY,
     STATUS_APPROVED,
+    STATUS_EXPIRED,
     STATUS_PENDING,
     TIER_HIGH,
     TIER_LOW,
@@ -452,19 +453,20 @@ def test_a_malformed_bar_is_refused(store, payload):  # noqa: ARG001
 
 
 def test_always_on_an_agent_call_needs_a_writer_but_once_does_not(store):
-    agent = _as(_writable(), "surface")
+    agent = _as(_writable(), "omp")
+    other = _as(_writable(), "surface")
     proposal = {"tool": "bash", "input": {"command": "curl https://example.com"}}
     first, second = (
         agent.post("/v1/policy/decide", json=proposal).json()["approval"]["action_id"]
         for _ in range(2)
     )
 
-    refused = agent.post(f"/v1/approvals/{first}/approve", json={"always": True})
+    refused = other.post(f"/v1/approvals/{first}/approve", json={"always": True})
     assert refused.status_code == 403
     assert store.list_permissions() == []
     assert store.get_action(first).status == STATUS_PENDING
 
-    assert agent.post(f"/v1/approvals/{first}/approve").status_code == 200
+    assert other.post(f"/v1/approvals/{first}/approve").status_code == 200
     assert store.get_action(first).status == STATUS_APPROVED
 
     owner = _as(_writable(), WRITER)
@@ -504,3 +506,26 @@ def test_the_terminal_rides_on_the_row_and_its_event(store, route):
         action = park(bad)
         assert "terminal" not in action.payload
         assert "terminal" not in events[-1]
+
+
+@pytest.mark.parametrize("answer, body", [
+    ("approve", None), ("approve", {"always": True}), ("deny", None),
+])
+def test_the_principal_that_parked_a_call_never_answers_it(store, answer, body):
+    """The agent can read its own token off its environment: answering its own
+    row would be no gate at all. It may only take the row down (its terminal
+    answered), and nobody else may."""
+    agent = _as(_writable(), "omp")
+    proposal = {"tool": "bash", "input": {"command": "curl https://example.com"}}
+    parked = agent.post("/v1/policy/decide", json=proposal).json()
+    action_id = parked["approval"]["action_id"]
+    assert store.get_action(action_id).payload["principal"] == "omp"
+
+    refused = agent.post(f"/v1/approvals/{action_id}/{answer}", json=body)
+
+    assert refused.status_code == 403
+    assert store.get_action(action_id).status == STATUS_PENDING
+    assert store.list_permissions() == []
+    withdraw = f"/v1/approvals/{action_id}/withdraw"
+    assert _as(_writable(), WRITER).post(withdraw).status_code == 403
+    assert agent.post(withdraw).json()["status"] == STATUS_EXPIRED
