@@ -414,6 +414,81 @@ class TestMcpGrantIsAFixedSet:
 
 
 # ---------------------------------------------------------------------------
+# 6. An always-ask tool is asked every time, and never answered by itself
+# ---------------------------------------------------------------------------
+
+
+def _prompt(tool: str) -> str:
+    return f"Allow execution of tool '{tool}' with args {{'q': 'x'}}?"
+
+
+def _ask_gate(store: ApprovalStore, context: str, bar: str, policy: bool = True):
+    from openjarvis.core.config import ApprovalPolicyConfig
+
+    cfg = ApprovalPolicyConfig(enabled=policy, **{context: bar})
+    return ApprovalGate(
+        store,
+        timeout=0.2,
+        poll_interval=0.02,
+        policy=cfg if policy else None,
+        context=context,
+    )
+
+
+class TestAlwaysAskTools:
+    def test_the_population_is_not_empty(self) -> None:
+        from openjarvis.security.approval_policy import ALWAYS_ASK
+
+        assert "research_private" in ALWAYS_ASK
+
+    def test_no_bar_and_no_remembered_rule_answers_it(self, store) -> None:
+        from openjarvis.security.approval_policy import ALWAYS_ASK, CLASSES, CONTEXTS
+        from openjarvis.tools.approval_store import DECISION_ALWAYS_APPROVE
+
+        assert ALWAYS_ASK and CONTEXTS and CLASSES
+        for tool in sorted(ALWAYS_ASK):
+            store.set_permission(
+                f"tool_call:{tool}", DECISION_ALWAYS_APPROVE, approved=True
+            )
+            for context in CONTEXTS:
+                for bar in CLASSES:
+                    for policy in (True, False):
+                        gate = _ask_gate(store, context, bar, policy)
+                        # Nobody answers: parked, then denied on timeout.
+                        assert gate.confirm(_prompt(tool)) is False, (
+                            tool,
+                            context,
+                            bar,
+                            policy,
+                        )
+            assert len(_queued_tools(store)) == len(CONTEXTS) * len(CLASSES) * 2
+
+    def test_a_human_yes_still_runs_it(self, store) -> None:
+        _approver(store)
+        gate = _ask_gate(store, "interactive", "destructive")
+        assert gate.confirm(_prompt("research_private")) is True
+
+    def test_confirmation_off_denies_it(self) -> None:
+        from openjarvis.security.approval_gate import make_confirm_callback
+        from openjarvis.security.approval_policy import ALWAYS_ASK
+
+        assert ALWAYS_ASK
+        callback = make_confirm_callback(
+            SecurityConfig(enforce_tool_confirmation=False)
+        )
+        for tool in sorted(ALWAYS_ASK):
+            assert callback(_prompt(tool)) is False
+            tainted = _prompt(tool)[:-1] + "? [taint: external]"
+            assert callback(tainted) is False
+
+    def test_an_ordinary_write_tool_is_unchanged(self, store) -> None:
+        gate = _ask_gate(store, "interactive", "write")
+        assert gate.confirm(_prompt("file_write")) is True
+        assert _queued_tools(store) == []
+        assert gate.confirm(_prompt("file_write")) is True
+
+
+# ---------------------------------------------------------------------------
 # 5. Flags off — upstream, on every path above
 # ---------------------------------------------------------------------------
 

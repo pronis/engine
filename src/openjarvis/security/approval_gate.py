@@ -17,8 +17,9 @@ import time
 from typing import Any, Callable, Optional
 
 from openjarvis.security.approval_policy import (
+    ALWAYS_ASK,
     AUTONOMOUS,
-    INSTALL,
+    always_asks,
     auto_approved,
     classify_tool_call,
     current_origin,
@@ -58,8 +59,10 @@ _TAINT_PROMPT_RE = re.compile(
 TAINT_KEY_SUFFIX = "#taint"
 
 
-def _auto_approve(_prompt: str) -> bool:
-    return True
+def _auto_approve(prompt: str) -> bool:
+    # Confirmation off means no human is asked, so an always-ask tool is denied.
+    match = _TAINT_PROMPT_RE.match(prompt) or _PROMPT_RE.match(prompt)
+    return not (match and match.group(1) in ALWAYS_ASK)
 
 
 def _default_store() -> ApprovalStore:
@@ -134,8 +137,9 @@ class ApprovalGate:
             payload["class"] = cls
             payload["context"] = self._context
             payload.update(current_origin() or {})
-        # An install always asks: neither the bar nor a remembered rule covers it.
-        if cls != INSTALL:
+        # An install, or an ALWAYS_ASK tool, always asks: neither the bar nor a
+        # remembered rule covers it.
+        if not always_asks(tool, cls):
             rule = store.get_permission(permission_key)
             if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
                 return True

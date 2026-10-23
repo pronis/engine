@@ -142,6 +142,10 @@ asking; anything above it parks at the tier its class carries, so a `read`
 may be remembered after one approval while a `delete` asks every time.
 `install` always asks.
 
+Tools named in `approval_policy.ALWAYS_ASK` (today `research_private`) ask like
+`install` in every context, with or without the policy: no bar and no remembered
+"always allow" answers them, and with confirmation off they are denied.
+
 | ACP kind | Class | Tier |
 |----------|-------|------|
 | `read`, `search`, `think`, `switch_mode` | read | low |
