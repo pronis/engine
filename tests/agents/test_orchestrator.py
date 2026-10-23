@@ -145,6 +145,57 @@ def _make_engine_multi_tool() -> MagicMock:
 # ---------------------------------------------------------------------------
 
 
+class _BackgroundStub(BaseTool):
+    """A tool that only starts work elsewhere, as hai-research's `research` does."""
+
+    tool_id = "background"
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="background",
+            description="Starts a run.",
+            parameters={"type": "object", "properties": {}},
+        )
+
+    def execute(self, **params) -> ToolResult:
+        return ToolResult(
+            tool_name="background",
+            content="Started; the result arrives in a few minutes.",
+            success=True,
+            metadata={"ends_turn": True},
+        )
+
+
+class TestToolThatEndsTheTurn:
+    """A small model given a turn after `research` started narrated findings the run
+    had not produced (2026-10-23); the tool's own words are the reply instead."""
+
+    def test_the_tools_words_are_the_reply_and_the_model_is_not_asked_again(self):
+        engine = _make_engine_with_tool_call(
+            tool_name="background", arguments="{}", final_content="Invented findings."
+        )
+        agent = OrchestratorAgent(engine, "test-model", tools=[_BackgroundStub()])
+        result = agent.run("Research this.")
+        assert result.content == "Started; the result arrives in a few minutes."
+        assert result.turns == 1
+        assert engine.generate.call_count == 1
+
+    def test_a_round_with_any_other_tool_goes_back_to_the_model(self):
+        engine = _make_engine_with_tool_call(final_content="Done.")
+        first, final = engine.generate.side_effect
+        first["tool_calls"].append(
+            {"id": "call_2", "name": "background", "arguments": "{}"}
+        )
+        engine.generate.side_effect = [first, final]
+        agent = OrchestratorAgent(
+            engine, "test-model", tools=[_CalculatorStub(), _BackgroundStub()]
+        )
+        result = agent.run("Calculate and start.")
+        assert result.content == "Done."
+        assert engine.generate.call_count == 2
+
+
 class TestOrchestratorAgent:
     def test_agent_id(self):
         engine = _make_engine_no_tools()
