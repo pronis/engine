@@ -525,6 +525,25 @@ class OrchestratorAgent(ToolUsingAgent):
                         )
                     )
 
+            # A tool that only starts background work (research) has nothing more
+            # for the model to say; given another turn, a small model narrated
+            # findings the run had not produced yet (2026-10-23). Its own words end
+            # the turn instead.
+            round_results = all_tool_results[-len(tool_calls):]
+            if all(r.success and r.metadata.get("ends_turn") for r in round_results):
+                content = "\n\n".join(r.content for r in round_results)
+                self._emit_turn_end(turns=turns, content_length=len(content))
+                return AgentResult(
+                    content=content,
+                    tool_results=all_tool_results,
+                    turns=turns,
+                    metadata={
+                        "prompt_tokens": total_prompt_tokens,
+                        "completion_tokens": total_completion_tokens,
+                        "total_tokens": total_prompt_tokens + total_completion_tokens,
+                    },
+                )
+
         # Max turns exceeded
         final_content = self._strip_think_tags(content) if content else ""
         self._emit_turn_end(turns=turns, max_turns_exceeded=True)
