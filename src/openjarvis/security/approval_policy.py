@@ -10,7 +10,8 @@ gated call unchanged. On:
   highest class wins;
 - the execution context (interactive / autonomous / headless / sandboxed) names the
   highest class approved without asking; ``install`` always asks, whatever
-  the bar, and a remembered "always allow" does not cover it either;
+  the bar, and a remembered "always allow" does not cover it either; so does
+  every tool in :data:`ALWAYS_ASK`, whatever its class;
 - a typed yes / always / no on the channel a request came from answers it.
 
 One broker: every decision is a row in the ApprovalStore. There is no
@@ -53,6 +54,11 @@ TOOL_CLASSES: Dict[str, str] = {
     "channel_send": NETWORK,
     "file_delete": DESTRUCTIVE,
 }
+
+#: Tools that park for the owner on every call, in every context: neither a bar
+#: nor a remembered "always allow" answers them, and with confirmation off they
+#: are denied. A constant, not a setting: loosening it is a code change.
+ALWAYS_ASK: FrozenSet[str] = frozenset({"research_private"})
 
 _READ_CMDS = frozenset(
     """ls cat head tail less more grep egrep fgrep rg ag fd pwd echo printf wc
@@ -376,6 +382,11 @@ def classify_tool_call(tool: str, arguments: Any) -> str:
     return classify_command(command) if isinstance(command, str) else WRITE
 
 
+def always_asks(tool: str, cls: Optional[str]) -> bool:
+    """True when neither a bar nor a remembered rule may answer this call."""
+    return cls == INSTALL or tool in ALWAYS_ASK
+
+
 def is_policy_on(security: Any) -> bool:
     """True only when both the gate and the policy are really enabled."""
     if getattr(security, "enforce_tool_confirmation", False) is not True:
@@ -487,6 +498,7 @@ def answer_from_channel(
 
 __all__ = [
     "ALWAYS",
+    "ALWAYS_ASK",
     "APPROVE",
     "AUTONOMOUS",
     "CLASSES",
@@ -505,6 +517,7 @@ __all__ = [
     "WRITE",
     "answer_from_channel",
     "approval_card",
+    "always_asks",
     "auto_approved",
     "channel_origin",
     "classify_command",
