@@ -88,6 +88,7 @@ class ApprovalGate:
         poll_interval: float = 0.5,
         policy: Any = None,
         context: str = AUTONOMOUS,
+        only: Optional[frozenset[str]] = None,
     ) -> None:
         self._store = store
         self._bus = bus
@@ -97,7 +98,13 @@ class ApprovalGate:
         # channel origin and the outcome row. None keeps patch #2's gate.
         self._policy = policy
         self._context = context
+        # Tools this gate may ask about; any other is refused as if there were
+        # no callback (the plain chat route asks for ALWAYS_ASK tools only).
+        self.only = only
         self._local = threading.local()
+
+    def covers(self, tool: str) -> bool:
+        return self.only is None or tool in self.only
 
     @property
     def store(self) -> ApprovalStore:
@@ -118,6 +125,8 @@ class ApprovalGate:
         taint_match = _TAINT_PROMPT_RE.match(prompt)
         match = taint_match or _PROMPT_RE.match(prompt)
         tool = match.group(1) if match else "unknown"
+        if not self.covers(tool):
+            return False
         arguments = match.group(2) if match else prompt
         labels = taint_match.group(3) if taint_match else ""
         permission_key = f"{ACTION_TYPE}:{tool}"
@@ -198,6 +207,7 @@ def make_confirm_callback(
     bus: Any = None,
     when_off: Optional[Callable[[str], bool]] = _auto_approve,
     context: str = AUTONOMOUS,
+    only: Optional[frozenset[str]] = None,
 ) -> Optional[Callable[[str], bool]]:
     """Return the gate when the flag is on, else ``when_off`` (auto-approve).
 
@@ -213,6 +223,7 @@ def make_confirm_callback(
         bus=bus,
         policy=security.approval_policy if is_policy_on(security) else None,
         context=context,
+        only=only,
     ).confirm
 
 

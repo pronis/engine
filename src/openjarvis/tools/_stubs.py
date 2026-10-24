@@ -480,7 +480,13 @@ class ToolExecutor:
 
         # Confirmation check for sensitive tools
         if tool.spec.requires_confirmation and not confirmed:
-            if not self._interactive or self._confirm_callback is None:
+            gate = getattr(self._confirm_callback, "__self__", None)
+            covers = getattr(gate, "covers", None)
+            if (
+                not self._interactive
+                or self._confirm_callback is None
+                or (covers is not None and not covers(tool_call.name))
+            ):
                 return ToolResult(
                     tool_name=tool_call.name,
                     content=(

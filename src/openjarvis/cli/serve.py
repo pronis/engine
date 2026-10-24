@@ -452,6 +452,16 @@ def serve(
                         system_prompt_config=config.system_prompt,
                     )
 
+                # The chat route's own approval wiring: cards for always-ask
+                # tools, today's refusal for every other gated one.
+                if (
+                    "confirm_callback"
+                    in _inspect.signature(agent_cls.__init__).parameters
+                ):
+                    from openjarvis.system.builder import chat_confirm_kwargs
+
+                    agent_kwargs.update(chat_confirm_kwargs(config, bus))
+
                 agent = agent_cls(engine, model_name, **agent_kwargs)
                 from openjarvis.security.runtime import wire_agent_security
 

@@ -77,6 +77,26 @@ def lane_confirm_kwargs(config: JarvisConfig, bus: EventBus) -> dict:
     return {"interactive": True, "confirm_callback": callback}
 
 
+def chat_confirm_kwargs(config: JarvisConfig, bus: EventBus) -> dict:
+    """Confirmation wiring for the plain chat route (``/v1/chat/completions``).
+
+    That agent had no callback, so every ``requires_confirmation`` tool failed
+    closed there, and an always-ask tool such as ``research_private`` could never
+    reach the owner's approval card. It now asks for ALWAYS_ASK tools only; every
+    other gated tool is refused exactly as before, so no rule or dial bar can run
+    one from chat. Confirmation off keeps the old refusal for all of them.
+    """
+    from openjarvis.security.approval_gate import make_confirm_callback
+    from openjarvis.security.approval_policy import ALWAYS_ASK, INTERACTIVE
+
+    callback = make_confirm_callback(
+        config.security, bus=bus, when_off=None, context=INTERACTIVE, only=ALWAYS_ASK
+    )
+    if callback is None:
+        return {}
+    return {"interactive": True, "confirm_callback": callback}
+
+
 class SystemBuilder:
     """Config-driven fluent builder for JarvisSystem."""
 
