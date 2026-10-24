@@ -152,6 +152,12 @@ card and the turn waits for the answer; every other `requires_confirmation` tool
 is refused with "no confirmation callback is available", as it was before chat
 had any callback, so no bar or remembered rule can run `shell_exec` from chat.
 
+Only a principal named in `[security] always_ask_approvers` may approve such a
+card (`POST /v1/approvals/{id}/approve` answers 403 to anyone else); any caller
+may still deny it. The list is empty by default, so nobody can approve one until
+the owner names the principal their own interface uses: the asking agent's token
+must never be on it, or it could approve its own request.
+
 | ACP kind | Class | Tier |
 |----------|-------|------|
 | `read`, `search`, `think`, `switch_mode` | read | low |

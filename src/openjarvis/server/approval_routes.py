@@ -32,7 +32,9 @@ from typing import Any, Dict, Mapping, Optional
 
 from openjarvis.acp.policy import classify_request, tier_for
 from openjarvis.core.config import get_config_path
+from openjarvis.security.approval_gate import ACTION_TYPE as TOOL_CALL
 from openjarvis.security.approval_policy import (
+    ALWAYS_ASK,
     AUTONOMOUS,
     CLASSES,
     CONTEXTS,
@@ -119,6 +121,7 @@ async def approve_action(
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
     _refuse_own_row(request, action)
+    _require_always_ask_approver(request, action)
     always = bool(body and body.get("always"))
     if always and action.action_type == RELAY_ACTION_TYPE:
         # The agent that asked keeps its own rules; a rule written here would
@@ -205,6 +208,27 @@ def _refuse_own_row(request: Request, action: PendingAction) -> None:
         raise HTTPException(
             status_code=403,
             detail=f"principal {caller!r} raised this prompt and may not answer it",
+        )
+
+
+def _require_always_ask_approver(request: Request, action: PendingAction) -> None:
+    """An always-ask call is approved only by a principal the owner named.
+
+    Its row records no raiser, so ``_refuse_own_row`` cannot stop the chat that
+    parked it, nor any other token holder, from approving it; a denial needs no
+    such check. ``security.always_ask_approvers``: empty is nobody.
+    """
+    if action.action_type != TOOL_CALL or action.payload.get("tool") not in ALWAYS_ASK:
+        return
+    config = getattr(request.app.state, "config", None)
+    security = getattr(config, "security", None)
+    approvers = getattr(security, "always_ask_approvers", None) or []
+    caller = getattr(request.state, "principal", None)
+    if not caller or caller not in approvers:
+        raise HTTPException(
+            status_code=403,
+            detail=f"principal {caller!r} may not approve an always-ask tool; "
+            "[security] always_ask_approvers names who may",
         )
 
 

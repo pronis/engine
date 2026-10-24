@@ -355,3 +355,73 @@ class TestApprovalStoreIntegration:
         resp = client.get("/v1/approvals/pending")
         tiers = {a["tier"] for a in resp.json()["actions"]}
         assert tiers == {"trivial", "low", "medium", "high"}
+
+
+# ---------------------------------------------------------------------------
+# An always-ask call is approved only by a principal the owner named
+# ---------------------------------------------------------------------------
+
+
+def _as_principal(principal, approvers):
+    """A client whose requests carry *principal*, as AuthMiddleware records it."""
+    from types import SimpleNamespace
+
+    from openjarvis.server.approval_routes import router
+
+    app = FastAPI()
+    app.include_router(router)
+    app.state.config = SimpleNamespace(
+        security=SimpleNamespace(always_ask_approvers=approvers)
+    )
+
+    @app.middleware("http")
+    async def _principal(request, call_next):
+        request.state.principal = principal
+        return await call_next(request)
+
+    return TestClient(app)
+
+
+def _tool_call(store, tool):
+    return _queue(
+        store,
+        action_type="tool_call",
+        description=f"Allow execution of tool '{tool}' with args {{}}?",
+        payload={"tool": tool, "arguments": "{}"},
+        permission_key=f"tool_call:{tool}",
+        tier=TIER_HIGH,
+    )
+
+
+@pytest.mark.parametrize(
+    "principal, approvers, code",
+    [
+        ("surface", ["surface", "cockpit"], 200),
+        ("evals", ["surface", "cockpit"], 403),  # a test turn approving itself
+        ("surface", [], 403),  # empty is nobody, never everybody
+    ],
+)
+def test_an_always_ask_call_needs_a_named_approver(
+    approval_store, principal, approvers, code
+):
+    action_id = _tool_call(approval_store, "research_private")
+    response = _as_principal(principal, approvers).post(
+        f"/v1/approvals/{action_id}/approve"
+    )
+    assert response.status_code == code
+    want = STATUS_APPROVED if code == 200 else STATUS_PENDING
+    assert approval_store.get_action(action_id).status == want
+
+
+def test_anyone_may_still_deny_an_always_ask_call(approval_store):
+    action_id = _tool_call(approval_store, "research_private")
+    client = _as_principal("evals", ["surface"])
+    response = client.post(f"/v1/approvals/{action_id}/deny")
+    assert response.status_code == 200
+    assert approval_store.get_action(action_id).status == STATUS_DENIED
+
+
+def test_an_ordinary_call_is_answered_as_before(approval_store):
+    action_id = _tool_call(approval_store, "shell_exec")
+    response = _as_principal("evals", []).post(f"/v1/approvals/{action_id}/approve")
+    assert response.status_code == 200
