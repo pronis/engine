@@ -1585,6 +1585,11 @@ class SecurityConfig:
     # being gated authenticates too, so which principals may loosen its gate is
     # named, never inferred from merely holding a token.
     policy_write_principals: list[str] = field(default_factory=list)
+    # A call to an approval_policy.ALWAYS_ASK tool (the owner's private vault)
+    # parks a card any token holder could otherwise approve, the chat that
+    # asked included. Only a principal named here may approve one; anyone may
+    # deny. Empty = nobody, so the tool never runs.
+    always_ask_approvers: list[str] = field(default_factory=list)
     # POST /v1/memory/wrap/{prepare,save,cancel} land an anneal wrap through the
     # anneal server this process already holds — the one way a scheduled job
     # closes a session on that store without opening it a second time, which
