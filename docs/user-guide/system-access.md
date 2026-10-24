@@ -146,6 +146,12 @@ Tools named in `approval_policy.ALWAYS_ASK` (today `research_private`) ask like
 `install` in every context, with or without the policy: no bar and no remembered
 "always allow" answers them, and with confirmation off they are denied.
 
+These are also the only gated tools the plain chat route (`/v1/chat/completions`,
+which the cockpit's chat uses) can ask about. There, an always-ask tool parks a
+card and the turn waits for the answer; every other `requires_confirmation` tool
+is refused with "no confirmation callback is available", as it was before chat
+had any callback, so no bar or remembered rule can run `shell_exec` from chat.
+
 | ACP kind | Class | Tier |
 |----------|-------|------|
 | `read`, `search`, `think`, `switch_mode` | read | low |

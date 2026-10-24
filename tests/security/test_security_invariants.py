@@ -488,6 +488,76 @@ class TestAlwaysAskTools:
         assert gate.confirm(_prompt("file_write")) is True
 
 
+class _Gated(_Sink):
+    """A tool that carries ``requires_confirmation``, as shell_exec does."""
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name=self._name,
+            description="gated",
+            parameters={},
+            requires_confirmation=True,
+        )
+
+
+class TestChatAsksOnlyForAlwaysAskTools:
+    """The plain chat route asks for an always-ask tool and refuses the rest as
+    it did with no callback: wiring the gate there must not let the dial's bar or
+    a remembered rule run a shell_exec that chat refused before."""
+
+    def _chat(self, store, bar: str = "destructive") -> ToolExecutor:
+        from openjarvis.core.config import ApprovalPolicyConfig
+        from openjarvis.security.approval_policy import ALWAYS_ASK
+
+        gate = ApprovalGate(
+            store, timeout=0.2, poll_interval=0.02,
+            policy=ApprovalPolicyConfig(enabled=True, interactive=bar),
+            context="interactive", only=ALWAYS_ASK,
+        )
+        return ToolExecutor(
+            [_Gated("research_private"), _Gated("shell_exec")],
+            interactive=True, confirm_callback=gate.confirm,
+        )
+
+    def test_an_always_ask_tool_parks_a_card_and_runs_on_yes(self, store) -> None:
+        _approver(store)
+        result = self._chat(store).execute(_call("research_private"))
+        assert result.content == "ran"
+        assert _queued_tools(store) == ["research_private"]
+
+    def test_any_other_gated_tool_is_refused_as_before(self, store) -> None:
+        from openjarvis.tools.approval_store import DECISION_ALWAYS_APPROVE
+
+        store.set_permission(
+            "tool_call:shell_exec", DECISION_ALWAYS_APPROVE, approved=True
+        )
+        result = self._chat(store, bar="destructive").execute(_call("shell_exec"))
+        assert result.success is False
+        assert "no confirmation callback is available" in result.content
+        assert _queued_tools(store) == []
+
+    def test_a_taint_ask_for_another_tool_is_refused_quietly(self, store) -> None:
+        tainted = _prompt("shell_exec")[:-1] + "? [taint: external]"
+        executor = self._chat(store)
+        assert executor._confirm_callback(tainted) is False
+        assert _queued_tools(store) == []
+
+    def test_serve_wires_the_chat_agent_with_it(self) -> None:
+        from openjarvis.security.approval_policy import ALWAYS_ASK
+        from openjarvis.system.builder import chat_confirm_kwargs
+
+        on = chat_confirm_kwargs(
+            JarvisConfig(security=SecurityConfig(enforce_tool_confirmation=True)), None
+        )
+        assert on["interactive"] is True
+        assert on["confirm_callback"].__self__.only == ALWAYS_ASK
+        off = chat_confirm_kwargs(
+            JarvisConfig(security=SecurityConfig(enforce_tool_confirmation=False)), None
+        )
+        assert off == {}
+
+
 # ---------------------------------------------------------------------------
 # 5. Flags off — upstream, on every path above
 # ---------------------------------------------------------------------------
