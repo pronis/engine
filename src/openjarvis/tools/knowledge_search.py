@@ -43,9 +43,11 @@ class KnowledgeSearchTool(BaseTool):
         return ToolSpec(
             name="knowledge_search",
             description=(
-                "Search ingested personal knowledge (emails, Slack messages,"
-                " documents) using full-text BM25 retrieval with optional"
-                " filters for source, type, author, and date range."
+                "Keyword search over the owner's stored material: this"
+                " system's own documentation, uploaded files, notes and"
+                " imported messages. Use it when the answer may be in that"
+                " material rather than in general knowledge. Optional filters"
+                " for source, type, author and date range."
             ),
             parameters={
                 "type": "object",
