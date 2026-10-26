@@ -162,6 +162,11 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.tools.knowledge_search  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.tools.apple_calendar  # noqa: F401
 except ImportError:
     pass

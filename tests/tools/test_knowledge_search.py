@@ -107,12 +107,31 @@ class TestKnowledgeSearchTool:
         assert result.success is False
         assert "No query provided" in result.content
 
-    def test_no_store(self):
-        """Missing store returns success=False."""
+    def test_no_store(self, monkeypatch, tmp_path):
+        """No store passed and no default knowledge.db returns success=False."""
+        monkeypatch.setattr("openjarvis.core.config.DEFAULT_CONFIG_DIR", tmp_path)
         tool = KnowledgeSearchTool()
         result = tool.execute(query="kubernetes")
         assert result.success is False
         assert "No knowledge store configured" in result.content
+
+    def test_no_store_opens_the_default_knowledge_db(self, monkeypatch, tmp_path):
+        """Generic resolution builds the tool bare; it searches the default store."""
+        s = KnowledgeStore(db_path=tmp_path / "knowledge.db")
+        s.store("Kubernetes migration notes.", source="hai-os-docs", title="k8s")
+        s.close()
+        monkeypatch.setattr("openjarvis.core.config.DEFAULT_CONFIG_DIR", tmp_path)
+        result = KnowledgeSearchTool().execute(query="kubernetes")
+        assert result.success is True
+        assert "[hai-os-docs] k8s" in result.content
+
+    def test_unknown_source_names_the_real_ones(self, store):
+        """A guessed source matches nothing; the reply names the real ones."""
+        tool = KnowledgeSearchTool(store=store)
+        result = tool.execute(query="kubernetes", source="mail")
+        assert result.success is False
+        assert "No source named 'mail'" in result.content
+        assert "gmail, obsidian, slack" in result.content
 
     def test_filter_empty_string_parameters_ignored(self, store):
         """Empty or whitespace strings in filter parameters are ignored."""
@@ -212,3 +231,16 @@ def test_tool_uses_two_stage_retriever(tmp_path: Path) -> None:
     result = tool.execute(query="deep learning")
     assert result.success
     assert result.metadata["num_results"] > 0
+
+
+def test_importing_the_tools_package_registers_knowledge_search() -> None:
+    """serve.py imports only ``openjarvis.tools``; a tool its __init__ skips is
+    never offered, whatever ``[tools] enabled`` says."""
+    import subprocess
+
+    code = (
+        "import openjarvis.tools\n"
+        "from openjarvis.core.registry import ToolRegistry\n"
+        "assert ToolRegistry.contains('knowledge_search')\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

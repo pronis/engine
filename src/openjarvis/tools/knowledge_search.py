@@ -7,6 +7,7 @@ Optionally delegates to a ``TwoStageRetriever`` for BM25 + reranking.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from openjarvis.connectors.store import KnowledgeStore
@@ -95,6 +96,14 @@ class KnowledgeSearchTool(BaseTool):
 
     def execute(self, **params: Any) -> ToolResult:
         if self._store is None and self._retriever is None:
+            # serve.py and the builder construct every enabled tool bare, so the
+            # store ingestion writes is opened here; it is never created empty.
+            from openjarvis.core.config import DEFAULT_CONFIG_DIR
+
+            default = Path(DEFAULT_CONFIG_DIR) / "knowledge.db"
+            if default.is_file():
+                self._store = KnowledgeStore(default)
+        if self._store is None and self._retriever is None:
             return ToolResult(
                 tool_name="knowledge_search",
                 content="No knowledge store configured.",
@@ -160,6 +169,21 @@ class KnowledgeSearchTool(BaseTool):
                 content=f"Knowledge search failed: {exc}",
                 success=False,
             )
+
+        if not results and source and self._store is not None:
+            # A model guesses source names ("docs", "mail"); naming the real
+            # ones lets it retry instead of concluding nothing exists.
+            known = self._store.distinct_sources()
+            if source not in known:
+                return ToolResult(
+                    tool_name="knowledge_search",
+                    content=(
+                        f"No source named {source!r}. Sources: "
+                        f"{', '.join(known) or 'none'}. Retry with one of them"
+                        " or without the source filter."
+                    ),
+                    success=False,
+                )
 
         if not results:
             return ToolResult(
