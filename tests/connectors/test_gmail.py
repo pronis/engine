@@ -190,10 +190,10 @@ def test_disconnect(connector, tmp_path: Path) -> None:
 
 
 def test_mcp_tools(connector) -> None:
-    """mcp_tools() returns exactly the 4 tools (move is covered separately)."""
+    """mcp_tools() returns the 3 read tools plus gmail_move and gmail_draft."""
     tools = connector.mcp_tools()
     names = {t.name for t in tools}
-    assert len(tools) == 4
+    assert len(tools) == 5
     assert "gmail_search_emails" in names
     assert "gmail_get_thread" in names
     assert "gmail_list_unread" in names
