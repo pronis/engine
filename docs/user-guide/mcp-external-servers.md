@@ -186,6 +186,35 @@ startup fails with `VaultUnavailableError` naming the vault file, rather than
 launching servers whose credentials will fail later inside a tool call. This is
 the one MCP failure that is not "skip that server and carry on".
 
+## Adding a Remote Server from the App
+
+Settings has a section called **Connected services (MCP)** for remote servers (an
+`http://` or `https://` address). No file editing and no restart.
+
+1. Paste the service address and, if it asks for one, its access key.
+2. Press **Check**. The app connects and lists what the service offers. Nothing is ticked.
+3. Tick only what the assistant may use, give the service a short name, press **Connect**.
+4. **Remove** (with a confirmation) takes the service and its saved key away.
+
+The next chat sees the change. Only ticked tools are ever offered to the model, and the
+list is checked against what the service really offers. Programs run on your own machine
+(stdio servers) are not added this way; edit the file as above.
+
+What it does behind the screen (`/v1/mcp/servers`):
+
+- The access key goes to the encrypted vault under `MCP_<name>_TOKEN`; the settings file
+  only gets the `{{oj:secret:MCP_<name>_TOKEN}}` placeholder (see the next section). If a
+  key is given and `[security.secret_proxy]` is off, it is switched on, because the
+  placeholder is only replaced by the key while the proxy is on.
+- Only the `servers = '...'` line of `[tools.mcp]` is rewritten; comments stay. If `servers`
+  names a JSON file, the app refuses (409) and you edit that file by hand.
+- Writing needs a caller listed in `[security] connectors_write_principals` when that list
+  is set, like the connector routes.
+- Agents with a list-based tool grant (see PATCHES.md, patch 3) must be approved again
+  after a change, since the server set is part of what was approved.
+- `[tools] enabled`, when set, still limits what is offered; tools it excludes are
+  reported as `gated_out` in the response.
+
 ## Servers You Host Yourself
 
 By default every MCP server counts as the outside world: under
