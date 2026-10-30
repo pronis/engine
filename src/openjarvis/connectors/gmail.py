@@ -45,6 +45,12 @@ logger = logging.getLogger(__name__)
 
 _GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 _GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+_GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+# Gmail ids are hex; anything else never reaches a URL.
+_GMAIL_ID_RE = re.compile(r"[0-9a-f]{8,32}")
+_RECONNECT_MSG = (
+    "Gmail was connected for reading only. Reconnect Gmail to allow moving mail."
+)
 _DEFAULT_CREDENTIALS_PATH = str(DEFAULT_CONFIG_DIR / "connectors" / "gmail.json")
 
 # Token refresh is delegated to the shared google_auth helper so Calendar,
@@ -52,6 +58,10 @@ _DEFAULT_CREDENTIALS_PATH = str(DEFAULT_CONFIG_DIR / "connectors" / "gmail.json"
 # is preserved as a module-level alias for tests/callers that imported it
 # under the historical name.
 GmailAuthError = GoogleAuthError
+
+
+class GmailMoveRefused(ValueError):
+    """A move the assistant may never make; the text is shown to the model."""
 
 
 # ---------------------------------------------------------------------------
@@ -98,16 +108,6 @@ def _gmail_api_list_messages(
     return resp.json()
 
 
-def _gmail_api_trash_message(token: str, msg_id: str) -> None:
-    """Move a Gmail message to Trash via the ``messages.trash`` endpoint."""
-    resp = httpx.post(
-        f"{_GMAIL_API_BASE}/messages/{msg_id}/trash",
-        headers={"Authorization": f"Bearer {token}"},
-        timeout=30.0,
-    )
-    resp.raise_for_status()
-
-
 def _gmail_api_modify_message(
     token: str,
     msg_id: str,
@@ -128,6 +128,39 @@ def _gmail_api_modify_message(
         timeout=30.0,
     )
     resp.raise_for_status()
+
+
+def _gmail_api_modify_thread(
+    token: str,
+    thread_id: str,
+    *,
+    add_labels: Optional[List[str]] = None,
+    remove_labels: Optional[List[str]] = None,
+) -> None:
+    """Modify labels on every message of a thread (``threads.modify``)."""
+    body: Dict[str, Any] = {}
+    if add_labels:
+        body["addLabelIds"] = add_labels
+    if remove_labels:
+        body["removeLabelIds"] = remove_labels
+    resp = httpx.post(
+        f"{_GMAIL_API_BASE}/threads/{thread_id}/modify",
+        headers={"Authorization": f"Bearer {token}"},
+        json=body,
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+
+
+def _gmail_api_list_labels(token: str) -> Dict[str, Any]:
+    """Call ``labels.list`` (every system and user label of the mailbox)."""
+    resp = httpx.get(
+        f"{_GMAIL_API_BASE}/labels",
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
 
 
 def _gmail_api_get_message(token: str, msg_id: str) -> Dict[str, Any]:
@@ -562,14 +595,77 @@ class GmailConnector(BaseConnector):
             token = self._refresh_token()
             return fn(token, *args, **kwargs)
 
-    def delete_message(self, msg_id: str) -> None:
-        """Move a message to Trash (recoverable for 30 days)."""
-        self._call_with_refresh(_gmail_api_trash_message, msg_id)
-
     def archive_message(self, msg_id: str) -> None:
         """Archive a message by removing the INBOX label."""
         self._call_with_refresh(
             _gmail_api_modify_message, msg_id, remove_labels=["INBOX"]
+        )
+
+    def move(
+        self,
+        *,
+        label: str,
+        message_id: str = "",
+        thread_id: str = "",
+        archive: bool = False,
+    ) -> str:
+        """Add *label* (a user label by name, or INBOX), optionally leave INBOX.
+
+        The only label operations ever sent: add one user label or INBOX,
+        remove INBOX. Never TRASH/SPAM, never another system label, never
+        removing a user label, never creating a label. Returns a status
+        sentence; raises :class:`GmailMoveRefused` with text for the model.
+        """
+        if bool(message_id) == bool(thread_id):
+            raise GmailMoveRefused("Give exactly one of message_id or thread_id.")
+        target = message_id or thread_id
+        if not _GMAIL_ID_RE.fullmatch(target):
+            raise GmailMoveRefused(f"Not a valid Gmail id: {target[:40]!r}.")
+        tokens = load_tokens(self._credentials_path) or {}
+        granted = tokens.get("scope")
+        if granted and _GMAIL_MODIFY_SCOPE not in granted.split():
+            raise GmailMoveRefused(_RECONNECT_MSG)
+        try:
+            labels = _call_with_refresh(
+                _gmail_api_list_labels, self._credentials_path
+            ).get("labels", [])
+            user = {lb["name"]: lb["id"] for lb in labels if lb.get("type") == "user"}
+            wanted = label.strip()
+            if wanted.upper() == "INBOX":
+                add_id = "INBOX"
+                if archive:
+                    raise GmailMoveRefused("Cannot add INBOX and leave INBOX at once.")
+            elif wanted in user:
+                add_id = user[wanted]
+            else:
+                raise GmailMoveRefused(
+                    f"No user label named {wanted!r}; labels are never created or "
+                    "system labels (TRASH, SPAM, SENT, ...) set. Existing user "
+                    f"labels: {', '.join(sorted(user)) or '(none)'}."
+                )
+            remove = ["INBOX"] if archive else []
+            if message_id:
+                _call_with_refresh(
+                    _gmail_api_modify_message,
+                    self._credentials_path,
+                    target,
+                    add_labels=[add_id],
+                    remove_labels=remove,
+                )
+            else:
+                _call_with_refresh(
+                    _gmail_api_modify_thread,
+                    self._credentials_path,
+                    target,
+                    add_labels=[add_id],
+                    remove_labels=remove,
+                )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 403:
+                raise GmailMoveRefused(_RECONNECT_MSG) from exc
+            raise
+        return f"Moved {target} to {wanted}" + (
+            " and out of the inbox." if archive else "."
         )
 
     def sync_status(self) -> SyncStatus:
@@ -586,7 +682,7 @@ class GmailConnector(BaseConnector):
     # ------------------------------------------------------------------
 
     def mcp_tools(self) -> List[ToolSpec]:
-        """Expose three MCP tool specs for real-time Gmail queries."""
+        """Expose the MCP tool specs for real-time Gmail queries."""
         return [
             ToolSpec(
                 name="gmail_search_emails",
@@ -647,6 +743,36 @@ class GmailConnector(BaseConnector):
                         },
                     },
                     "required": [],
+                },
+                category="communication",
+            ),
+            ToolSpec(
+                name="gmail_move",
+                description=(
+                    "Move a Gmail message or thread to another folder (label): adds "
+                    "the label, and with archive=true also takes it out of the "
+                    "inbox. This is the only change allowed to mail: no send, "
+                    "delete, trash or spam, and other labels are never removed."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "message_id": {"type": "string", "description": "Message id"},
+                        "thread_id": {
+                            "type": "string",
+                            "description": "Thread id (instead of message_id)",
+                        },
+                        "label": {
+                            "type": "string",
+                            "description": "Existing user label name, or INBOX",
+                        },
+                        "archive": {
+                            "type": "boolean",
+                            "description": "Also remove it from the inbox",
+                            "default": False,
+                        },
+                    },
+                    "required": ["label"],
                 },
                 category="communication",
             ),
