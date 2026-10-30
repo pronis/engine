@@ -250,6 +250,50 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 exc_info=True,
             )
 
+    # Long pasted text: fenced as material, read section by section when over
+    # the window (server/long_input.py). Raw function-calling clients skip it.
+    agent_cfg = getattr(config, "agent", None)
+    if (
+        getattr(agent_cfg, "long_input_tokens", 0) > 0
+        and not request_body.tools
+        and request_body.messages
+    ):
+        from openjarvis.server import long_input
+
+        def _ask(system: str, user: str, max_tokens: int) -> str:
+            result = engine.generate(
+                [
+                    Message(role=Role.SYSTEM, content=system),
+                    Message(role=Role.USER, content=user),
+                ],
+                model=model,
+                max_tokens=max_tokens,
+                temperature=0.2,
+            )
+            return result.get("content") or ""
+
+        try:
+            prepared = await asyncio.to_thread(
+                long_input.prepare,
+                [{"role": m.role, "content": m.content} for m in request_body.messages],
+                _ask,
+                long_tokens=agent_cfg.long_input_tokens,
+                chunk_tokens=agent_cfg.long_input_chunk_tokens,
+            )
+        except Exception as exc:
+            logging.getLogger("openjarvis.server").error(
+                "Reading long text failed", exc_info=True
+            )
+            raise HTTPException(
+                status_code=502, detail=f"Reading the long text failed: {exc}"
+            ) from exc
+        request_body.messages = [
+            m.model_copy(update={"content": p["content"]})
+            for m, p in zip(request_body.messages, prepared.messages)
+        ]
+        if prepared.final is not None:
+            return _final_text_response(model, prepared.final, request_body.stream)
+
     # Run complexity analysis on the last user message
     complexity_info = None
     query_text_for_complexity = ""
@@ -379,6 +423,36 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         source="server.chat",
     )
     return response
+
+
+def _final_text_response(model: str, text: str, stream: bool):
+    """A finished answer in the shapes the route already returns."""
+    if not stream:
+        return ChatCompletionResponse(
+            model=model,
+            choices=[Choice(message=ChoiceMessage(content=text))],
+        )
+    chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+
+    async def generate():
+        for delta, reason in (
+            (DeltaMessage(role="assistant"), None),
+            (DeltaMessage(content=text), None),
+            (DeltaMessage(), "stop"),
+        ):
+            chunk = ChatCompletionChunk(
+                id=chunk_id,
+                model=model,
+                choices=[StreamChoice(delta=delta, finish_reason=reason)],
+            )
+            yield f"data: {chunk.model_dump_json()}\n\n"
+        yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+    )
 
 
 def _response_content(response) -> str:
