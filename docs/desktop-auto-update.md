@@ -110,3 +110,31 @@ curl -fsSL https://github.com/open-jarvis/OpenJarvis/releases/download/desktop-l
 A 404 on the manifest URL means the most recent desktop CI run
 didn't complete or didn't have signing secrets — check the
 `Desktop Build & Release` workflow logs.
+
+## Building against a private engine fork
+
+On first launch the app clones the engine into its data directory. Three
+compile-time settings (`option_env!`, read when `cargo tauri build` runs)
+point that clone at another repository. Leave them unset and the build
+behaves as upstream: it clones `open-jarvis/OpenJarvis` on its default branch
+with no credential.
+
+| Variable | Meaning |
+|---|---|
+| `OPENJARVIS_ENGINE_REPO` | HTTPS clone URL of the engine repository |
+| `OPENJARVIS_ENGINE_BRANCH` | Branch to clone (`--branch <b> --single-branch`) |
+| `OPENJARVIS_ENGINE_TOKEN` | Read token for a private repository |
+
+- The token is passed to `git clone` only through git's environment config
+  (`http.<origin>/.extraHeader` as `Authorization: token <t>`, see the
+  [Gitea API usage](https://docs.gitea.com/development/api-usage) page, which
+  Forgejo shares). It is not on the command line and not stored in the
+  clone's `.git/config`. Git prompts and credential helpers are disabled for
+  that one command, and error messages have the token masked.
+- The token is compiled into the binary, so anyone holding the app can
+  extract it. Use a read-only account limited to the one repository.
+- The app clones once and never fetches or pulls afterwards, so the engine
+  stays at the pinned branch's state at first launch.
+- A build with `OPENJARVIS_ENGINE_REPO` set does not register the updater
+  plugin, so it never auto-updates to upstream's app (the frontend's update
+  check fails and is ignored). Ship updates for such a build yourself.
