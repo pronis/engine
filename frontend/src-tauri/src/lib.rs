@@ -2115,19 +2115,59 @@ async fn fetch_savings(api_url: String) -> Result<serde_json::Value, String> {
         .map_err(|e| format!("Invalid response: {}", e))
 }
 
-/// Transcribe audio via the speech API endpoint.
-#[tauri::command]
-async fn transcribe_audio(
-    api_url: String,
-    audio_data: Vec<u8>,
-    filename: String,
-) -> Result<serde_json::Value, String> {
-    let url = format!("{}/v1/speech/transcribe", api_url);
-    let client = reqwest::Client::new();
+/// How long one transcription may run end to end. A meeting recording of an
+/// hour or two is transcribed on a laptop CPU, so this is deliberately far
+/// above the minutes a spoken note takes; it only ends a request that hangs.
+const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(4 * 60 * 60);
 
-    let part = reqwest::multipart::Part::bytes(audio_data)
+/// The MIME type to send with an audio file: the one the webview reported for
+/// it, else one named by the extension (a file picked from disk can report
+/// none), else the recorder's own `audio/webm`.
+fn audio_mime(reported: &str, filename: &str) -> String {
+    let reported = reported.trim();
+    if !reported.is_empty() {
+        return reported.to_string();
+    }
+    let ext = filename.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("mp3") => "audio/mpeg",
+        Some("m4a") => "audio/mp4",
+        Some("wav") => "audio/wav",
+        Some("ogg") => "audio/ogg",
+        _ => "audio/webm",
+    }
+    .to_string()
+}
+
+/// Transcribe audio via the speech API endpoint. The audio travels as the raw
+/// request body, never as a JSON number array: a recording of an hour is tens
+/// of megabytes. Metadata rides in ASCII headers: `x-api-url`, `x-filename`
+/// (the server reads only its extension) and `x-mime`.
+#[tauri::command]
+async fn transcribe_audio(request: tauri::ipc::Request<'_>) -> Result<serde_json::Value, String> {
+    let tauri::ipc::InvokeBody::Raw(audio_data) = request.body() else {
+        return Err("Transcription failed: the audio was not sent as raw bytes".to_string());
+    };
+    let header = |name: &str| -> String {
+        request
+            .headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+            .unwrap_or_default()
+    };
+    let api_url = header("x-api-url");
+    let filename = header("x-filename");
+    let mime = audio_mime(&header("x-mime"), &filename);
+    let url = format!("{}/v1/speech/transcribe", api_url);
+    let client = reqwest::Client::builder()
+        .timeout(TRANSCRIBE_TIMEOUT)
+        .build()
+        .map_err(|e| format!("Failed to create client: {}", e))?;
+
+    let part = reqwest::multipart::Part::bytes(audio_data.clone())
         .file_name(filename)
-        .mime_str("audio/webm")
+        .mime_str(&mime)
         .map_err(|e| format!("Failed to create multipart: {}", e))?;
 
     let form = reqwest::multipart::Form::new().part("file", part);
@@ -2965,8 +3005,10 @@ fn upsert_toml_value(
 
 /// The tools a guest build offers. `[tools] enabled` REPLACES the engine's
 /// defaults, so everything wanted is named. Every name here must be a tool in
-/// `ToolRegistry` (`openjarvis/tools/__init__.py`): the engine drops an
-/// unknown name silently.
+/// `ToolRegistry` (`openjarvis/tools/__init__.py`) or one an MCP server in
+/// `[tools.mcp]` offers under exactly that name (the engine filters MCP tools
+/// by the same list and never prefixes them): the engine drops an unknown name
+/// silently.
 const GUEST_TOOLS: &[&str] = &[
     "think",
     "calculator",
@@ -2976,7 +3018,13 @@ const GUEST_TOOLS: &[&str] = &[
     "gmail_list_unread",
     "gmail_move",
     "gmail_draft",
+    // The owner's read-only pages, served by the door's MCP endpoint.
+    "pages_search",
+    "pages_read",
 ];
+
+/// Name of the guest build's MCP server in `[tools.mcp] servers`.
+const OWNER_PAGES_SERVER: &str = "owner-pages";
 
 /// What a build made for staff of one owner is preconfigured with: the owner's
 /// "guest door" (an OpenAI-compatible server on his tailnet) and the model he
@@ -3037,12 +3085,31 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     )?;
     // The door answers `GET /v1/search`; the engine appends `/search`.
     let url = format!("{}/v1", profile.door);
-    upsert_toml_value(
+    let out = upsert_toml_value(
         &out,
         &["tools", "web_search", "searxng_url"],
         url.as_str().into(),
         false,
-    )
+    )?;
+    // `servers` is one JSON string (the engine's format). Written only when
+    // absent, so a user's own MCP servers are never replaced; `include_tools`
+    // keeps the guest side to the two read-only tools whatever the door adds.
+    let servers = serde_json::json!([{
+        "name": OWNER_PAGES_SERVER,
+        "url": format!("{}/mcp", profile.door),
+        "include_tools": ["pages_search", "pages_read"],
+    }])
+    .to_string();
+    let out = upsert_toml_value(
+        &out,
+        &["tools", "mcp", "servers"],
+        servers.as_str().into(),
+        false,
+    )?;
+    // Staff transcribe meeting recordings on a laptop CPU: the engine's
+    // base/float16 default is for a GPU.
+    let out = upsert_toml_value(&out, &["speech", "model"], "small".into(), false)?;
+    upsert_toml_value(&out, &["speech", "compute_type"], "int8".into(), false)
 }
 
 /// First start of a guest build: write the tool tables, then the inference
@@ -3691,7 +3758,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        boot_plan, default_local_model, discard_pending_inference_setup_at, engine_clone_plan,
+        audio_mime, boot_plan, TRANSCRIBE_TIMEOUT, default_local_model, discard_pending_inference_setup_at, engine_clone_plan,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
         format_uv_sync_failure, format_uv_sync_spawn_error, guest_inference_config,
         guest_tools_config, managed_cloud_key_names, matching_installed_model, model_names_match,
@@ -4724,6 +4791,73 @@ mod tests {
             doc["tools"]["web_search"]["searxng_url"].as_str(),
             Some("https://box.example.ts.net:18710/v1")
         );
+        // Speech runs on a laptop CPU.
+        assert_eq!(doc["speech"]["model"].as_str(), Some("small"));
+        assert_eq!(doc["speech"]["compute_type"].as_str(), Some("int8"));
+    }
+
+    #[test]
+    fn guest_tools_config_adds_the_owners_pages_over_mcp() {
+        let out = guest_tools_config("", &profile()).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        // The engine filters MCP tools by these exact, unprefixed names.
+        assert!(enabled.contains(&"pages_search"));
+        assert!(enabled.contains(&"pages_read"));
+        // `servers` is one JSON string in the engine's format.
+        let servers: serde_json::Value =
+            serde_json::from_str(doc["tools"]["mcp"]["servers"].as_str().unwrap()).unwrap();
+        let list = servers.as_array().unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0]["name"], "owner-pages");
+        assert_eq!(list[0]["url"], format!("{DOOR}/mcp"));
+        assert_eq!(
+            list[0]["include_tools"],
+            serde_json::json!(["pages_search", "pages_read"])
+        );
+        // The MCP tools are not secrets-bearing: no token in the entry.
+        assert!(list[0].get("token").is_none());
+    }
+
+    #[test]
+    fn audio_mime_prefers_the_reported_type_then_the_extension() {
+        assert_eq!(audio_mime("audio/ogg", "x.mp3"), "audio/ogg");
+        for (name, mime) in [
+            ("Meeting.MP3", "audio/mpeg"),
+            ("a.m4a", "audio/mp4"),
+            ("a.wav", "audio/wav"),
+            ("a.ogg", "audio/ogg"),
+            ("a.webm", "audio/webm"),
+            ("noext", "audio/webm"),
+        ] {
+            assert_eq!(audio_mime("", name), mime, "{name}");
+            assert_eq!(audio_mime("  ", name), mime, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_transcription_may_run_for_at_least_two_hours() {
+        assert!(TRANSCRIBE_TIMEOUT >= std::time::Duration::from_secs(2 * 60 * 60));
+    }
+
+    #[test]
+    fn guest_tools_config_keeps_a_users_own_mcp_servers_and_speech() {
+        let edited = "[tools.mcp]\nservers = '[{\"name\": \"mine\", \"url\": \"http://x\"}]'\n\n[speech]\nmodel = \"large-v3\"\n";
+        let out = guest_tools_config(edited, &profile()).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert!(doc["tools"]["mcp"]["servers"]
+            .as_str()
+            .unwrap()
+            .contains("\"mine\""));
+        assert!(!out.contains("owner-pages"));
+        assert_eq!(doc["speech"]["model"].as_str(), Some("large-v3"));
+        // The key the user did not set is still filled in.
+        assert_eq!(doc["speech"]["compute_type"].as_str(), Some("int8"));
     }
 
     #[test]
