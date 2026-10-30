@@ -138,3 +138,20 @@ with no credential.
 - A build with `OPENJARVIS_ENGINE_REPO` set does not register the updater
   plugin, so it never auto-updates to upstream's app (the frontend's update
   check fails and is ignored). Ship updates for such a build yourself.
+
+## Building a guest app
+
+Two more compile-time settings make a build start on someone's shared model
+instead of the source chooser. Leave them unset and the build is upstream's.
+
+| Variable | Meaning |
+|---|---|
+| `OPENJARVIS_GUEST_DOOR` | Base URL of an OpenAI-compatible server, e.g. `https://box.example.ts.net:18710` |
+| `OPENJARVIS_GUEST_MODEL` | Name of the model served there |
+
+With both set, a first start with no saved source uses the generic
+OpenAI-compatible engine at that URL with that model (nothing is downloaded),
+and writes a short tool list and a SearXNG `web_search` pointed at
+`<door>/v1` into `~/.openjarvis/config.toml`. Those tool keys are written only
+when missing, so edits survive restarts. The "Share your savings" pop-up and
+the speech and gateway notices are hidden.

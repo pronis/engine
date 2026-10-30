@@ -14,6 +14,7 @@ import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
+import { loadGuestMode, setGuestMode, shouldOpenOptIn, useGuestMode } from './lib/guest';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
@@ -47,6 +48,7 @@ export default function App() {
   const setOptInModalOpen = useAppStore((s) => s.setOptInModalOpen);
   const markOptInModalSeen = useAppStore((s) => s.markOptInModalSeen);
   const savings = useAppStore((s) => s.savings);
+  const guestMode = useGuestMode();
 
   // Apply theme class to <html>
   useEffect(() => {
@@ -118,13 +120,23 @@ export default function App() {
     return () => clearInterval(interval);
   }, [optInEnabled, optInDisplayName, optInAnonId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Show opt-in modal on first visit
+  // Is this a guest build? Only the desktop shell can say.
   useEffect(() => {
-    if (!optInModalSeen) {
+    if (!isTauri()) {
+      setGuestMode(false);
+      return;
+    }
+    loadGuestMode(async () => (await import('@tauri-apps/api/core')).invoke('get_guest_mode'));
+  }, []);
+
+  // Show opt-in modal on first visit
+  // Waits for the shell's answer: a guest build never sees it.
+  useEffect(() => {
+    if (shouldOpenOptIn(guestMode, optInModalSeen)) {
       setOptInModalOpen(true);
       markOptInModalSeen();
     }
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [guestMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fire model_changed when the user switches models. First mount is
   // not a "change" — only emit when both prev and current are real and
@@ -211,7 +223,7 @@ export default function App() {
       </Routes>
       <Toaster position="bottom-right" visibleToasts={1} />
       {commandPaletteOpen && <CommandPalette />}
-      {optInModalOpen && (
+      {optInModalOpen && guestMode !== true && (
         <OptInModal onClose={() => setOptInModalOpen(false)} />
       )}
     </>

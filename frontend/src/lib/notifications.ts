@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { fetchErrorAgents } from './api';
 import type { ManagedAgent, PendingApproval } from './api';
+import { getGuestMode, hiddenInGuestMode } from './guest';
 import { registry } from './sources';
 import type { SourceStatus } from './sources';
 import type { AgentEvent } from './useAgentEvents';
@@ -165,7 +166,7 @@ export function reduceNotifications(inputs: readonly NotificationInput[], list: 
 export function useNotificationInputs(push: (input: NotificationInput) => void): void {
   useEffect(() => {
     const onSources = () => {
-      for (const status of registry.getAll()) {
+      for (const status of hiddenInGuestMode(registry.getAll(), getGuestMode())) {
         push({ source: 'source', status });
         if (status.id === 'approvals' && Array.isArray(status.data)) {
           for (const approval of status.data as PendingApproval[]) push({ source: 'approval', approval });

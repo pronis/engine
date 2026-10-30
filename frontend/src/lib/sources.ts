@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
 import {
   checkHealth,
   fetchPendingApprovals,
@@ -6,6 +6,7 @@ import {
   fetchSpeechHealth,
 } from './api';
 import { buildWsProtocols, buildWsUrl } from './useAgentEvents';
+import { hiddenInGuestMode, useGuestMode } from './guest';
 
 export type SourceState = 'ok' | 'empty' | 'offline' | 'absent';
 
@@ -274,12 +275,14 @@ export function useSource(id: string): SourceStatus {
 }
 
 /** Every status, for the ribbon chips and the cockpit strip. */
-export function useSourceRegistry(): SourceStatus[] {
-  return useSyncExternalStore(
+export function useSourceRegistry(): readonly SourceStatus[] {
+  const all = useSyncExternalStore(
     (listener) => registry.subscribeAll(listener),
     () => registry.getAll(),
     () => registry.getAll(),
   );
+  const guest = useGuestMode();
+  return useMemo(() => hiddenInGuestMode(all, guest), [all, guest]);
 }
 
 /** "12s", "3m", "2h" — how long a source has been in its current state. */
