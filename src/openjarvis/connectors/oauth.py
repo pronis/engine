@@ -537,6 +537,7 @@ def run_oauth_flow(
         "expires_in": tokens.get("expires_in", 3600),
         "client_id": client_id,
         "client_secret": client_secret,
+        "scope": tokens.get("scope", ""),
     }
     save_tokens(credentials_path, token_payload)
 
@@ -730,6 +731,7 @@ def run_connector_oauth(
         "expires_in": tokens.get("expires_in", 3600),
         "client_id": client_id,
         "client_secret": client_secret,
+        "scope": tokens.get("scope", ""),
     }
 
     # Save to all credential files for this provider

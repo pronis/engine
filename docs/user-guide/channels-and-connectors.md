@@ -127,6 +127,14 @@ The fastest way is to use the App Manifest — paste this JSON to configure ever
 
 **What it indexes:** Email messages and threads from your Gmail inbox.
 
+### What the assistant can do with your mail (Google sign-in)
+
+When Gmail is connected through Google sign-in, the assistant can **read and search** mail and **move** a message or conversation to another folder. A folder is a Gmail label: the assistant adds an existing label you created (or puts the mail back in the inbox) and can take it out of the inbox so it is archived. It never removes your other labels and never creates labels.
+
+It **cannot** send, reply, draft, delete, move to Trash or Spam, or change read, starred or other system labels. The engine offers no tool for any of these, and `gmail_move` refuses them in code. The Google permission used for moving (`gmail.modify`) is broader than that on its own, so the limit comes from the tools, not from the permission.
+
+Moving needs that permission. A Gmail connected before it was requested, for reading only, keeps working for reading, and the assistant answers a move with "Reconnect Gmail to allow moving mail". Reconnect Gmail once (Desktop: Channels tab, Gmail, Reconnect) to allow it. The app-password connection below is read-only and cannot move mail.
+
 ### Setup (App Password — recommended)
 
 1. **Enable 2-Factor Authentication** on your Google account:

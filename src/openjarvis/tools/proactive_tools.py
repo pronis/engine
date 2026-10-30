@@ -469,17 +469,8 @@ def _exec_sms_draft_reply(payload: Dict[str, Any]) -> Tuple[bool, str]:
 
 
 def _exec_email_delete(payload: Dict[str, Any]) -> Tuple[bool, str]:
-    msg_id = payload.get("message_id", "")
-    if not msg_id:
-        return False, "Missing message_id in payload"
-    try:
-        from openjarvis.connectors.gmail import GmailConnector
-
-        conn = GmailConnector()
-        conn.delete_message(msg_id)
-        return True, f"Deleted email {msg_id}"
-    except Exception as exc:
-        return False, str(exc)
+    # Owner rule: the assistant never deletes mail, not even to Trash.
+    return False, "Deleting mail is not allowed; archive or move it instead."
 
 
 def _exec_email_archive(payload: Dict[str, Any]) -> Tuple[bool, str]:
