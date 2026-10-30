@@ -58,24 +58,36 @@ fn total_ram_gb() -> f64 {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
         use std::process::Command;
-        // wmic returns TotalVisibleMemorySize in KB
-        if let Ok(output) = Command::new("wmic")
-            .args(["OS", "get", "TotalVisibleMemorySize", "/value"])
+        // wmic is gone from current Windows 11 builds; CIM through PowerShell is what replaces
+        // it. CREATE_NO_WINDOW, or a console flashes up behind the app on every start.
+        if let Ok(output) = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "(Get-CimInstance Win32_OperatingSystem).TotalVisibleMemorySize",
+            ])
+            .creation_flags(0x0800_0000)
             .output()
         {
-            if let Ok(s) = String::from_utf8(output.stdout) {
-                for line in s.lines() {
-                    if let Some(val) = line.strip_prefix("TotalVisibleMemorySize=") {
-                        if let Ok(kb) = val.trim().parse::<u64>() {
-                            return kb as f64 / (1024.0 * 1024.0);
-                        }
-                    }
-                }
+            if let Some(kb) = windows_total_memory_kb(&String::from_utf8_lossy(&output.stdout)) {
+                return kb as f64 / (1024.0 * 1024.0);
             }
         }
     }
     8.0
+}
+
+/// `TotalVisibleMemorySize` in KB from PowerShell's output: the first line that is a whole
+/// number, so a profile banner or a blank line before it is skipped.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn windows_total_memory_kb(stdout: &str) -> Option<u64> {
+    stdout
+        .lines()
+        .find_map(|line| line.trim().parse::<u64>().ok())
+        .filter(|kb| *kb > 0)
 }
 
 /// Return the Qwen3.5 models that fit in `ram_gb`, smallest first.
@@ -3538,9 +3550,9 @@ mod tests {
         persist_confirmed_inference_config_at, preferred_installed_model,
         project_root_near_executable, reload_cloud_keys_for_owned_backend_at,
         should_persist_resolved_model, spawn_owned_child, stage_pending_inference_config_at,
-        startup_installed_model, upsert_engine_host, uv_sync_stderr_tail, BackendManager,
-        InferenceConfig, InferenceCredentialStore, PendingInferenceRollback, SetupStatus,
-        SourceKind, DESKTOP_UV_SYNC_COMMAND, PENDING_INFERENCE_API_KEY,
+        startup_installed_model, upsert_engine_host, uv_sync_stderr_tail, windows_total_memory_kb,
+        BackendManager, InferenceConfig, InferenceCredentialStore, PendingInferenceRollback,
+        SetupStatus, SourceKind, DESKTOP_UV_SYNC_COMMAND, PENDING_INFERENCE_API_KEY,
     };
     use std::collections::HashMap;
     use std::path::Path;
@@ -3779,6 +3791,21 @@ mod tests {
         assert!(msg.contains("address already in use"));
         assert!(msg.contains("To identify it"));
         assert!(msg.contains("8000"));
+    }
+
+    #[test]
+    fn windows_memory_probe_reads_the_first_whole_number() {
+        assert_eq!(windows_total_memory_kb("16624252\r\n"), Some(16_624_252));
+        assert_eq!(
+            windows_total_memory_kb("\r\nWindows PowerShell\r\n  33228036  \r\n"),
+            Some(33_228_036)
+        );
+        assert_eq!(windows_total_memory_kb(""), None);
+        assert_eq!(
+            windows_total_memory_kb("Get-CimInstance : Access denied\r\n"),
+            None
+        );
+        assert_eq!(windows_total_memory_kb("0\r\n"), None);
     }
 
     #[test]
