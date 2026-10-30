@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import logging
 import uuid
@@ -22,6 +23,10 @@ router = APIRouter(prefix="/v1/connectors/upload", tags=["upload"])
 # ---------------------------------------------------------------------------
 
 _ALLOWED_EXTENSIONS = {".txt", ".md", ".csv", ".pdf", ".docx"}
+
+#: What /extract accepts: documents a person attaches to a chat message.
+_EXTRACT_EXTENSIONS = {".txt", ".md", ".pdf", ".docx"}
+_EXTRACT_MAX_BYTES = 20 * 1024 * 1024
 
 
 def _chunk_text(text: str, max_chars: int = 1000) -> List[str]:
@@ -122,6 +127,12 @@ class IngestResponse(BaseModel):
     source: str = "upload"
 
 
+class ExtractResponse(BaseModel):
+    filename: str
+    text: str
+    chars: int
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -216,3 +227,43 @@ async def ingest_files(
         )
 
     return IngestResponse(chunks_added=total_chunks)
+
+
+@router.post("/extract", response_model=ExtractResponse)
+async def extract_text(file: UploadFile = File(...)) -> ExtractResponse:
+    """Return a document's full text without storing anything.
+
+    The chat puts it in the message as the document, whole: nothing is chunked
+    or ingested, and nothing is kept.
+    """
+    filename = file.filename or "untitled"
+    ext = "." + filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    if ext not in _EXTRACT_EXTENSIONS:
+        allowed = ", ".join(sorted(_EXTRACT_EXTENSIONS))
+        raise HTTPException(
+            status_code=415,
+            detail=f"Unsupported file type: {ext or filename}. Allowed: {allowed}",
+        )
+    # One byte past the limit tells "exactly at it" from "over it" without
+    # reading the rest of an oversized upload into memory.
+    data = await file.read(_EXTRACT_MAX_BYTES + 1)
+    if len(data) > _EXTRACT_MAX_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File is over {_EXTRACT_MAX_BYTES // (1024 * 1024)} MB",
+        )
+    if ext == ".pdf":
+        text = await asyncio.to_thread(_extract_text_from_pdf, data)
+    elif ext == ".docx":
+        text = await asyncio.to_thread(_extract_text_from_docx, data)
+    else:
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            text = data.decode("latin-1")
+    text = text.strip()
+    if not text:
+        raise HTTPException(
+            status_code=422, detail="No text found in the file (a scan, or empty)"
+        )
+    return ExtractResponse(filename=filename, text=text, chars=len(text))
