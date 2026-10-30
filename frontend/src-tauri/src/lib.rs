@@ -1350,7 +1350,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             .stderr(std::process::Stdio::piped());
         if plan.env.iter().any(|(k, _)| k == "GIT_TERMINAL_PROMPT") {
             // An authenticated clone must fail, never open a password dialog.
-            clone_cmd.env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS");
+            clone_cmd
+                .env_remove("GIT_ASKPASS")
+                .env_remove("SSH_ASKPASS");
         }
         prepare_subprocess_for_appimage(&mut clone_cmd);
         let clone_result = spawn_owned_child(&mut clone_cmd);
@@ -1362,7 +1364,9 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 }
                 Ok(output) => {
                     let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-                    if let Some(t) = option_env!("OPENJARVIS_ENGINE_TOKEN").filter(|t| !t.is_empty()) {
+                    if let Some(t) =
+                        option_env!("OPENJARVIS_ENGINE_TOKEN").filter(|t| !t.is_empty())
+                    {
                         stderr = stderr.replace(t, "***");
                     }
                     let mut s = status.lock().await;
@@ -3383,7 +3387,11 @@ pub fn run() {
     let boot_backend_ref = backend.clone();
     let boot_status_ref = status.clone();
 
-    with_updater(tauri::Builder::default(), option_env!("OPENJARVIS_ENGINE_REPO"))
+    let builder = with_updater(
+        tauri::Builder::default(),
+        option_env!("OPENJARVIS_ENGINE_REPO"),
+    );
+    builder
         .manage(backend.clone())
         .manage(status.clone())
         .plugin(tauri_plugin_notification::init())
@@ -3522,9 +3530,9 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        boot_plan, default_local_model, discard_pending_inference_setup_at,
+        boot_plan, default_local_model, discard_pending_inference_setup_at, engine_clone_plan,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
-        engine_clone_plan, format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
+        format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
         matching_installed_model, model_names_match, normalize_host,
         parse_configured_inference_config, parse_ollama_model_names,
         persist_confirmed_inference_config_at, preferred_installed_model,
@@ -3579,6 +3587,9 @@ mod tests {
         );
         assert_eq!(env["GIT_CONFIG_VALUE_0"], "Authorization: token sekret");
         assert_eq!(env["GIT_TERMINAL_PROMPT"], "0");
+        // An empty credential.helper stops a saved login answering instead.
+        assert_eq!(env["GIT_CONFIG_COUNT"], "2");
+        assert_eq!(env["GIT_CONFIG_KEY_1"], "credential.helper");
         assert_eq!(env["GIT_CONFIG_VALUE_1"], "");
     }
 
