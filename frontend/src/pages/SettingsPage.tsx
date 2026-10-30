@@ -947,6 +947,17 @@ export function SettingsPage() {
                 className="w-32 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
+            <SettingRow label="Long text hint" description={`Warn when a message is over ${settings.pasteLimitTokens} tokens`}>
+              <input
+                type="range"
+                min="1000"
+                max="30000"
+                step="1000"
+                value={settings.pasteLimitTokens}
+                onChange={(e) => { updateSettings({ pasteLimitTokens: parseInt(e.target.value) }); showSaved(); }}
+                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+              />
+            </SettingRow>
           </Section>
 
           {/* Speech */}
