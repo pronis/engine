@@ -152,6 +152,11 @@ instead of the source chooser. Leave them unset and the build is upstream's.
 With both set, a first start with no saved source uses the generic
 OpenAI-compatible engine at that URL with that model (nothing is downloaded),
 and writes a short tool list and a SearXNG `web_search` pointed at
-`<door>/v1` into `~/.openjarvis/config.toml`. Those tool keys are written only
-when missing, so edits survive restarts. The "Share your savings" pop-up and
+`<door>/v1` into `~/.openjarvis/config.toml`. The same file gets the host's
+read-only pages as an MCP server (`owner-pages`, at `<door>/mcp`), whose two
+tools reach the engine under their own names, `pages_search` and `pages_read`
+(MCP tools are not prefixed), and are on the short tool list; and a small
+speech model for meeting recordings (`[speech] model = "small"`,
+`compute_type = "int8"`, which a laptop CPU runs). Those keys are written only
+when missing, so edits survive restarts and a user's own MCP servers are kept. The "Share your savings" pop-up and
 the speech and gateway notices are hidden.

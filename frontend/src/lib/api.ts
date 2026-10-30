@@ -362,14 +362,45 @@ export interface SpeechHealth {
   reason?: string;
 }
 
+export async function extractDocumentText(
+  file: File,
+): Promise<{ filename: string; text: string; chars: number }> {
+  const formData = new FormData();
+  formData.append('file', file, file.name);
+  const res = await apiFetch('/v1/connectors/upload/extract', { method: 'POST', body: formData });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      const body = await res.json();
+      detail = typeof body.detail === 'string' ? body.detail : '';
+    } catch {
+      // Keep the status-only message below when the body is not JSON.
+    }
+    throw new Error(detail || `Could not read ${file.name}: ${res.status}`);
+  }
+  return res.json();
+}
+
+// A recording of a meeting is transcribed on a laptop CPU and can take far
+// longer than a spoken note; no client-side timeout may end it before this.
+export const TRANSCRIBE_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+
 export async function transcribeAudio(audioBlob: Blob, filename = 'recording.webm'): Promise<TranscriptionResult> {
   if (isTauri()) {
     try {
-      const buffer = await audioBlob.arrayBuffer();
-      return await tauriInvoke<TranscriptionResult>('transcribe_audio', {
-        audioData: Array.from(new Uint8Array(buffer)),
-        filename,
-      });
+      const { invoke } = await import('@tauri-apps/api/core');
+      // Raw bytes, not a number array: an hour of audio is tens of megabytes.
+      return await invoke<TranscriptionResult>(
+        'transcribe_audio',
+        new Uint8Array(await audioBlob.arrayBuffer()),
+        {
+          headers: {
+            'x-api-url': getBase(),
+            'x-filename': filename.replace(/[^\x20-\x7e]/g, '_'),
+            'x-mime': audioBlob.type,
+          },
+        },
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new Error(msg || 'Transcription failed');
@@ -380,6 +411,7 @@ export async function transcribeAudio(audioBlob: Blob, filename = 'recording.web
   const res = await apiFetch(`/v1/speech/transcribe`, {
     method: 'POST',
     body: formData,
+    signal: AbortSignal.timeout(TRANSCRIBE_TIMEOUT_MS),
   });
   if (!res.ok) {
     let detail = "";
