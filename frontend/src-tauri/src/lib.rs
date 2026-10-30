@@ -838,6 +838,73 @@ fn format_uv_sync_failure(root: &std::path::Path, exit_code: Option<i32>, stderr
     )
 }
 
+/// Build-time engine source for the first-launch clone. All inputs unset (an
+/// upstream build) gives upstream's URL, its default branch and no auth.
+/// The token travels only in git's per-invocation env config, never in argv
+/// (`ps`) nor the clone's `.git/config`.
+struct EngineClonePlan {
+    repo: String,
+    args: Vec<String>,
+    env: Vec<(String, String)>,
+}
+
+fn engine_clone_plan(
+    repo: Option<&str>,
+    branch: Option<&str>,
+    token: Option<&str>,
+    target: &str,
+) -> EngineClonePlan {
+    fn set(v: Option<&str>) -> Option<&str> {
+        v.filter(|v| !v.is_empty())
+    }
+    let repo = set(repo).unwrap_or("https://github.com/open-jarvis/OpenJarvis.git");
+    let mut args: Vec<String> = ["clone", "--depth", "1"].map(String::from).to_vec();
+    if let Some(b) = set(branch) {
+        args.extend(["--branch".into(), b.into(), "--single-branch".into()]);
+    }
+    args.extend([repo.into(), target.into()]);
+    let mut env = Vec::new();
+    if let Some(t) = set(token) {
+        // http.<origin>/.extraHeader scopes the header to the repo's host.
+        let origin_end = repo
+            .find("://")
+            .and_then(|i| repo[i + 3..].find('/').map(|j| i + 3 + j))
+            .unwrap_or(repo.len());
+        env.extend([
+            ("GIT_CONFIG_COUNT".into(), "2".into()),
+            (
+                "GIT_CONFIG_KEY_0".into(),
+                format!("http.{}/.extraHeader", &repo[..origin_end]),
+            ),
+            (
+                "GIT_CONFIG_VALUE_0".into(),
+                format!("Authorization: token {t}"),
+            ),
+            ("GIT_CONFIG_KEY_1".into(), "credential.helper".into()),
+            ("GIT_CONFIG_VALUE_1".into(), String::new()),
+            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
+        ]);
+    }
+    EngineClonePlan {
+        repo: repo.into(),
+        args,
+        env,
+    }
+}
+
+/// A build pinned to another engine repo must not update to upstream's app.
+/// Without the plugin the frontend's `check()` rejects and is ignored.
+fn with_updater<R: tauri::Runtime>(
+    b: tauri::Builder<R>,
+    pinned_repo: Option<&str>,
+) -> tauri::Builder<R> {
+    if pinned_repo.is_some_and(|r| !r.is_empty()) {
+        b
+    } else {
+        b.plugin(tauri_plugin_updater::Builder::new().build())
+    }
+}
+
 /// Strip AppImage-injected environment from a subprocess command (#455).
 ///
 /// When the OpenJarvis desktop binary is shipped as an AppImage, the AppImage
@@ -1269,17 +1336,22 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             s.detail = "Downloading OpenJarvis (first launch)...".into();
         }
 
+        let plan = engine_clone_plan(
+            option_env!("OPENJARVIS_ENGINE_REPO"),
+            option_env!("OPENJARVIS_ENGINE_BRANCH"),
+            option_env!("OPENJARVIS_ENGINE_TOKEN"),
+            &clone_target,
+        );
         let mut clone_cmd = tokio::process::Command::new(&git_bin);
         clone_cmd
-            .args([
-                "clone",
-                "--depth",
-                "1",
-                "https://github.com/open-jarvis/OpenJarvis.git",
-                &clone_target,
-            ])
+            .args(&plan.args)
+            .envs(plan.env.iter().cloned())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped());
+        if plan.env.iter().any(|(k, _)| k == "GIT_TERMINAL_PROMPT") {
+            // An authenticated clone must fail, never open a password dialog.
+            clone_cmd.env_remove("GIT_ASKPASS").env_remove("SSH_ASKPASS");
+        }
         prepare_subprocess_for_appimage(&mut clone_cmd);
         let clone_result = spawn_owned_child(&mut clone_cmd);
 
@@ -1289,12 +1361,16 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     project_root = Some(target_path);
                 }
                 Ok(output) => {
-                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+                    if let Some(t) = option_env!("OPENJARVIS_ENGINE_TOKEN").filter(|t| !t.is_empty()) {
+                        stderr = stderr.replace(t, "***");
+                    }
                     let mut s = status.lock().await;
                     s.error = Some(format!(
                         "Failed to download OpenJarvis: {}. \
-                         Clone manually: git clone https://github.com/open-jarvis/OpenJarvis.git {}",
+                         Clone manually: git clone {} {}",
                         stderr.trim(),
+                        plan.repo,
                         clone_target,
                     ));
                     return;
@@ -1303,8 +1379,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     let mut s = status.lock().await;
                     s.error = Some(format!(
                         "Failed to download OpenJarvis: {}. \
-                         Clone manually: git clone https://github.com/open-jarvis/OpenJarvis.git {}",
-                        e, clone_target,
+                         Clone manually: git clone {} {}",
+                        e, plan.repo, clone_target,
                     ));
                     return;
                 }
@@ -3307,7 +3383,7 @@ pub fn run() {
     let boot_backend_ref = backend.clone();
     let boot_status_ref = status.clone();
 
-    tauri::Builder::default()
+    with_updater(tauri::Builder::default(), option_env!("OPENJARVIS_ENGINE_REPO"))
         .manage(backend.clone())
         .manage(status.clone())
         .plugin(tauri_plugin_notification::init())
@@ -3317,7 +3393,6 @@ pub fn run() {
             MacosLauncher::LaunchAgent,
             Some(vec!["--hidden"]),
         ))
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -3449,7 +3524,7 @@ mod tests {
     use super::{
         boot_plan, default_local_model, discard_pending_inference_setup_at,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
-        format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
+        engine_clone_plan, format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
         matching_installed_model, model_names_match, normalize_host,
         parse_configured_inference_config, parse_ollama_model_names,
         persist_confirmed_inference_config_at, preferred_installed_model,
@@ -3462,6 +3537,50 @@ mod tests {
     use std::collections::HashMap;
     use std::path::Path;
     use std::sync::Mutex as StdMutex;
+
+    #[test]
+    fn engine_clone_plan_upstream_has_no_auth_or_branch() {
+        let p = engine_clone_plan(None, Some(""), None, "/t");
+        assert_eq!(
+            p.args,
+            [
+                "clone",
+                "--depth",
+                "1",
+                "https://github.com/open-jarvis/OpenJarvis.git",
+                "/t"
+            ]
+        );
+        assert!(p.env.is_empty());
+    }
+
+    #[test]
+    fn engine_clone_plan_keeps_token_in_env_only() {
+        let url = "https://git.example/o/r.git";
+        let p = engine_clone_plan(Some(url), Some("guest"), Some("sekret"), "/t");
+        assert_eq!(
+            p.args,
+            [
+                "clone",
+                "--depth",
+                "1",
+                "--branch",
+                "guest",
+                "--single-branch",
+                url,
+                "/t"
+            ]
+        );
+        assert!(!p.args.iter().any(|a| a.contains("sekret")));
+        let env: HashMap<_, _> = p.env.iter().cloned().collect();
+        assert_eq!(
+            env["GIT_CONFIG_KEY_0"],
+            "http.https://git.example/.extraHeader"
+        );
+        assert_eq!(env["GIT_CONFIG_VALUE_0"], "Authorization: token sekret");
+        assert_eq!(env["GIT_TERMINAL_PROMPT"], "0");
+        assert_eq!(env["GIT_CONFIG_VALUE_1"], "");
+    }
 
     #[test]
     fn atlas_cloud_key_is_loaded_with_managed_desktop_keys() {
