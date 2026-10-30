@@ -15,13 +15,21 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 pytest.importorskip("fastapi", reason="fastapi required for server route tests")
-pytest.importorskip("cryptography", reason="the vault needs cryptography")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
 from openjarvis.agents.orchestrator import OrchestratorAgent  # noqa: E402
 from openjarvis.core.config import JarvisConfig  # noqa: E402
 from openjarvis.server.app import create_app  # noqa: E402
+
+try:
+    import cryptography  # noqa: F401
+
+    _HAS_CRYPTO = True
+except ImportError:
+    _HAS_CRYPTO = False
+
+needs_vault = pytest.mark.skipif(not _HAS_CRYPTO, reason="the vault needs cryptography")
 
 TOOLS = [
     {"name": "read_inbox", "description": "Read mail", "inputSchema": {}},
@@ -252,6 +260,7 @@ def test_duplicate_name_is_409(chat, mcp_server):
     assert _add(chat, mcp_server).status_code == 409
 
 
+@needs_vault
 def test_token_only_as_placeholder_in_config_and_in_vault(chat, mcp_server):
     from openjarvis.cli import vault_cmd
 
@@ -280,6 +289,21 @@ def test_token_only_as_placeholder_in_config_and_in_vault(chat, mcp_server):
     assert mcp_server.auth_seen[-1] == f"Bearer {SECRET}"
 
 
+def test_key_without_cryptography_is_409_and_nothing_written(
+    chat, mcp_server, monkeypatch
+):
+    import sys
+
+    before = chat.text
+    monkeypatch.setitem(sys.modules, "cryptography.fernet", None)
+    r = _add(chat, mcp_server, token=SECRET)
+    assert r.status_code == 409, r.text
+    assert "cryptography" in r.json()["detail"]
+    assert chat.text == before
+    assert not chat.vault_file.exists()
+
+
+@needs_vault
 def test_remove_takes_tools_and_secret_away(chat, mcp_server):
     from openjarvis.cli import vault_cmd
 
@@ -296,6 +320,7 @@ def test_remove_takes_tools_and_secret_away(chat, mcp_server):
     assert chat.client.delete("/v1/mcp/servers/gmail").status_code == 404
 
 
+@needs_vault
 def test_comments_survive_a_write(chat, mcp_server):
     # the servers line's value changes, so compare the comment text, not the line
     comments = [ln[ln.index("#") :] for ln in CONFIG.splitlines() if "#" in ln]
