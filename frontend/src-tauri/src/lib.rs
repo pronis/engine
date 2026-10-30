@@ -2928,11 +2928,153 @@ fn write_inference_config_at(cfg: &InferenceConfig, path: &std::path::Path) -> R
 /// Upsert `[engine.<engine>] host = "<host>"` into an existing config.toml
 /// string, preserving all other content/formatting. Pure: string in, string out.
 fn upsert_engine_host(existing: &str, engine: &str, host: &str) -> Result<String, String> {
+    upsert_toml_value(existing, &["engine", engine, "host"], host.into(), true)
+}
+
+/// Set the value at `path` (tables created on the way) in a config.toml
+/// string, preserving all other content/formatting. With `overwrite` false a
+/// key that is already there is left as the user wrote it. A path that runs
+/// through something other than a table is an error, never a panic.
+fn upsert_toml_value(
+    existing: &str,
+    path: &[&str],
+    value: toml_edit::Value,
+    overwrite: bool,
+) -> Result<String, String> {
     let mut doc = existing
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("Invalid config.toml: {}", e))?;
-    doc["engine"][engine]["host"] = toml_edit::value(host);
+    let (leaf, parents) = path.split_last().ok_or("Empty config.toml path")?;
+    let mut table = doc.as_table_mut();
+    for key in parents {
+        table = table
+            .entry(key)
+            .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+            .as_table_mut()
+            .ok_or_else(|| format!("config.toml: `{}` is not a table", key))?;
+    }
+    if overwrite || !table.contains_key(leaf) {
+        table.insert(leaf, toml_edit::Item::Value(value));
+    }
     Ok(doc.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Guest profile (compile-time opt-in; default = upstream)
+// ---------------------------------------------------------------------------
+
+/// The tools a guest build offers. `[tools] enabled` REPLACES the engine's
+/// defaults, so everything wanted is named. The three Gmail read tools are
+/// connector tools, not in `ToolRegistry` today: the builder drops a name it
+/// does not know, so they take effect when a registered tool carries them.
+const GUEST_TOOLS: &[&str] = &[
+    "think",
+    "calculator",
+    "web_search",
+    "gmail_search_emails",
+    "gmail_get_thread",
+    "gmail_list_unread",
+    "gmail_move",
+    "gmail_draft",
+];
+
+/// What a build made for staff of one owner is preconfigured with: the owner's
+/// "guest door" (an OpenAI-compatible server on his tailnet) and the model he
+/// serves there. Both are set at compile time (`OPENJARVIS_GUEST_DOOR`,
+/// `OPENJARVIS_GUEST_MODEL`); nothing about them is in the repository.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GuestProfile {
+    /// Bare door URL, no trailing `/v1` (the engine re-appends its prefix).
+    door: String,
+    model: String,
+}
+
+/// Guest mode is both settings present and non-empty. Pure, so tests pass
+/// the values explicitly.
+fn guest_profile(door: Option<&str>, model: Option<&str>) -> Option<GuestProfile> {
+    let door = normalize_host(door?);
+    let model = model?.trim();
+    if door.is_empty() || model.is_empty() {
+        return None;
+    }
+    Some(GuestProfile {
+        door,
+        model: model.to_string(),
+    })
+}
+
+/// The one place the guest settings are read from the build.
+fn build_guest_profile() -> Option<GuestProfile> {
+    guest_profile(
+        option_env!("OPENJARVIS_GUEST_DOOR"),
+        option_env!("OPENJARVIS_GUEST_MODEL"),
+    )
+}
+
+/// The inference source a guest build starts on: the generic OpenAI-compatible
+/// engine (`CUSTOM_FALLBACK_ENGINE`) at the door. Confirmed up front because
+/// the build itself is the owner's consent; there is no model to download.
+fn guest_inference_config(profile: &GuestProfile) -> InferenceConfig {
+    InferenceConfig {
+        kind: SourceKind::Custom,
+        confirmed: true,
+        model: Some(profile.model.clone()),
+        host: Some(profile.door.clone()),
+        engine: Some(CUSTOM_FALLBACK_ENGINE.to_string()),
+    }
+}
+
+/// Add the guest tool tables to a config.toml string. Each key is written
+/// only when absent, so a later edit by the user is never overwritten.
+fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, String> {
+    let tools: toml_edit::Array = GUEST_TOOLS.iter().copied().collect();
+    let out = upsert_toml_value(existing, &["tools", "enabled"], tools.into(), false)?;
+    let out = upsert_toml_value(
+        &out,
+        &["tools", "web_search", "engine"],
+        "searxng".into(),
+        false,
+    )?;
+    // The door answers `GET /v1/search`; the engine appends `/search`.
+    let url = format!("{}/v1", profile.door);
+    upsert_toml_value(
+        &out,
+        &["tools", "web_search", "searxng_url"],
+        url.as_str().into(),
+        false,
+    )
+}
+
+/// First start of a guest build: write the tool tables, then the inference
+/// choice (written last, since its presence is what marks the start as done).
+fn seed_guest_profile_at(
+    profile: &GuestProfile,
+    config_toml: &std::path::Path,
+    inference_json: &std::path::Path,
+) -> Result<InferenceConfig, String> {
+    let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
+    let updated = guest_tools_config(&existing, profile)?;
+    if let Some(parent) = config_toml.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(config_toml, updated)
+        .map_err(|e| format!("Failed to write config.toml: {}", e))?;
+    let cfg = guest_inference_config(profile);
+    write_inference_config_at(&cfg, inference_json)?;
+    Ok(cfg)
+}
+
+/// Whether this build is a guest build, for the frontend.
+#[tauri::command]
+fn get_guest_mode() -> bool {
+    build_guest_profile().is_some()
+}
+
+/// Path to the engine config (~/.openjarvis/config.toml).
+fn config_toml_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(home_dir())
+        .join(".openjarvis")
+        .join("config.toml")
 }
 
 /// Write the custom-endpoint host into ~/.openjarvis/config.toml so
@@ -2940,9 +3082,7 @@ fn upsert_engine_host(existing: &str, engine: &str, host: &str) -> Result<String
 /// The `<ENGINE>_HOST` env var is unreliable — it is shadowed by the engine's
 /// non-empty default host in the Python layer — so config.toml is the override.
 fn set_engine_host_in_config(engine: &str, host: &str) -> Result<(), String> {
-    let path = std::path::PathBuf::from(home_dir())
-        .join(".openjarvis")
-        .join("config.toml");
+    let path = config_toml_path();
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -3390,6 +3530,14 @@ pub fn run() {
             None
         }
     };
+    // A guest build starts on its owner's door instead of the chooser. Only
+    // when nothing confirmed exists: a source the user picked later stays.
+    let configured_at_launch = configured_at_launch.or_else(|| {
+        let profile = build_guest_profile()?;
+        seed_guest_profile_at(&profile, &config_toml_path(), &inference_config_path())
+            .map_err(|e| eprintln!("Warning: could not set up the guest profile: {e}"))
+            .ok()
+    });
     let initial_status = configured_at_launch
         .as_ref()
         .map(SetupStatus::starting)
@@ -3519,6 +3667,7 @@ pub fn run() {
             get_cloud_key_status,
             get_inference_source,
             set_inference_source,
+            get_guest_mode,
             toggle_overlay,
             hide_overlay,
             get_overlay_conversation,
@@ -3544,15 +3693,16 @@ mod tests {
     use super::{
         boot_plan, default_local_model, discard_pending_inference_setup_at, engine_clone_plan,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
-        format_uv_sync_failure, format_uv_sync_spawn_error, managed_cloud_key_names,
-        matching_installed_model, model_names_match, normalize_host,
-        parse_configured_inference_config, parse_ollama_model_names,
+        format_uv_sync_failure, format_uv_sync_spawn_error, guest_inference_config,
+        guest_tools_config, managed_cloud_key_names, matching_installed_model, model_names_match,
+        normalize_host, parse_configured_inference_config, parse_ollama_model_names,
         persist_confirmed_inference_config_at, preferred_installed_model,
         project_root_near_executable, reload_cloud_keys_for_owned_backend_at,
-        should_persist_resolved_model, spawn_owned_child, stage_pending_inference_config_at,
-        startup_installed_model, upsert_engine_host, uv_sync_stderr_tail, windows_total_memory_kb,
-        BackendManager, InferenceConfig, InferenceCredentialStore, PendingInferenceRollback,
-        SetupStatus, SourceKind, DESKTOP_UV_SYNC_COMMAND, PENDING_INFERENCE_API_KEY,
+        seed_guest_profile_at, should_persist_resolved_model, spawn_owned_child,
+        stage_pending_inference_config_at, startup_installed_model, upsert_engine_host,
+        upsert_toml_value, uv_sync_stderr_tail, windows_total_memory_kb, BackendManager,
+        InferenceConfig, InferenceCredentialStore, PendingInferenceRollback, SetupStatus,
+        SourceKind, DESKTOP_UV_SYNC_COMMAND, PENDING_INFERENCE_API_KEY,
     };
     use std::collections::HashMap;
     use std::path::Path;
@@ -4495,6 +4645,162 @@ mod tests {
             doc["engine"]["lmstudio"]["host"].as_str(),
             Some("http://new:2")
         );
+    }
+
+    // -----------------------------------------------------------------
+    // Guest profile
+    // -----------------------------------------------------------------
+
+    const DOOR: &str = "https://box.example.ts.net:18710";
+
+    fn profile() -> super::GuestProfile {
+        super::guest_profile(Some(DOOR), Some("some-model")).unwrap()
+    }
+
+    #[test]
+    fn guest_profile_needs_both_settings_non_empty() {
+        let p = super::guest_profile(Some(DOOR), Some("some-model")).unwrap();
+        assert_eq!(p.door, DOOR);
+        assert_eq!(p.model, "some-model");
+        assert!(super::guest_profile(Some(DOOR), None).is_none());
+        assert!(super::guest_profile(None, Some("some-model")).is_none());
+        assert!(super::guest_profile(Some(""), Some("some-model")).is_none());
+        assert!(super::guest_profile(Some(DOOR), Some("  ")).is_none());
+        assert!(super::guest_profile(None, None).is_none());
+    }
+
+    #[test]
+    fn guest_profile_door_is_a_bare_host() {
+        let p = super::guest_profile(Some(" https://box.example.ts.net:18710/v1/ "), Some("m"))
+            .unwrap();
+        assert_eq!(p.door, DOOR);
+    }
+
+    #[test]
+    fn this_test_build_is_not_a_guest_build() {
+        // Default = upstream: no setting at compile time, no guest mode.
+        assert!(super::build_guest_profile().is_none());
+    }
+
+    #[test]
+    fn guest_inference_is_the_custom_engine_at_the_door_with_no_download() {
+        let cfg = guest_inference_config(&profile());
+        assert!(cfg.confirmed);
+        let plan = boot_plan(&cfg, 16.0);
+        assert!(!plan.launch_ollama);
+        assert!(plan.model_to_pull.is_none());
+        assert_eq!(
+            plan.engine_host,
+            Some(("lmstudio".to_string(), DOOR.to_string()))
+        );
+        assert!(plan.serve_args.contains(&"some-model".to_string()));
+    }
+
+    #[test]
+    fn guest_tools_config_names_the_short_list_and_the_door_search() {
+        let out = guest_tools_config("", &profile()).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, super::GUEST_TOOLS);
+        for name in [
+            "think",
+            "calculator",
+            "web_search",
+            "gmail_move",
+            "gmail_draft",
+        ] {
+            assert!(enabled.contains(&name), "{name}");
+        }
+        assert_eq!(
+            doc["tools"]["web_search"]["engine"].as_str(),
+            Some("searxng")
+        );
+        assert_eq!(
+            doc["tools"]["web_search"]["searxng_url"].as_str(),
+            Some("https://box.example.ts.net:18710/v1")
+        );
+    }
+
+    #[test]
+    fn guest_tools_config_twice_changes_nothing_and_keeps_other_content() {
+        let existing = "[intelligence]\ndefault_model = \"keep-me\"\n";
+        let once = guest_tools_config(existing, &profile()).unwrap();
+        let twice = guest_tools_config(&once, &profile()).unwrap();
+        assert_eq!(once, twice);
+        assert_eq!(once.matches("[tools]").count(), 1);
+        assert_eq!(once.matches("[tools.web_search]").count(), 1);
+        assert!(once.contains("default_model = \"keep-me\""));
+    }
+
+    #[test]
+    fn guest_tools_config_leaves_a_users_edit_alone() {
+        let edited = "[tools]\nenabled = [\"think\"]\n\n[tools.web_search]\nengine = \"duckduckgo\"\nsearxng_url = \"http://mine\"\n";
+        let out = guest_tools_config(edited, &profile()).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert_eq!(doc["tools"]["enabled"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            doc["tools"]["web_search"]["engine"].as_str(),
+            Some("duckduckgo")
+        );
+        assert_eq!(
+            doc["tools"]["web_search"]["searxng_url"].as_str(),
+            Some("http://mine")
+        );
+        // A key the user did not set is still filled in.
+        let partial = "[tools.web_search]\nengine = \"duckduckgo\"\n";
+        let out = guest_tools_config(partial, &profile()).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert_eq!(
+            doc["tools"]["web_search"]["searxng_url"].as_str(),
+            Some("https://box.example.ts.net:18710/v1")
+        );
+    }
+
+    #[test]
+    fn upsert_toml_value_refuses_a_path_through_a_non_table() {
+        let err =
+            upsert_toml_value("tools = 3\n", &["tools", "enabled"], "x".into(), false).unwrap_err();
+        assert!(err.contains("not a table"), "{err}");
+    }
+
+    #[test]
+    fn seeding_writes_both_files_and_a_boot_then_finds_the_door() {
+        let root = std::env::temp_dir().join(format!(
+            "oj-guest-seed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let config = root.join(".openjarvis").join("config.toml");
+        let inference = root.join(".openjarvis").join("inference.json");
+        let cfg = seed_guest_profile_at(&profile(), &config, &inference).unwrap();
+        assert!(cfg.confirmed);
+        let saved =
+            parse_configured_inference_config(&std::fs::read_to_string(&inference).unwrap())
+                .unwrap();
+        assert_eq!(saved.host.as_deref(), Some(DOOR));
+        assert_eq!(saved.model.as_deref(), Some("some-model"));
+        assert_eq!(saved.engine.as_deref(), Some("lmstudio"));
+        // The boot's own host write lands in the same file without a second table.
+        let after_boot =
+            upsert_engine_host(&std::fs::read_to_string(&config).unwrap(), "lmstudio", DOOR)
+                .unwrap();
+        let doc: toml_edit::DocumentMut = after_boot.parse().unwrap();
+        assert_eq!(doc["engine"]["lmstudio"]["host"].as_str(), Some(DOOR));
+        assert!(doc["tools"]["enabled"].is_array());
+        // Seeding again (a reset, then a start) does not duplicate a table.
+        seed_guest_profile_at(&profile(), &config, &inference).unwrap();
+        let again = std::fs::read_to_string(&config).unwrap();
+        assert_eq!(again.matches("[tools]").count(), 1);
+        assert_eq!(again.matches("[tools.web_search]").count(), 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     // -----------------------------------------------------------------

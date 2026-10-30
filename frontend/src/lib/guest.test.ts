@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('./api', () => ({
+  checkHealth: vi.fn(),
+  fetchPendingApprovals: vi.fn(),
+  fetchSavings: vi.fn(),
+  fetchSpeechHealth: vi.fn(),
+  fetchErrorAgents: vi.fn(),
+}));
+vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.fn() }));
+
+import {
+  GUEST_HIDDEN_SOURCES,
+  getGuestMode,
+  hiddenInGuestMode,
+  loadGuestMode,
+  setGuestMode,
+  shouldOpenOptIn,
+} from './guest';
+import { SOURCES } from './sources';
+import { reduceNotifications } from './notifications';
+import type { SourceStatus } from './sources';
+
+const status = (id: string): SourceStatus => ({
+  id,
+  label: id,
+  state: 'offline',
+  since: 1000,
+  detail: 'unreachable',
+});
+
+afterEach(() => setGuestMode(false));
+
+describe('guest mode', () => {
+  it('is unknown until the shell answers, and only a clear true is a guest', async () => {
+    expect(getGuestMode()).toBeNull();
+    await loadGuestMode(async () => true);
+    expect(getGuestMode()).toBe(true);
+    await loadGuestMode(async () => 'yes');
+    expect(getGuestMode()).toBe(false);
+    await loadGuestMode(async () => {
+      throw new Error('no such command');
+    });
+    expect(getGuestMode()).toBe(false);
+  });
+
+  it('shows the Share-your-savings pop-up once to a non-guest and never to a guest', () => {
+    expect(shouldOpenOptIn(false, false)).toBe(true);
+    expect(shouldOpenOptIn(false, true)).toBe(false);
+    expect(shouldOpenOptIn(true, false)).toBe(false);
+    // Not asked yet: no guess either way.
+    expect(shouldOpenOptIn(null, false)).toBe(false);
+  });
+
+  it('hides the speech and gateway chips for a guest, and nothing else', () => {
+    // The population is real: both hidden ids are sources the app registers.
+    expect([...GUEST_HIDDEN_SOURCES]).toEqual(['speech', 'gateway']);
+    for (const id of GUEST_HIDDEN_SOURCES) expect(SOURCES.map((s) => s.id)).toContain(id);
+
+    const all = SOURCES.map((s) => status(s.id));
+    const shown = hiddenInGuestMode(all, true).map((s) => s.id);
+    expect(shown).toEqual(SOURCES.map((s) => s.id).filter((id) => !GUEST_HIDDEN_SOURCES.includes(id)));
+    expect(shown).toContain('api');
+    expect(hiddenInGuestMode(all, false)).toEqual(all);
+    expect(hiddenInGuestMode(all, null)).toEqual(all);
+  });
+
+  it('raises no offline notice for a hidden source in guest mode', () => {
+    const notices = (guest: boolean | null) =>
+      reduceNotifications(
+        hiddenInGuestMode(
+          SOURCES.map((s) => status(s.id)),
+          guest,
+        ).map((s) => ({ source: 'source' as const, status: s })),
+      ).map((n) => n.id);
+    expect(notices(false).some((id) => id.startsWith('source:speech'))).toBe(true);
+    expect(notices(true).some((id) => id.startsWith('source:speech'))).toBe(false);
+    expect(notices(true).some((id) => id.startsWith('source:api'))).toBe(true);
+  });
+});

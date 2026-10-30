@@ -1,0 +1,57 @@
+import { useSyncExternalStore } from 'react';
+
+/**
+ * Guest mode: the desktop build was made for staff of one owner and starts on
+ * his model (the Rust side decides, from two compile-time settings). The
+ * frontend only hides what such a user was not told to set up. `null` is
+ * "not asked yet", so nothing shows or hides on a guess.
+ */
+let guest: boolean | null = null;
+const listeners = new Set<() => void>();
+
+export function getGuestMode(): boolean | null {
+  return guest;
+}
+
+export function setGuestMode(value: boolean): void {
+  if (guest === value) return;
+  guest = value;
+  listeners.forEach((l) => l());
+}
+
+/** Ask the desktop shell once; anything but a clear "true" is not guest mode. */
+export async function loadGuestMode(
+  invoke: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    setGuestMode((await invoke()) === true);
+  } catch {
+    setGuestMode(false);
+  }
+}
+
+export function useGuestMode(): boolean | null {
+  return useSyncExternalStore(
+    (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    getGuestMode,
+    getGuestMode,
+  );
+}
+
+/** Upstream's "Share your savings" pop-up: first visit only, never for a guest. */
+export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean): boolean {
+  return guestMode === false && !seen;
+}
+
+/** Sources whose "not configured" chips and offline notices a guest is not shown. */
+export const GUEST_HIDDEN_SOURCES: readonly string[] = ['speech', 'gateway'];
+
+export function hiddenInGuestMode<T extends { id: string }>(
+  items: readonly T[],
+  guestMode: boolean | null,
+): readonly T[] {
+  return guestMode === true ? items.filter((i) => !GUEST_HIDDEN_SOURCES.includes(i.id)) : items;
+}
