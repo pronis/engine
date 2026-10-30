@@ -35,6 +35,7 @@ import {
   type InferenceSource,
   type MemoryStats,
 } from '../lib/api';
+import { McpServersSection } from '../components/McpServersSection';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 import { CUSTOM_LAYER_KEY, SLOTS, layoutStore, mergeLayout, useLayout, validateLayout, type LayoutStore, type SurfaceSlot } from '../lib/surfaces';
 import { catalogStore, useA2uiCatalog, validateCatalog, type A2uiCatalog, type CatalogStore } from '../lib/a2ui/catalog';
@@ -819,6 +820,10 @@ export function SettingsPage() {
             <SettingRow label="Web Search" description="Tavily key for web search tool">
               <ApiKeyInput keyName="TAVILY_API_KEY" placeholder="tvly-..." toolName="web_search" />
             </SettingRow>
+          </Section>
+
+          <Section title="Connected services (MCP)">
+            <McpServersSection />
           </Section>
 
           {/* Memory */}

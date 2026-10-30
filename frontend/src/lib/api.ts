@@ -1178,6 +1178,80 @@ export async function denyAction(actionId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Connected services (remote MCP servers)
+// ---------------------------------------------------------------------------
+
+export interface McpServerSummary {
+  name: string;
+  url: string;
+  include_tools: string[];
+  token_set: boolean;
+}
+
+export interface McpToolInfo {
+  name: string;
+  description: string;
+}
+
+export interface McpAddResult {
+  name: string;
+  live: boolean;
+  gated_out: string[];
+  warning?: string;
+  secret_proxy_turned_on?: boolean;
+}
+
+// Route errors carry a plain-words `detail`; show it as is.
+async function mcpError(res: Response): Promise<Error> {
+  let detail = '';
+  try {
+    const body = await res.json();
+    detail = typeof body?.detail === 'string' ? body.detail : '';
+  } catch {
+    // not JSON
+  }
+  return new Error(detail || `Request failed (${res.status})`);
+}
+
+export async function fetchMcpServers(): Promise<McpServerSummary[]> {
+  const res = await apiFetch('/v1/mcp/servers');
+  if (!res.ok) throw await mcpError(res);
+  const data = await res.json();
+  return data.servers || [];
+}
+
+export async function discoverMcpTools(url: string, token?: string): Promise<McpToolInfo[]> {
+  const res = await apiFetch('/v1/mcp/servers/discover', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url, ...(token ? { token } : {}) }),
+  });
+  if (!res.ok) throw await mcpError(res);
+  const data = await res.json();
+  return data.tools || [];
+}
+
+export async function addMcpServer(body: {
+  name: string;
+  url: string;
+  token?: string;
+  include_tools: string[];
+}): Promise<McpAddResult> {
+  const res = await apiFetch('/v1/mcp/servers', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...body, token: body.token || undefined }),
+  });
+  if (!res.ok) throw await mcpError(res);
+  return res.json();
+}
+
+export async function removeMcpServer(name: string): Promise<void> {
+  const res = await apiFetch(`/v1/mcp/servers/${encodeURIComponent(name)}`, { method: 'DELETE' });
+  if (!res.ok) throw await mcpError(res);
+}
+
+// ---------------------------------------------------------------------------
 // Inference source (desktop only)
 // ---------------------------------------------------------------------------
 
