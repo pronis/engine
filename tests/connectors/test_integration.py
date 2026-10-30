@@ -71,5 +71,8 @@ def test_full_pipeline_obsidian_to_search(vault: Path, tmp_path: Path) -> None:
     result = tool.execute(query="migration", source="obsidian")
     assert result.success
 
+    # A source the store has never seen is refused with the valid names
+    # (3b9dc745), so the model retries instead of reading "no results".
     result = tool.execute(query="migration", source="gmail")
-    assert "No relevant results" in result.content
+    assert not result.success
+    assert "No source named 'gmail'. Sources: obsidian." in result.content
