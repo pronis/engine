@@ -290,6 +290,14 @@ def _vault_ready(config: Any) -> None:
     """Refuse unless ``jarvis vault`` and the secret proxy read the same file,
     and an existing vault decrypts (``_load_vault`` would read a broken one as
     empty and the next save would erase it)."""
+    try:
+        import cryptography.fernet  # noqa: F401
+    except ImportError:
+        raise HTTPException(
+            409,
+            "This install cannot store an access key (the cryptography package "
+            "is missing); add the service without a key or install it",
+        ) from None
     from openjarvis.cli import vault_cmd
     from openjarvis.security.secret_proxy import EncryptedFileVault
 
