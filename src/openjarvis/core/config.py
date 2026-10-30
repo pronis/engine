@@ -1126,6 +1126,14 @@ class WeatherToolConfig:
 
 
 @dataclass(slots=True)
+class WebSearchToolConfig:
+    """Web search tool settings; the environment variables win over these."""
+
+    engine: str = ""  # one of web_search.ENGINES; empty means auto
+    searxng_url: str = ""  # base URL of a SearXNG instance, for engine "searxng"
+
+
+@dataclass(slots=True)
 class ToolsConfig:
     """Tools primitive settings — wraps storage and MCP configuration."""
 
@@ -1133,6 +1141,7 @@ class ToolsConfig:
     mcp: MCPConfig = field(default_factory=MCPConfig)
     browser: BrowserConfig = field(default_factory=BrowserConfig)
     weather: WeatherToolConfig = field(default_factory=WeatherToolConfig)
+    web_search: WebSearchToolConfig = field(default_factory=WebSearchToolConfig)
     enabled: str = ""  # comma-separated default tools
 
 
@@ -2489,6 +2498,10 @@ enabled = true
 # units = "metric"             # metric or imperial
 # lang = "en"                  # OpenWeatherMap language code
 
+# [tools.web_search]
+# engine = "searxng"            # auto, youcom, tavily, duckduckgo, serply, searxng
+# searxng_url = "http://127.0.0.1:8080"   # or OPENJARVIS_SEARXNG_URL
+
 [server]
 # Loopback is safe for local use and works without API authentication.
 host = "127.0.0.1"
@@ -2679,6 +2692,7 @@ __all__ = [
     "WebChatChannelConfig",
     "WebhookChannelConfig",
     "WeatherToolConfig",
+    "WebSearchToolConfig",
     "WhatsAppBaileysChannelConfig",
     "WhatsAppChannelConfig",
     "WorkflowConfig",
