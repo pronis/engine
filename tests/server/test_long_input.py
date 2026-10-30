@@ -552,7 +552,8 @@ def test_route_transform_streaming_is_sse_ending_in_done():
     )
     frames = [f for f in r.text.split("\n\n") if f]
     assert frames[-1] == "data: [DONE]"
-    chunks = [json.loads(f[6:]) for f in frames[:-1]]
+    assert frames[0].startswith("event: status\n")
+    chunks = [json.loads(f[6:]) for f in frames[1:-1]]
     assert all(c["object"] == "chat.completion.chunk" for c in chunks)
     assert chunks[0]["choices"][0]["delta"]["role"] == "assistant"
     text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks)
@@ -588,3 +589,68 @@ def test_route_model_failure_is_a_visible_error():
         "/v1/chat/completions", json=_body(f"Translate this:\n\n{_doc(60)}")
     )
     assert r.status_code == 502 and "door down" in r.json()["detail"]
+
+
+def _frames(r):
+    return [f for f in r.text.split("\n\n") if f]
+
+
+def test_route_streaming_long_text_opens_with_a_status_event_not_content():
+    client, engine, _ = _client()
+    doc = _doc(60)
+    r = client.post(
+        "/v1/chat/completions", json=_body(f"{INSTR}\n\n{doc}", stream=True)
+    )
+    frames = _frames(r)
+    name, data = frames[0].split("\n")
+    assert name == "event: status"
+    assert json.loads(data[6:]) == {
+        "message": "Reading the document section by section…"
+    }
+    assert sum(f.startswith("event:") for f in frames) == 1
+    answer = "".join(
+        json.loads(f[6:])["choices"][0]["delta"].get("content") or ""
+        for f in frames[1:-1]
+    )
+    assert answer == "streamed" and "Reading" not in answer
+    assert frames[-1] == "data: [DONE]"
+    assert len(engine.seen) > 2  # section reads, then the streamed answer
+
+
+def test_route_streaming_short_text_has_no_status_event():
+    client, engine, _ = _client()
+    r = client.post(
+        "/v1/chat/completions", json=_body(f"{INSTR}\n\n{LONG}", stream=True)
+    )
+    assert "event:" not in r.text and "Reading" not in r.text
+    assert r.text.rstrip().endswith("data: [DONE]")
+
+
+def test_route_streaming_read_failure_is_an_error_event_then_done():
+    client, engine, _ = _client()
+
+    def boom(*a, **k):
+        raise TimeoutError("door down")
+
+    engine.generate = boom
+    r = client.post(
+        "/v1/chat/completions",
+        json=_body(f"{INSTR}\n\n{_doc(60)}", stream=True),
+    )
+    frames = _frames(r)
+    assert frames[0].startswith("event: status")
+    assert frames[1].startswith("event: error") and "door down" in frames[1]
+    assert frames[-1] == "data: [DONE]"
+
+
+def test_reads_in_sections_matches_what_prepare_does():
+    msgs = lambda c: [{"role": "user", "content": c}]  # noqa: E731
+    kw = {"long_tokens": 2000, "chunk_tokens": 1000}
+    assert li.reads_in_sections(msgs(f"{INSTR}\n\n{_doc(60)}"), **kw)
+    assert li.reads_in_sections(msgs(f"Translate this:\n\n{_doc(30)}"), **kw)
+    assert not li.reads_in_sections(msgs(f"{INSTR}\n\n{LONG}"), **kw)
+    assert not li.reads_in_sections(msgs("hello"), **kw)
+    assert not li.reads_in_sections([], **kw)
+    assert not li.reads_in_sections(
+        msgs(f"{INSTR}\n\n{_doc(60)}"), long_tokens=0, chunk_tokens=1000
+    )

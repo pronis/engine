@@ -454,13 +454,38 @@ def prepare(
         m["content"] = _shorten(m, long_tokens)
 
     instruction, document = split(out[last].get("content") or "")
-    if len(document) < FENCE_MIN:
-        return Prepared(out)
-    size = tokens(document)
-    if kind(instruction) == "transform" and size > chunk_tokens:
+    mode = _mode(instruction, document, long_tokens, chunk_tokens)
+    if mode == "transform":
         return Prepared(out, transform(instruction, document, ask, chunk_tokens))
-    if size > long_tokens:
+    if mode == "condense":
         out[last]["content"] = condense(instruction, document, ask, chunk_tokens)
-    else:
+    elif mode == "fence":
         out[last]["content"] = fenced_message(instruction, document)
     return Prepared(out)
+
+
+def _mode(instruction: str, document: str, long_tokens: int, chunk_tokens: int) -> str:
+    """What the last message needs: "plain", "fence", "condense" or "transform"."""
+    if len(document) < FENCE_MIN:
+        return "plain"
+    size = tokens(document)
+    if kind(instruction) == "transform" and size > chunk_tokens:
+        return "transform"
+    return "condense" if size > long_tokens else "fence"
+
+
+def reads_in_sections(
+    messages: list[dict], *, long_tokens: int, chunk_tokens: int
+) -> bool:
+    """True when prepare() will call the model: minutes of silence to a client
+    that streams, so the route tells it first."""
+    if long_tokens <= 0 or chunk_tokens <= 0:
+        return False
+    users = [m for m in messages if m.get("role") == "user"]
+    if not users:
+        return False
+    instruction, document = split(users[-1].get("content") or "")
+    return _mode(instruction, document, long_tokens, chunk_tokens) in (
+        "condense",
+        "transform",
+    )

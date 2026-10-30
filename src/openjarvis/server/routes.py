@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import threading
 import uuid
@@ -272,28 +273,90 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             )
             return result.get("content") or ""
 
-        try:
-            prepared = await asyncio.to_thread(
-                long_input.prepare,
-                [{"role": m.role, "content": m.content} for m in request_body.messages],
-                _ask,
-                long_tokens=agent_cfg.long_input_tokens,
-                chunk_tokens=agent_cfg.long_input_chunk_tokens,
-            )
-        except Exception as exc:
-            logging.getLogger("openjarvis.server").error(
-                "Reading long text failed", exc_info=True
-            )
-            raise HTTPException(
-                status_code=502, detail=f"Reading the long text failed: {exc}"
-            ) from exc
-        request_body.messages = [
-            m.model_copy(update={"content": p["content"]})
-            for m, p in zip(request_body.messages, prepared.messages)
+        long_messages = [
+            {"role": m.role, "content": m.content} for m in request_body.messages
         ]
-        if prepared.final is not None:
-            return _final_text_response(model, prepared.final, request_body.stream)
 
+        async def _read_long() -> str | None:
+            """Read the long text; a transform's finished answer, else None."""
+            try:
+                prepared = await asyncio.to_thread(
+                    long_input.prepare,
+                    long_messages,
+                    _ask,
+                    long_tokens=agent_cfg.long_input_tokens,
+                    chunk_tokens=agent_cfg.long_input_chunk_tokens,
+                )
+            except Exception as exc:
+                logging.getLogger("openjarvis.server").error(
+                    "Reading long text failed", exc_info=True
+                )
+                raise HTTPException(
+                    status_code=502, detail=f"Reading the long text failed: {exc}"
+                ) from exc
+            request_body.messages = [
+                m.model_copy(update={"content": p["content"]})
+                for m, p in zip(request_body.messages, prepared.messages)
+            ]
+            return prepared.final
+
+        if request_body.stream and long_input.reads_in_sections(
+            long_messages,
+            long_tokens=agent_cfg.long_input_tokens,
+            chunk_tokens=agent_cfg.long_input_chunk_tokens,
+        ):
+            # Reading takes minutes: answer the request now with a status frame
+            # (a named event, never answer content), then stream what follows.
+            async def _stream_after_reading():
+                yield _sse_event("status", {"message": READING_STATUS})
+                try:
+                    final = await _read_long()
+                    response = (
+                        _final_text_response(model, final, True)
+                        if final is not None
+                        else await _answer(
+                            request,
+                            request_body,
+                            engine,
+                            agent,
+                            model,
+                            use_server_agent,
+                            config,
+                        )
+                    )
+                except HTTPException as exc:
+                    yield _sse_event("error", {"message": exc.detail})
+                    yield "data: [DONE]\n\n"
+                    return
+                async for chunk in response.body_iterator:
+                    yield chunk
+
+            return StreamingResponse(
+                _stream_after_reading(),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
+            )
+        final = await _read_long()
+        if final is not None:
+            return _final_text_response(model, final, request_body.stream)
+
+    return await _answer(
+        request, request_body, engine, agent, model, use_server_agent, config
+    )
+
+
+#: Sent as a status event while a long pasted text is read, until the first token.
+READING_STATUS = "Reading the document section by section…"
+
+
+def _sse_event(name: str, data: dict) -> str:
+    return f"event: {name}\ndata: {json.dumps(data)}\n\n"
+
+
+async def _answer(
+    request, request_body, engine, agent, model, use_server_agent, config
+):
+    """The answer to a chat request whose messages are final."""
     # Run complexity analysis on the last user message
     complexity_info = None
     query_text_for_complexity = ""
