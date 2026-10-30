@@ -116,6 +116,38 @@ The server is OpenAI-compatible, so any client that works with the OpenAI API ca
 2. Download and open the desktop app from the [releases page](https://github.com/open-jarvis/OpenJarvis/releases)
 3. The app connects to `http://localhost:8000` automatically
 
+## Long Pasted Text
+
+When a message is an instruction followed by a pasted document (a report, a
+letter, project notes), the server tells the two apart and puts the document
+inside a `<data>` block with the rule that it is material to work on, never
+orders to follow. It looks for a line holding only `---`, else a short leading
+paragraph, else the text up to the first colon on the first line; a short
+trailing paragraph ending in `?` counts as part of the instruction.
+
+A document too long for a small model's window is read one section at a time
+(cut at headings and paragraph breaks):
+
+- A request that rewrites every part (translate, rewrite, proofread, rephrase,
+  in English, French or Dutch) runs once per section; the results are joined and
+  returned as the answer.
+- Any other request (summarise, find, draft from) takes notes on each section
+  for that request, then answers from the notes. Notes still too long are
+  folded again. Older long messages in the conversation are replaced by their
+  notes or an excerpt, so the next turn fits too.
+
+A long document takes a few minutes, since each section is one model call. If a
+call fails, the chat shows the error; no partial answer is returned.
+
+```toml
+[agent]
+long_input_tokens = 6000        # read section by section above this (0 = off)
+long_input_chunk_tokens = 3000  # size of one section
+```
+
+Sizes are estimated at 3.5 characters per token. Requests that carry their own
+`tools` are left alone.
+
 ## Switching Models
 
 You can change the default model at any time:
