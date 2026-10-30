@@ -71,6 +71,28 @@ def test_split_trailing_question_joins_the_instruction():
     assert doc.endswith("grant.") and "What are the risks" not in doc
 
 
+def test_split_trailing_request_joins_an_instruction_that_asks_nothing():
+    # The staff guide's grant prompt puts its request after the paste.
+    body = "Project notes\n\n" + "\n\n".join([LONG] * 3)
+    ask = "Draft a one-page summary for a grant application: the problem, what we do."
+    ins, doc = li.split(f"Here are our project notes: {body}\n\n{ask}")
+    assert ins == f"Here are our project notes:\n\n{ask}"
+    assert doc.startswith("Project notes") and doc.endswith("grant.")
+
+
+def test_split_trailing_verb_line_stays_when_the_head_already_asks():
+    letter = "\n\n".join([LONG] * 3) + "\n\nWrite back soon."
+    ins, doc = li.split(f"Translate this letter into English:\n{letter}")
+    assert ins == "Translate this letter into English:"
+    assert doc.endswith("Write back soon.")
+
+
+def test_split_a_label_colon_is_not_an_instruction():
+    ins, doc = li.split(f"Note: please summarise this in three points.\n\n{LONG}")
+    assert ins == "Note: please summarise this in three points."
+    assert doc == LONG.strip()
+
+
 def test_split_trailing_question_alone_makes_the_rest_the_document():
     ins, doc = li.split(f"{LONG}\n\nWhat do you think?")
     assert ins == "What do you think?" and doc == LONG.strip()
@@ -259,10 +281,11 @@ def test_transform_joins_results_in_order_with_capped_answers():
     ask = Fake(lambda s, u: f"out{len(ask.calls)}")
     out = li.transform("Translate into English", doc, ask, 500)
     assert out == "\n\n".join(f"out{i}" for i in range(1, n + 1))
-    for system, _, max_tokens in ask.calls:
-        assert system.startswith(
-            "Do this to the section below and output only the result"
-        )
+    for system, user, max_tokens in ask.calls:
+        assert system == li.TRANSFORM_SYSTEM
+        # The task sits beside the text, not only in the system prompt.
+        assert user.startswith("Task: «Translate into English»")
+        assert '<data label="section' in user
         assert 256 <= max_tokens <= li.ANSWER_CAP
     big = li.transform("Translate", "w " * 20000, ask, 3000)
     assert big and max(c[2] for c in ask.calls) == li.ANSWER_CAP
@@ -399,7 +422,7 @@ class FakeEngine:
     def generate(self, messages, *, model, temperature=0.7, max_tokens=1024, **kw):
         self.seen.append(list(messages))
         system = messages[0].content if messages[0].role.value == "system" else ""
-        if system.startswith("Do this to the section"):
+        if system == li.TRANSFORM_SYSTEM:
             return {"content": "T", "usage": {}}
         if system.startswith("You read one section"):
             return {"content": "- note", "usage": {}}
