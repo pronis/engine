@@ -306,6 +306,45 @@ def _nothing(note: str) -> bool:
     return note.strip().lower().rstrip(".! ") == "nothing relevant"
 
 
+_NUMBER = re.compile(r"\d+(?:[\s\u00a0\u202f.,]\d+)*")
+# A capitalised word after the line's first: a name, a place, an organisation.
+_NAME = re.compile(r"(?<=[\s(«\"'’])[A-ZÀ-ÖØ-Þ][\w'’-]+")
+_SENTENCE = re.compile(r"(?<=[.!?…])\s+|\n+")
+_BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s*")
+
+
+def _marks(text: str, *, line: bool = False) -> tuple[set[str], set[str]]:
+    """Numbers (digits only: "1 917", "1,917" and "1917" meet) and names in
+    text; a note line's first word is capitalised as a sentence start, not a name."""
+    numbers = {re.sub(r"\D", "", n) for n in _NUMBER.findall(text)}
+    words = _NAME.findall(f" {_BULLET.sub('', text, count=1) if line else text}")
+    if line and words and _BULLET.sub("", text, count=1).startswith(words[0]):
+        words = words[1:]
+    return numbers, set(words)
+
+
+def grounded(note: str, section: str) -> str:
+    """The note's lines whose numbers and names all stand in one sentence of
+    the section; a line with neither is kept, there being nothing to check.
+
+    Asked about something a section does not hold, Nemotron 3 Nano 4B wrote
+    an answer anyway ("the programme has 27 participants, launched in
+    Brussels", both words found elsewhere in the article), and the final
+    answer took that line over the true one from another section, 8 times in
+    8 (live eval, 2026-10-30). Numbers and names cross languages, so a French
+    note on an English section still passes."""
+    sentences = [_marks(s) for s in _SENTENCE.split(section) if s.strip()]
+    kept = []
+    for line in note.splitlines():
+        numbers, names = _marks(line, line=True)
+        if (numbers or names) and not any(
+            numbers <= n and names <= m for n, m in sentences
+        ):
+            continue
+        kept.append(line)
+    return "\n".join(kept).strip()
+
+
 def notes(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
     """Notes on the document for the instruction, one call per section, folded
     again while still over chunk_tokens. Cached by instruction and document."""
@@ -320,8 +359,10 @@ def notes(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
         kept = []
         for i, sec in enumerate(secs, 1):
             label = f"section {i} of {len(secs)}"
-            note = _call(ask, system, fence(sec, label, rule=False), NOTE_TOKENS)
-            if not _nothing(note):
+            note = grounded(
+                _call(ask, system, fence(sec, label, rule=False), NOTE_TOKENS), sec
+            )
+            if note and not _nothing(note):
                 kept.append(note)
         joined = "\n\n".join(kept) or "Nothing relevant was found."
         if tokens(joined) <= chunk_tokens or len(joined) >= len(text):
