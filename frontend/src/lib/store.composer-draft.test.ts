@@ -56,3 +56,10 @@ describe('composer draft', () => {
     expect(store.getState().composerDraft).toBe('ab');
   });
 });
+
+describe('paste limit setting', () => {
+  it('defaults to 6000 tokens', async () => {
+    const store = await freshStore();
+    expect(store.getState().settings.pasteLimitTokens).toBe(6000);
+  });
+});

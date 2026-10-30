@@ -2,8 +2,15 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
-import { streamChat, streamResearch } from '../../lib/sse';
-import { fetchSavings, getBase } from '../../lib/api';
+import { streamChat, streamResearch, readNotice } from '../../lib/sse';
+import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
+import {
+  ATTACH_ACCEPT,
+  composeMessage,
+  exceedsPasteLimit,
+  readAttachment,
+  type Attachment,
+} from '../../lib/attachments';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
 import {
@@ -12,6 +19,7 @@ import {
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
 import { TranscriptPreview } from './TranscriptPreview';
+import { AttachmentChip, AttachStatus, PasteHint } from './AttachmentBar';
 import { useSpeech } from '../../hooks/useSpeech';
 import type {
   A2uiNode,
@@ -88,6 +96,10 @@ export function InputArea() {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [attachStatus, setAttachStatus] = useState<string | null>(null);
+  const [dragOver, setDragOver] = useState(false);
 
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
@@ -95,6 +107,7 @@ export function InputArea() {
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
   const maxTokens = useAppStore((s) => s.settings.maxTokens);
+  const pasteLimitTokens = useAppStore((s) => s.settings.pasteLimitTokens);
   const temperature = useAppStore((s) => s.settings.temperature);
   const createConversation = useAppStore((s) => s.createConversation);
   const addMessage = useAppStore((s) => s.addMessage);
@@ -163,6 +176,20 @@ export function InputArea() {
     el.style.height = Math.min(el.scrollHeight, 200) + 'px';
   }, [input]);
 
+  const attachFile = useCallback(async (file: File) => {
+    try {
+      setAttachment(
+        await readAttachment(file, {
+          extract: extractDocumentText,
+          transcribe: (f) => transcribeAudio(f, f.name),
+          onStatus: setAttachStatus,
+        }),
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   const stopStreaming = useCallback(() => {
     abortRef.current?.abort();
     if (timerRef.current) {
@@ -173,14 +200,15 @@ export function InputArea() {
   }, [resetStream]);
 
   const sendMessage = useCallback(async () => {
-    const content = input.trim();
-    if (!content || streamState.isStreaming) return;
+    const content = composeMessage(input, attachment);
+    if (!content || streamState.isStreaming || attachStatus) return;
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
       return;
     }
 
     setInput('');
+    setAttachment(null);
 
     let convId = activeId;
     if (!convId) {
@@ -383,7 +411,12 @@ export function InputArea() {
       )) {
         const eventName = sseEvent.event;
 
-        if (eventName === 'agent_turn_start') {
+        const notice = readNotice(sseEvent);
+        if (notice?.kind === 'error') {
+          throw new Error(notice.message);
+        } else if (notice) {
+          setStreamState({ phase: notice.message });
+        } else if (eventName === 'agent_turn_start') {
           setStreamState({ phase: 'Agent thinking...' });
         } else if (eventName === 'inference_start') {
           setStreamState({ phase: 'Generating...' });
@@ -562,6 +595,8 @@ export function InputArea() {
     }
   }, [
     input,
+    attachment,
+    attachStatus,
     activeId,
     selectedModel,
     streamState.isStreaming,
@@ -583,7 +618,24 @@ export function InputArea() {
   };
 
   return (
-    <div className="px-4 pb-4 pt-2" style={{ maxWidth: 'var(--chat-max-width)', margin: '0 auto', width: '100%' }}>
+    <div
+      className="px-4 pb-4 pt-2"
+      style={{ maxWidth: 'var(--chat-max-width)', margin: '0 auto', width: '100%' }}
+      onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
+        e.preventDefault();
+        setDragOver(true);
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDragOver(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        const file = e.dataTransfer.files[0];
+        if (file && !streamState.isStreaming) void attachFile(file);
+      }}
+    >
       <div className="mb-2 flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <button
@@ -628,11 +680,13 @@ export function InputArea() {
           onDismiss={clearSpeechError}
         />
       )}
+      <AttachStatus status={attachStatus} />
+      {attachment && <AttachmentChip attachment={attachment} onRemove={() => setAttachment(null)} />}
       <div
         className="flex items-center gap-2 rounded-2xl px-4 py-3 transition-shadow"
         style={{
           background: 'var(--color-input-bg)',
-          border: '1px solid var(--color-input-border)',
+          border: `1px solid ${dragOver ? 'var(--color-accent)' : 'var(--color-input-border)'}`,
           boxShadow: 'var(--shadow-sm)',
         }}
       >
@@ -658,6 +712,28 @@ export function InputArea() {
           </button>
         ) : (
           <div className="flex items-center gap-1">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept={ATTACH_ACCEPT}
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void attachFile(file);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={streamState.isStreaming || !!attachStatus}
+              title="Attach a document or a recording"
+              aria-label="Attach a document or a recording"
+              className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
+              style={{ color: 'var(--color-text-tertiary)' }}
+            >
+              <Paperclip size={16} />
+            </button>
             <MicButton
               state={speechState}
               onClick={handleMicClick}
@@ -666,12 +742,12 @@ export function InputArea() {
             />
             <button
               onClick={sendMessage}
-              disabled={streamState.isStreaming || !input.trim() || modelLoading || !selectedModel}
+              disabled={streamState.isStreaming || (!input.trim() && !attachment) || !!attachStatus || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
               style={{
-                background: input.trim() ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
-                color: input.trim() ? 'white' : 'var(--color-text-tertiary)',
+                background: input.trim() || attachment ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                color: input.trim() || attachment ? 'white' : 'var(--color-text-tertiary)',
               }}
             >
               <Send size={16} />
@@ -679,6 +755,7 @@ export function InputArea() {
           </div>
         )}
       </div>
+      <PasteHint show={exceedsPasteLimit(input, pasteLimitTokens)} />
       <div className="flex items-center justify-center mt-2 text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
         <span>
           <kbd className="font-mono">Enter</kbd> to send &middot;{' '}

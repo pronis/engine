@@ -107,3 +107,16 @@ export async function* streamResearch(
     reader.releaseLock();
   }
 }
+
+// The engine announces what it is doing before the first token (`status`) and
+// reports a failure it hit before streaming began (`error`) as named frames.
+export function readNotice(ev: SSEEvent): { kind: 'status' | 'error'; message: string } | null {
+  if (ev.event !== 'status' && ev.event !== 'error') return null;
+  try {
+    const message = JSON.parse(ev.data)?.message;
+    if (typeof message === 'string' && message) return { kind: ev.event, message };
+  } catch {
+    // Fall through to the generic error below.
+  }
+  return ev.event === 'error' ? { kind: 'error', message: 'The server reported an error.' } : null;
+}

@@ -127,6 +127,8 @@ interface Settings {
   defaultAgent: string;
   temperature: number;
   maxTokens: number;
+  // Pasted text past this many tokens gets a hint that it is read in sections.
+  pasteLimitTokens: number;
   speechEnabled: boolean;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
@@ -142,6 +144,7 @@ function loadSettings(): Settings {
     defaultAgent: '',
     temperature: 0.7,
     maxTokens: 4096,
+    pasteLimitTokens: 6000,
     speechEnabled: false,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
