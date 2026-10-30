@@ -58,6 +58,14 @@ _RECONNECT_DRAFT_MSG = (
 _DRAFT_MAX_SUBJECT = 300
 _DRAFT_MAX_BODY = 50_000
 _DRAFT_MAX_ADDRESSES = 50
+# Read-tool caps. Their output goes into a small local model's context, so a
+# search/list is at most 25 rows, a message body 4000 characters and a whole
+# reply 20000: one huge thread must not push the conversation out of the window.
+_READ_MAX_RESULTS = 25
+_READ_MAX_QUERY = 500
+_READ_BODY_CAP = 4_000
+_READ_TOTAL_CAP = 20_000
+_READ_HEADER_CAP = 300
 _DEFAULT_CREDENTIALS_PATH = str(DEFAULT_CONFIG_DIR / "connectors" / "gmail.json")
 
 # Token refresh is delegated to the shared google_auth helper so Calendar,
@@ -75,6 +83,10 @@ class GmailDraftRefused(ValueError):
     """A draft the assistant may not write; the text is shown to the model."""
 
 
+class GmailReadRefused(ValueError):
+    """A read the assistant may not make; the text is shown to the model."""
+
+
 # ---------------------------------------------------------------------------
 # Module-level API functions (easy to patch in tests)
 # ---------------------------------------------------------------------------
@@ -85,6 +97,7 @@ def _gmail_api_list_messages(
     *,
     page_token: Optional[str] = None,
     query: str = "",
+    max_results: int = 0,
 ) -> Dict[str, Any]:
     """Call the Gmail ``messages.list`` endpoint.
 
@@ -96,6 +109,8 @@ def _gmail_api_list_messages(
         Pagination token from a previous response's ``nextPageToken``.
     query:
         Gmail search query string (e.g. ``"is:unread"``).
+    max_results:
+        Page size (``maxResults``); 0 keeps Gmail's default of 100.
 
     Returns
     -------
@@ -108,6 +123,8 @@ def _gmail_api_list_messages(
         params["pageToken"] = page_token
     if query:
         params["q"] = query
+    if max_results:
+        params["maxResults"] = str(max_results)
 
     resp = httpx.get(
         f"{_GMAIL_API_BASE}/messages",
@@ -191,8 +208,10 @@ def _gmail_api_list_labels(token: str) -> Dict[str, Any]:
     return resp.json()
 
 
-def _gmail_api_get_message(token: str, msg_id: str) -> Dict[str, Any]:
-    """Fetch a single Gmail message by ID (``full`` format).
+def _gmail_api_get_message(
+    token: str, msg_id: str, *, fmt: str = "full"
+) -> Dict[str, Any]:
+    """Fetch a single Gmail message by ID (``full`` format unless *fmt* says so).
 
     Parameters
     ----------
@@ -208,6 +227,18 @@ def _gmail_api_get_message(token: str, msg_id: str) -> Dict[str, Any]:
     """
     resp = httpx.get(
         f"{_GMAIL_API_BASE}/messages/{msg_id}",
+        headers={"Authorization": f"Bearer {token}"},
+        params={"format": fmt},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _gmail_api_get_thread(token: str, thread_id: str) -> Dict[str, Any]:
+    """Call ``threads.get`` (``full`` format): every message of a conversation."""
+    resp = httpx.get(
+        f"{_GMAIL_API_BASE}/threads/{thread_id}",
         headers={"Authorization": f"Bearer {token}"},
         params={"format": "full"},
         timeout=30.0,
@@ -798,6 +829,111 @@ class GmailConnector(BaseConnector):
             f"Draft {created.get('id', '')} saved in Gmail's Drafts folder. "
             "It was NOT sent: the person reviews and sends it from Gmail."
         )
+
+    def _read_guard(self) -> None:
+        if not self.is_connected():
+            raise GmailReadRefused(
+                "Gmail is not connected. Connect Gmail with Google sign-in first."
+            )
+
+    @staticmethod
+    def _format_message(msg: Dict[str, Any], *, body: bool) -> str:
+        """Plain text for one message: untrusted headers folded to one line.
+
+        Mail content is returned as text and never interpreted.
+        """
+        payload = msg.get("payload", {})
+        hdrs = payload.get("headers", [])
+
+        def one(name: str) -> str:
+            return " ".join(_extract_header(hdrs, name).split())[:_READ_HEADER_CAP]
+
+        lines = [
+            f"id: {msg.get('id', '')}  thread: {msg.get('threadId', '')}",
+            f"From: {one('From')}",
+            f"To: {one('To')}",
+            f"Date: {one('Date')}",
+            f"Subject: {one('Subject')}",
+        ]
+        if body:
+            text = _decode_body(payload).strip()
+            if len(text) > _READ_BODY_CAP:
+                text = text[:_READ_BODY_CAP] + f"\n[... cut at {_READ_BODY_CAP} chars]"
+            lines.append(f"Body:\n{text}")
+        else:
+            snippet = " ".join(str(msg.get("snippet", "")).split())
+            lines.append(f"Snippet: {snippet[:_READ_HEADER_CAP]}")
+        return "\n".join(lines)
+
+    def search(self, *, query: str, max_results: Any = 20) -> str:
+        """Read-only: ``messages.list`` then metadata ``messages.get``, one row each."""
+        if not isinstance(query, str) or not query.strip():
+            raise GmailReadRefused("Give a non-empty search query.")
+        if len(query) > _READ_MAX_QUERY:
+            raise GmailReadRefused(f"The query is over {_READ_MAX_QUERY} characters.")
+        try:
+            limit = max(1, min(_READ_MAX_RESULTS, int(max_results)))
+        except (TypeError, ValueError):
+            raise GmailReadRefused("max_results must be an integer.") from None
+        self._read_guard()
+        stubs = _call_with_refresh(
+            _gmail_api_list_messages,
+            self._credentials_path,
+            query=query.strip(),
+            max_results=limit,
+        ).get("messages", [])[:limit]
+        rows = []
+        for stub in stubs:
+            if not _GMAIL_ID_RE.fullmatch(str(stub.get("id", ""))):
+                continue
+            msg = _call_with_refresh(
+                _gmail_api_get_message,
+                self._credentials_path,
+                stub["id"],
+                fmt="metadata",
+            )
+            rows.append(self._format_message(msg, body=False))
+        if not rows:
+            return "No messages found."
+        return f"{len(rows)} message(s):\n\n" + "\n\n".join(rows)
+
+    def list_unread(self, *, label: str = "INBOX", max_results: Any = 20) -> str:
+        """Unread mail, optionally in one label: a search with ``is:unread``."""
+        label = (label or "").strip()
+        if re.search(r'["\x00-\x1f]', label) or len(label) > 100:
+            raise GmailReadRefused("Not a valid label name.")
+        query = "is:unread" + (f' label:"{label}"' if label else "")
+        return self.search(query=query, max_results=max_results)
+
+    def get_thread(self, *, thread_id: str) -> str:
+        """Every message of a conversation, headers and plain-text body."""
+        if not isinstance(thread_id, str) or not _GMAIL_ID_RE.fullmatch(thread_id):
+            raise GmailReadRefused(f"Not a valid Gmail id: {str(thread_id)[:40]!r}.")
+        self._read_guard()
+        try:
+            thread = _call_with_refresh(
+                _gmail_api_get_thread, self._credentials_path, thread_id
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                raise GmailReadRefused(f"No thread {thread_id}.") from exc
+            raise
+        messages = thread.get("messages", [])
+        out: List[str] = []
+        used = 0
+        for i, msg in enumerate(messages):
+            part = self._format_message(msg, body=True)
+            if used + len(part) > _READ_TOTAL_CAP:
+                out.append(
+                    f"[{len(messages) - i} more message(s) not shown: "
+                    f"reply capped at {_READ_TOTAL_CAP} chars]"
+                )
+                break
+            out.append(part)
+            used += len(part)
+        if not out:
+            return "The thread has no messages."
+        return f"Thread {thread_id}, {len(messages)} message(s):\n\n" + "\n\n".join(out)
 
     def sync_status(self) -> SyncStatus:
         """Return sync progress from the most recent :meth:`sync` call."""

@@ -65,14 +65,24 @@ def test_tool_set_is_exactly_the_allowed_one(tmp_path: Path) -> None:
         "_gmail_api_list_labels",
         # Deliberate addition: drafts.create; there is still no send helper.
         "_gmail_api_create_draft",
+        # Deliberate addition: threads.get, a GET; tests/tools/test_gmail_read.py.
+        "_gmail_api_get_thread",
     }
     # Executable engine tools touching Gmail.
     import importlib
 
     importlib.reload(importlib.import_module("openjarvis.tools.gmail_move"))
     importlib.reload(importlib.import_module("openjarvis.tools.gmail_draft"))
+    importlib.reload(importlib.import_module("openjarvis.tools.gmail_read"))
     gm = {k for k in ToolRegistry.keys() if "gmail" in k or "mail" in k}
-    assert gm == {"gmail_move", "gmail_draft"}
+    assert gm == {
+        "gmail_move",
+        "gmail_draft",
+        # Deliberate addition: the three read-only tools, GET endpoints only.
+        "gmail_search_emails",
+        "gmail_get_thread",
+        "gmail_list_unread",
+    }
 
 
 def test_good_move_adds_label_and_archives(tmp_path: Path, api) -> None:
