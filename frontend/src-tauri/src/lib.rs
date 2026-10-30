@@ -2964,9 +2964,9 @@ fn upsert_toml_value(
 // ---------------------------------------------------------------------------
 
 /// The tools a guest build offers. `[tools] enabled` REPLACES the engine's
-/// defaults, so everything wanted is named. The three Gmail read tools are
-/// connector tools, not in `ToolRegistry` today: the builder drops a name it
-/// does not know, so they take effect when a registered tool carries them.
+/// defaults, so everything wanted is named. Every name here must be a tool in
+/// `ToolRegistry` (`openjarvis/tools/__init__.py`): the engine drops an
+/// unknown name silently.
 const GUEST_TOOLS: &[&str] = &[
     "think",
     "calculator",
