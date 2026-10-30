@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -78,7 +79,10 @@ class TestWebSearchTool:
             resp.raise_for_status = MagicMock()
             return resp
 
-        with patch.dict("os.environ", {}, clear=True):
+        # Keep the suite's isolated OPENJARVIS_HOME: with it cleared the tool
+        # reads the developer's real config.toml, whose engine may be searxng.
+        isolated = {"OPENJARVIS_HOME": os.environ["OPENJARVIS_HOME"]}
+        with patch.dict("os.environ", isolated, clear=True):
             monkeypatch.setattr(httpx, "get", _get)
             monkeypatch.delitem(sys.modules, "tavily", raising=False)
             tool = WebSearchTool(api_key=None)
