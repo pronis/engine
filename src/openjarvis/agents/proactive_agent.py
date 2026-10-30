@@ -73,7 +73,7 @@ data from the user's connected sources (email, messages, calendar). Your job is 
 2. For each action, output a JSON object in your response inside a ```json ... ``` block.
 
 Each action object must have these fields:
-  - action_type: one of email_delete | email_archive | sms_send | sms_draft_reply |
+  - action_type: one of email_archive | sms_send | sms_draft_reply |
                  calendar_decline | calendar_accept | no_action
   - description: human-readable sentence explaining what you will do
   - payload: dict with the data needed to execute. ALWAYS include:
@@ -123,14 +123,6 @@ invite (use exactly this shape; substitute real ids from the digest):
     "permission_key": "email_archive:from:on+stories@substack.com",
     "tier": "low",
     "reasoning": "Routine newsletter — safe to archive."
-  },
-  {
-    "action_type": "email_delete",
-    "description": "Delete Wells Fargo marketing email",
-    "payload": {"doc_id": "gmail:18fa...", "message_id": "18fa..."},
-    "permission_key": "email_delete:from:wf.com",
-    "tier": "low",
-    "reasoning": "Marketing email, user already has account."
   }
 ]
 ```
