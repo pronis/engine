@@ -129,11 +129,13 @@ The fastest way is to use the App Manifest — paste this JSON to configure ever
 
 ### What the assistant can do with your mail (Google sign-in)
 
-When Gmail is connected through Google sign-in, the assistant can **read and search** mail and **move** a message or conversation to another folder. A folder is a Gmail label: the assistant adds an existing label you created (or puts the mail back in the inbox) and can take it out of the inbox so it is archived. It never removes your other labels and never creates labels.
+When Gmail is connected through Google sign-in, the assistant can **read and search** mail, **move** a message or conversation to another folder, and **write drafts**. A folder is a Gmail label: the assistant adds an existing label you created (or puts the mail back in the inbox) and can take it out of the inbox so it is archived. It never removes your other labels and never creates labels.
 
-It **cannot** send, reply, draft, delete, move to Trash or Spam, or change read, starred or other system labels. The engine offers no tool for any of these, and `gmail_move` refuses them in code. The Google permission used for moving (`gmail.modify`) is broader than that on its own, so the limit comes from the tools, not from the permission.
+A draft, new or a reply to a message you name, is saved in your Gmail **Drafts** folder with the recipients, subject and plain-text body the assistant prepared (`gmail_draft`). Nothing is sent: you open the draft in Gmail, review it and send it yourself. A reply lands in the same conversation, with the original's reply headers, and a reply with no subject keeps "Re: " plus the original subject.
 
-Moving needs that permission. A Gmail connected before it was requested, for reading only, keeps working for reading, and the assistant answers a move with "Reconnect Gmail to allow moving mail". Reconnect Gmail once (Desktop: Channels tab, Gmail, Reconnect) to allow it. The app-password connection below is read-only and cannot move mail.
+It **cannot** send, delete, move to Trash or Spam, or change read, starred or other system labels. The engine offers no tool for any of these, and `gmail_move` and `gmail_draft` refuse them in code (the draft tool only calls Google's draft-creation endpoint). The Google permission used for moving and drafting (`gmail.modify`) is broader than that on its own, so the limit comes from the tools, not from the permission.
+
+Moving and drafting need that permission. A Gmail connected before it was requested, for reading only, keeps working for reading, and the assistant answers a move with "Reconnect Gmail to allow moving mail" (or "...to allow writing drafts"). Reconnect Gmail once (Desktop: Channels tab, Gmail, Reconnect) to allow it. The app-password connection below is read-only and cannot move mail or write drafts.
 
 ### Setup (App Password — recommended)
 

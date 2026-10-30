@@ -12,6 +12,7 @@ import email.utils
 import logging
 import re
 from datetime import datetime
+from email.message import EmailMessage
 from html.parser import HTMLParser
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
@@ -51,6 +52,12 @@ _GMAIL_ID_RE = re.compile(r"[0-9a-f]{8,32}")
 _RECONNECT_MSG = (
     "Gmail was connected for reading only. Reconnect Gmail to allow moving mail."
 )
+_RECONNECT_DRAFT_MSG = (
+    "Gmail was connected for reading only. Reconnect Gmail to allow writing drafts."
+)
+_DRAFT_MAX_SUBJECT = 300
+_DRAFT_MAX_BODY = 50_000
+_DRAFT_MAX_ADDRESSES = 50
 _DEFAULT_CREDENTIALS_PATH = str(DEFAULT_CONFIG_DIR / "connectors" / "gmail.json")
 
 # Token refresh is delegated to the shared google_auth helper so Calendar,
@@ -62,6 +69,10 @@ GmailAuthError = GoogleAuthError
 
 class GmailMoveRefused(ValueError):
     """A move the assistant may never make; the text is shown to the model."""
+
+
+class GmailDraftRefused(ValueError):
+    """A draft the assistant may not write; the text is shown to the model."""
 
 
 # ---------------------------------------------------------------------------
@@ -150,6 +161,23 @@ def _gmail_api_modify_thread(
         timeout=30.0,
     )
     resp.raise_for_status()
+
+
+def _gmail_api_create_draft(
+    token: str, raw: str, thread_id: str = ""
+) -> Dict[str, Any]:
+    """Call ``drafts.create``: saves into Drafts; no send helper exists."""
+    message: Dict[str, Any] = {"raw": raw}
+    if thread_id:
+        message["threadId"] = thread_id
+    resp = httpx.post(
+        f"{_GMAIL_API_BASE}/drafts",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"message": message},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
 
 
 def _gmail_api_list_labels(token: str) -> Dict[str, Any]:
@@ -668,6 +696,109 @@ class GmailConnector(BaseConnector):
             " and out of the inbox." if archive else "."
         )
 
+    @staticmethod
+    def _draft_addresses(field: str, value: Any, required: bool) -> str:
+        parts = [value] if isinstance(value, str) else list(value or [])
+        if any(not isinstance(x, str) or re.search(r"[\r\n]", x) for x in parts):
+            raise GmailDraftRefused(f"'{field}' must be plain addresses on one line.")
+        pairs = [
+            (n, a.strip()) for n, a in email.utils.getaddresses(parts) if n or a.strip()
+        ]
+        if not pairs and required:
+            raise GmailDraftRefused(f"'{field}' needs at least one address.")
+        if len(pairs) > _DRAFT_MAX_ADDRESSES:
+            raise GmailDraftRefused(f"'{field}' has more than {_DRAFT_MAX_ADDRESSES}.")
+        for _, addr in pairs:
+            if not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+", addr):
+                raise GmailDraftRefused(f"Not a valid email address in '{field}'.")
+        return ", ".join(email.utils.formataddr(p) for p in pairs)
+
+    def draft(
+        self,
+        *,
+        to: Any,
+        body: str,
+        subject: str = "",
+        cc: Any = "",
+        reply_to_message_id: str = "",
+    ) -> str:
+        """Save a plain-text draft in Gmail's Drafts folder; it is never sent.
+
+        With *reply_to_message_id* the draft joins that message's thread and
+        carries its In-Reply-To / References. Raises :class:`GmailDraftRefused`
+        with text for the model.
+        """
+        to_h = self._draft_addresses("to", to, True)
+        cc_h = self._draft_addresses("cc", cc, False)
+        subject = (subject or "").strip()
+        if re.search(r"[\r\n]", subject):
+            raise GmailDraftRefused("'subject' must be one line.")
+        if len(subject) > _DRAFT_MAX_SUBJECT:
+            raise GmailDraftRefused(f"Subject is over {_DRAFT_MAX_SUBJECT} characters.")
+        if not (body or "").strip():
+            raise GmailDraftRefused("The body is empty.")
+        if len(body) > _DRAFT_MAX_BODY:
+            raise GmailDraftRefused(f"Body is over {_DRAFT_MAX_BODY} characters.")
+        if reply_to_message_id and not _GMAIL_ID_RE.fullmatch(reply_to_message_id):
+            raise GmailDraftRefused(
+                f"Not a valid Gmail id: {reply_to_message_id[:40]!r}."
+            )
+        if not subject and not reply_to_message_id:
+            raise GmailDraftRefused("A new mail needs a subject.")
+        tokens = load_tokens(self._credentials_path) or {}
+        granted = tokens.get("scope")
+        if granted and _GMAIL_MODIFY_SCOPE not in granted.split():
+            raise GmailDraftRefused(_RECONNECT_DRAFT_MSG)
+        try:
+            thread_id = ""
+            msg = EmailMessage()
+            if reply_to_message_id:
+                try:
+                    orig = _call_with_refresh(
+                        _gmail_api_get_message,
+                        self._credentials_path,
+                        reply_to_message_id,
+                    )
+                except httpx.HTTPStatusError as exc:
+                    if exc.response is not None and exc.response.status_code == 404:
+                        raise GmailDraftRefused(
+                            f"No message {reply_to_message_id} to reply to."
+                        ) from exc
+                    raise
+                hdrs = orig.get("payload", {}).get("headers", [])
+                # Received headers are untrusted too: fold to one line.
+                one = lambda n: " ".join(_extract_header(hdrs, n).split())  # noqa: E731
+                thread_id = orig.get("threadId", "")
+                if not subject:
+                    orig_subject = one("Subject")
+                    subject = (
+                        orig_subject
+                        if orig_subject.lower().startswith("re:")
+                        else f"Re: {orig_subject}"
+                    )
+                if one("Message-ID"):
+                    msg["In-Reply-To"] = one("Message-ID")
+                    msg["References"] = " ".join(
+                        x for x in (one("References"), one("Message-ID")) if x
+                    )
+            msg["To"] = to_h
+            if cc_h:
+                msg["Cc"] = cc_h
+            msg["Subject"] = subject
+            msg.set_content(body)
+            raw = base64.urlsafe_b64encode(msg.as_bytes()).decode("ascii")
+            created = _call_with_refresh(
+                _gmail_api_create_draft, self._credentials_path, raw, thread_id
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 403:
+                raise GmailDraftRefused(_RECONNECT_DRAFT_MSG) from exc
+            raise
+        return (
+            f"Draft {created.get('id', '')} saved in Gmail's Drafts folder. "
+            "It was NOT sent: the person reviews and sends it from Gmail."
+        )
+
     def sync_status(self) -> SyncStatus:
         """Return sync progress from the most recent :meth:`sync` call."""
         return SyncStatus(
@@ -773,6 +904,40 @@ class GmailConnector(BaseConnector):
                         },
                     },
                     "required": ["label"],
+                },
+                category="communication",
+            ),
+            ToolSpec(
+                name="gmail_draft",
+                description=(
+                    "Write a plain-text email draft into the user's Gmail Drafts "
+                    "folder, new or as a reply (reply_to_message_id). It is never "
+                    "sent: the person reviews and sends it from Gmail."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "to": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Recipient email addresses",
+                        },
+                        "cc": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Cc email addresses",
+                        },
+                        "subject": {
+                            "type": "string",
+                            "description": "Subject; empty on a reply keeps 'Re: ...'",
+                        },
+                        "body": {"type": "string", "description": "Plain-text body"},
+                        "reply_to_message_id": {
+                            "type": "string",
+                            "description": "Message id to reply to (same thread)",
+                        },
+                    },
+                    "required": ["to", "body"],
                 },
                 category="communication",
             ),

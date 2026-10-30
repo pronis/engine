@@ -52,6 +52,8 @@ def test_tool_set_is_exactly_the_allowed_one(tmp_path: Path) -> None:
         "gmail_get_thread",
         "gmail_list_unread",
         "gmail_move",
+        # Deliberate addition: drafts only, tests/tools/test_gmail_draft.py.
+        "gmail_draft",
     }
     # API helpers: a new send/delete/trash call would show up here.
     helpers = {n for n in dir(gmail_mod) if n.startswith("_gmail_api_")}
@@ -61,13 +63,16 @@ def test_tool_set_is_exactly_the_allowed_one(tmp_path: Path) -> None:
         "_gmail_api_modify_message",
         "_gmail_api_modify_thread",
         "_gmail_api_list_labels",
+        # Deliberate addition: drafts.create; there is still no send helper.
+        "_gmail_api_create_draft",
     }
     # Executable engine tools touching Gmail.
     import importlib
 
     importlib.reload(importlib.import_module("openjarvis.tools.gmail_move"))
+    importlib.reload(importlib.import_module("openjarvis.tools.gmail_draft"))
     gm = {k for k in ToolRegistry.keys() if "gmail" in k or "mail" in k}
-    assert gm == {"gmail_move"}
+    assert gm == {"gmail_move", "gmail_draft"}
 
 
 def test_good_move_adds_label_and_archives(tmp_path: Path, api) -> None:
