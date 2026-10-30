@@ -151,6 +151,34 @@ long_input_chunk_tokens = 3000  # size of one section
 Sizes are estimated at 3.5 characters per token. Requests that carry their own
 `tools` are left alone.
 
+## Attaching Documents and Recordings
+
+In the desktop and browser app the paperclip beside the message box attaches a
+file; dragging a file onto the chat box does the same. A PDF, Word (`.docx`),
+text or Markdown file is read to text by the engine (up to 20 MB). A meeting
+recording (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) is transcribed first, which
+takes a while on a laptop (the box says "Transcribing the recording…"), and
+needs speech-to-text to be available. The attached file shows as a chip above
+the box, with a cross to remove it.
+
+Sending puts what you typed, a `---` line, then the file's text in one message,
+so the long-text reading above applies. Without a typed instruction, a document
+gets "Summarise this document." and a recording gets a request for the minutes:
+decisions, actions with owner and deadline, open questions, figures and names
+quoted as said. The engine route behind it is `POST /v1/connectors/upload/extract`
+(multipart `file`; answers `filename`, `text`, `chars`; 413 over 20 MB, 415 for
+another type).
+
+A message over the limit shows a hint under the box: it will be read section
+by section and take a few minutes, and attaching the file works too. The paste
+is never blocked. The limit is Settings, Model Defaults, "Long text hint"
+(default 6,000 tokens, counted at 3.5 characters per token).
+
+While the engine reads a long document section by section, the chat shows
+"Reading the document section by section…" in place of the answer, until the
+first words arrive. The engine sends it as a `status` event ahead of the
+streamed answer.
+
 ## Switching Models
 
 You can change the default model at any time:
