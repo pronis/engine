@@ -10,6 +10,10 @@ API-backed engine over the DuckDuckGo HTML scrape:
 * ``SERPLY_API_KEY`` set → Serply, a Google SERP proxy
 * none of them → You.com, keyless free tier (no signup, rate limited per IP)
 
+``searxng`` (a self-hosted SearXNG, URL from ``OPENJARVIS_SEARXNG_URL`` or
+``[tools.web_search] searxng_url``) is never picked by ``auto``: it is chosen
+by name, so a stray URL cannot reroute an install's queries.
+
 The keyless tier is what makes a fresh install API-backed with zero config.
 DuckDuckGo remains the last resort for every engine, and dropping to it is now
 logged at WARNING with the reason, so a typo'd key no longer looks identical to
@@ -44,7 +48,8 @@ SERPLY_API_KEY_ENV = "SERPLY_API_KEY"
 SERPLY_LOCATION_ENV = "SERPLY_PROXY_LOCATION"
 
 ENGINE_ENV = "OPENJARVIS_WEB_SEARCH_ENGINE"
-ENGINES = ("auto", "youcom", "tavily", "duckduckgo", "serply")
+SEARXNG_URL_ENV = "OPENJARVIS_SEARXNG_URL"
+ENGINES = ("auto", "youcom", "tavily", "duckduckgo", "serply", "searxng")
 
 # Identifies OpenJarvis to You.com. The keyless tier carries no API key, so the
 # User-Agent is the only attribution signal; sent to You.com hosts only.
@@ -89,6 +94,7 @@ class WebSearchTool(BaseTool):
         youcom_api_key: str | None = None,
         serply_api_key: str | None = None,
         serply_location: str | None = None,
+        searxng_url: str | None = None,
     ):
         """Configure the search engine.
 
@@ -104,7 +110,26 @@ class WebSearchTool(BaseTool):
         self._serply_location = serply_location or os.environ.get(SERPLY_LOCATION_ENV)
         self._max_results = max_results
 
-        requested = (engine or os.environ.get(ENGINE_ENV) or "auto").strip().lower()
+        # Environment first, then ``[tools.web_search]`` in config.toml, which
+        # is where the HAI OS setup card writes it (the gateway unit sets no
+        # tool environment). The file is read only when something is missing.
+        engine = engine or os.environ.get(ENGINE_ENV)
+        searxng_url = searxng_url or os.environ.get(SEARXNG_URL_ENV)
+        configured = None
+        if not (engine and searxng_url):
+            try:
+                from openjarvis.core.config import load_config
+
+                configured = load_config().tools.web_search
+            except Exception:  # a broken config must not break tool loading
+                configured = None
+        self._searxng_url = (
+            searxng_url or getattr(configured, "searxng_url", "") or ""
+        ).strip()
+
+        requested = (
+            (engine or getattr(configured, "engine", "") or "auto").strip().lower()
+        )
         if requested not in ENGINES:
             logger.warning(
                 "Unknown web search engine %r (expected one of %s); using 'auto'",
@@ -435,6 +460,50 @@ class WebSearchTool(BaseTool):
             metadata=metadata,
         )
 
+    @staticmethod
+    def _format_searxng_results(
+        payload: dict[str, Any], max_results: int
+    ) -> tuple[str, int]:
+        """Render a SearXNG JSON payload in the shared result format.
+
+        SearXNG has no result-count parameter, so the cut is made here.
+        """
+        parts: list[str] = []
+        for item in (payload.get("results") or [])[:max_results]:
+            title = item.get("title") or "Untitled"
+            url = item.get("url", "")
+            content = item.get("content", "")
+            parts.append(f"### {title}\nSource: {url}\nSummary: {content}")
+        return "\n\n---\n\n".join(parts), len(parts)
+
+    def _searxng_search(self, query: str, max_results: int) -> ToolResult:
+        """Search a self-hosted SearXNG: only ``q`` and ``format`` are sent."""
+        import httpx
+
+        try:
+            response = httpx.get(
+                f"{self._searxng_url.rstrip('/')}/search",
+                params={"q": query, "format": "json"},
+                headers={"Accept": "application/json"},
+                timeout=30.0,
+            )
+            response.raise_for_status()
+            payload = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise _WebSearchEngineError(
+                f"SearXNG search failed with HTTP {exc.response.status_code}"
+            ) from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise _WebSearchEngineError(f"SearXNG search failed: {exc}") from exc
+
+        formatted, count = self._format_searxng_results(payload, max_results)
+        return ToolResult(
+            tool_name="web_search",
+            content=formatted or "No results found.",
+            success=True,
+            metadata={"num_results": count, "engine": "searxng"},
+        )
+
     def _duckduckgo_search(self, query: str, max_results: int) -> str:
         """Search using DuckDuckGo as fallback."""
         from ddgs import DDGS
@@ -504,7 +573,22 @@ class WebSearchTool(BaseTool):
         if engine == "duckduckgo":
             return self._duckduckgo_result(query, max_results)
 
+        if engine == "searxng" and not self._searxng_url:
+            # Not an outage to degrade around: falling back would send queries
+            # to DuckDuckGo from a box set up to keep them off third parties.
+            return ToolResult(
+                tool_name="web_search",
+                content=(
+                    f"web_search is set to the searxng engine but {SEARXNG_URL_ENV}"
+                    " (or [tools.web_search] searxng_url) is not set."
+                ),
+                success=False,
+                metadata={"engine": "searxng"},
+            )
+
         try:
+            if engine == "searxng":
+                return self._searxng_search(query, max_results)
             if engine == "youcom":
                 return self._youcom_search(query, max_results)
             if engine == "serply":
