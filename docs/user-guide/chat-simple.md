@@ -130,7 +130,10 @@ A document too long for a small model's window is read one section at a time
 
 - A request that rewrites every part (translate, rewrite, proofread, rephrase,
   in English, French or Dutch) runs once per section; the results are joined and
-  returned as the answer.
+  returned as the answer. A section that comes back far shorter than it went in
+  (a small model sometimes answers an order written inside the text instead of
+  translating it) is tried again in smaller parts; a part that still comes back
+  short is kept as written under the line `[Laissé tel quel / left as written]`.
 - Any other request (summarise, find, draft from) takes notes on each section
   for that request, then answers from the notes. Notes still too long are
   folded again. Older long messages in the conversation are replaced by their

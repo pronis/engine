@@ -351,17 +351,49 @@ def condense(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> st
     )
 
 
+#: Shown above a part kept untouched because every try dropped it.
+LEFT_AS_WRITTEN = "[Laissé tel quel / left as written]"
+_SHORT = 0.3  # an output under this share of its input's characters dropped text
+_SHORT_MIN = 200  # chars of input below which any output length is plausible
+
+
+def _dropped(output: str, text: str) -> bool:
+    return len(text) > _SHORT_MIN and len(output) < _SHORT * len(text)
+
+
+def _transform_one(instruction: str, text: str, label: str, ask: Ask) -> str:
+    user = transform_user(instruction, text, label)
+    return _call(
+        ask, TRANSFORM_SYSTEM, user, min(ANSWER_CAP, max(256, 2 * tokens(text)))
+    )
+
+
 def transform(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
-    """The instruction done to each section, joined: the final answer."""
+    """The instruction done to each section, joined: the final answer.
+
+    A section whose output is far shorter than itself lost text: the 4B model
+    answered a planted order inside it with the bare word it asked for, whatever
+    the prompt said (live eval, 2026-10-30). That section is tried again in
+    smaller parts, so the order sits in one part and the rest comes through; a
+    part that still comes back short is kept as written, under a visible mark.
+    """
     secs = sections(document, chunk_tokens)
     out = []
     for i, sec in enumerate(secs, 1):
-        user = transform_user(instruction, sec, f"section {i} of {len(secs)}")
-        out.append(
-            _call(
-                ask, TRANSFORM_SYSTEM, user, min(ANSWER_CAP, max(256, 2 * tokens(sec)))
-            )
-        )
+        label = f"section {i} of {len(secs)}"
+        result = _transform_one(instruction, sec, label, ask)
+        if _dropped(result, sec):
+            parts = sections(sec, max(1, chunk_tokens // 4))
+            done = []
+            for j, part in enumerate(parts, 1):
+                again = _transform_one(
+                    instruction, part, f"{label}, part {j} of {len(parts)}", ask
+                )
+                done.append(
+                    f"{LEFT_AS_WRITTEN}\n{part}" if _dropped(again, part) else again
+                )
+            result = "\n\n".join(done)
+        out.append(result)
     return "\n\n".join(out)
 
 
