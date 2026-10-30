@@ -215,6 +215,50 @@ class Fake:
         return self.reply(system, user)
 
 
+UNION = (
+    "L'Union compte 27 États membres. Son siège est à Bruxelles.\n\n"
+    "Le programme Erasmus Rural, lancé à Tartu en 2024, compte 1 917 participants."
+)
+
+
+def test_grounded_keeps_only_lines_whose_figures_and_names_share_a_sentence():
+    note = "\n".join(
+        [
+            "- Le programme Erasmus Rural compte 27 participants.",  # 27 is the members
+            "- Le programme Erasmus Rural a été lancé à Luxembourg.",  # not in the text
+            "- Programme Erasmus Rural lancé à Tartu en 2024",
+            "- Compte 1\u202f917 participants",
+            "- The programme has 1,917 participants",  # another language, same figure
+            "- L'Union a 27 membres",
+            "- Rien d'autre",
+        ]
+    )
+    assert li.grounded(note, UNION).splitlines() == [
+        "- Programme Erasmus Rural lancé à Tartu en 2024",
+        "- Compte 1\u202f917 participants",
+        "- The programme has 1,917 participants",
+        "- L'Union a 27 membres",
+        "- Rien d'autre",
+    ]
+
+
+def test_notes_drop_an_invented_answer_from_a_section_that_lacks_it():
+    other = "Le Parlement siège à Strasbourg. " * 120
+    doc = f"{other}\n\n{UNION}"
+    secs = li.sections(doc, 300)
+    assert len(secs) >= 2 and "Tartu" not in secs[0]
+
+    def reply(system, user):
+        if "Tartu" in user:
+            return "- Erasmus Rural lancé à Tartu en 2024, 1 917 participants"
+        return "- Erasmus Rural compte 27 participants, lancé à Bruxelles"
+
+    out = li.notes(
+        "Combien de participants compte Erasmus Rural ?", doc, Fake(reply), 300
+    )
+    assert "Tartu" in out and "27 participants" not in out
+
+
 def test_condense_one_call_per_section_each_under_budget():
     doc = _doc(30)
     ask = Fake()
