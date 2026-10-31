@@ -346,6 +346,18 @@ class GContactsConnector(BaseConnector):
             out += [str(e.get(field, "")) for e in person.get(key, [])]
         return [v.lower() for v in out if v]
 
+    def knows_address(self, address: str) -> bool:
+        """Whether *address* is an email of one of the user's contacts.
+
+        Raises ``GoogleRefused`` when Contacts is not connected.
+        """
+        want = address.strip().lower()
+        return any(
+            want == str(e.get("value", "")).strip().lower()
+            for person in self._people()
+            for e in person.get("emailAddresses", [])
+        )
+
     def find(self, *, query: str, max_results: Any = 20) -> str:
         """Contacts whose name, email, phone or organization holds *query*."""
         if not isinstance(query, str) or not query.strip():
