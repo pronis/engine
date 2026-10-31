@@ -86,6 +86,15 @@ def test_parse_ignores_indented_bullets_under_numbered_items_and_caps():
     assert [h for h, _ in got] == [f"H{i}" for i in range(1, 9)]
 
 
+def test_parse_drops_a_dash_between_number_and_heading():
+    # Nemotron wrote "1. - Heading - line" in the live run (2026-10-31).
+    text = "1. - Présentation du projet - ce que nous faisons\n2. - Budget - les coûts"
+    assert lo.parse_outline(text, 8, 5) == [
+        ("Présentation du projet", "ce que nous faisons"),
+        ("Budget", "les coûts"),
+    ]
+
+
 def test_parse_falls_back_to_a_fixed_split():
     assert [h for h, _ in lo.parse_outline("I cannot do that.", 8, 5)] == [
         f"Section {i}" for i in range(1, 6)
