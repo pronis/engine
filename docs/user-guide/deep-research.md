@@ -94,6 +94,27 @@ default_backend = "sqlite"
 | `tools.enabled` | 5 tools | `knowledge_search` (semantic), `knowledge_sql` (structured), `scan_chunks` (browse), `think` (reasoning scratchpad), `web_search` (online fallback). |
 | `tools.storage.default_backend` | `sqlite` | FTS5-backed full-text search. Also supports `faiss`, `colbert`, `bm25`, and `hybrid`. |
 
+### Running Deep Research through an MCP tool
+
+The desktop app's **Deep Research** toggle posts to `/api/research`, which runs
+the agent above over the local knowledge store. When another service already
+does research better (it searches the web, reads pages and cites them), name its
+MCP tool instead:
+
+```toml
+[deep_research]
+tool = "research"   # empty (the default) keeps the local agent
+```
+
+The tool must come from an MCP server in `[mcp] servers` and take `question` and
+`depth`; the route calls it with `depth = "extended"` and streams its answer in
+the same events the agent sends. If the named tool is not loaded, the toggle
+answers with an error naming it rather than falling back. A successful answer
+marks the conversation as holding outside content, so a later chat turn that
+mails or posts something still asks for approval, as it would after the agent's
+own `web_search`. Give a slow server a `timeout` (seconds) in its `servers`
+entry: the HTTP transport's read timeout otherwise ends a long run at 60 s.
+
 ## Example Queries
 
 ```bash
