@@ -52,20 +52,28 @@ class OAuthProvider:
     credential_files: Tuple[str, ...] = ()
 
 
+GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+# calendar (not .readonly) so the proactive agent can accept/decline events.
+GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar"
+GOOGLE_CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.readonly"
+# gmail.modify (a superset of gmail.readonly) so the proactive agent
+# can trash and label-modify (archive) emails after user approval.
+GOOGLE_GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+GOOGLE_TASKS_SCOPE = "https://www.googleapis.com/auth/tasks.readonly"
+
 # Combined scopes for all Google connectors so a single OAuth consent
-# authorises Drive, Calendar, Contacts, Gmail, and Tasks at once.
+# authorises Drive, Calendar, Contacts, Gmail, and Tasks at once. Google shows
+# each one with a checkbox, so the user may grant only some: each connector
+# checks its own with ``google_connected``.
 GOOGLE_ALL_SCOPES: List[str] = [
     "openid",
     "email",
     "profile",
-    "https://www.googleapis.com/auth/drive.readonly",
-    # calendar (not .readonly) so the proactive agent can accept/decline events.
-    "https://www.googleapis.com/auth/calendar",
-    "https://www.googleapis.com/auth/contacts.readonly",
-    # gmail.modify (a superset of gmail.readonly) so the proactive agent
-    # can trash and label-modify (archive) emails after user approval.
-    "https://www.googleapis.com/auth/gmail.modify",
-    "https://www.googleapis.com/auth/tasks.readonly",
+    GOOGLE_DRIVE_SCOPE,
+    GOOGLE_CALENDAR_SCOPE,
+    GOOGLE_CONTACTS_SCOPE,
+    GOOGLE_GMAIL_SCOPE,
+    GOOGLE_TASKS_SCOPE,
 ]
 
 OAUTH_PROVIDERS: Dict[str, OAuthProvider] = {
@@ -265,6 +273,26 @@ def save_tokens(path: str, tokens: Dict[str, Any]) -> None:
     from openjarvis.security.file_utils import secure_write_json
 
     secure_write_json(Path(path), tokens)
+
+
+def scope_granted(tokens: Dict[str, Any], scope: str) -> bool:
+    """Whether the saved token carries ``scope``. A token saved without a
+    ``scope`` field (older files) counts as carrying every scope."""
+    granted = tokens.get("scope")
+    return not granted or scope in granted.split()
+
+
+def google_connected(path: str, scope: str) -> bool:
+    """A Google credentials file holds an access token that carries ``scope``.
+
+    File existence alone is not enough: the shared ``google.json`` may hold
+    only client_id/client_secret, or a token the user granted other scopes for.
+    """
+    tokens = load_tokens(path)
+    if tokens is None:
+        return False
+    has_token = bool(tokens.get("access_token") or tokens.get("token"))
+    return has_token and scope_granted(tokens, scope)
 
 
 def require_access_token(tokens: Any) -> str:

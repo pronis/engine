@@ -139,6 +139,10 @@ It **cannot** send, delete, move to Trash or Spam, or change read, starred or ot
 
 Moving and drafting need that permission. A Gmail connected before it was requested, for reading only, keeps working for reading, and the assistant answers a move with "Reconnect Gmail to allow moving mail" (or "...to allow writing drafts"). Reconnect Gmail once (Desktop: Channels tab, Gmail, Reconnect) to allow it. The app-password connection below is read-only and cannot move mail or write drafts.
 
+### Choosing what Google may share
+
+One Google sign-in asks for Gmail, Drive, Calendar, Contacts and Tasks together, and Google's consent screen shows each with its own checkbox. Untick any you do not want to share: each connector counts as connected only when its own permission was granted, so a sign-in that granted Gmail alone shows Gmail connected and the other four not connected. To add one later, connect that service again and tick it.
+
 ### Setup (App Password — recommended)
 
 1. **Enable 2-Factor Authentication** on your Google account:

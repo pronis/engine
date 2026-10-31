@@ -16,8 +16,10 @@ from openjarvis.connectors._stubs import BaseConnector, Document, SyncStatus
 from openjarvis.connectors.google_auth import call_with_refresh
 from openjarvis.connectors.oauth import (
     GOOGLE_ALL_SCOPES,
+    GOOGLE_DRIVE_SCOPE,
     build_google_auth_url,
     delete_tokens,
+    google_connected,
     load_tokens,
     resolve_google_credentials,
     save_tokens,
@@ -149,12 +151,8 @@ class GDriveConnector(BaseConnector):
     # ------------------------------------------------------------------
 
     def is_connected(self) -> bool:
-        """Return ``True`` if a credentials file with a valid access token exists."""
-        tokens = load_tokens(self._credentials_path)
-        if tokens is None:
-            return False
-        # Must have an actual access_token, not just a client_id
-        return bool(tokens.get("access_token") or tokens.get("token"))
+        """Return ``True`` if the credentials carry an access token for this scope."""
+        return google_connected(self._credentials_path, GOOGLE_DRIVE_SCOPE)
 
     def disconnect(self) -> None:
         """Delete the stored credentials file."""
