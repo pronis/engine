@@ -47,6 +47,9 @@ _READ_MAX_RESULTS = 25
 _READ_MAX_QUERY = 500
 _DOC_MIME = "application/vnd.google-apps.document"
 _GDRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
+_GDOCS_API_BASE = "https://docs.googleapis.com/v1/documents"
+# Text, find and replace limits of the two Doc edits (the model's context).
+_EDIT_MAX_TEXT = 20_000
 _SAVE_MAX_NAME = 300
 _SAVE_MAX_TEXT = 200_000
 _RECONNECT_MSG = (
@@ -222,6 +225,61 @@ def _gdrive_api_move(
     )
     resp.raise_for_status()
     return resp.json()
+
+
+def _gdocs_api_get(token: str, doc_id: str, **params: Any) -> Dict[str, Any]:
+    """``documents.get``; *params* may narrow it (``fields``) or widen it (tabs)."""
+    resp = httpx.get(
+        f"{_GDOCS_API_BASE}/{doc_id}",
+        headers={"Authorization": f"Bearer {token}"},
+        params=params,
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _gdocs_api_batch_update(
+    token: str, doc_id: str, requests: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    """``documents.batchUpdate``; the callers send only insertText/replaceAllText."""
+    resp = httpx.post(
+        f"{_GDOCS_API_BASE}/{doc_id}:batchUpdate",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"requests": requests},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _doc_texts(doc: Dict[str, Any]) -> List[str]:
+    """Every text segment ``replaceAllText`` can reach: body, headers, footers and
+    footnotes of every tab (it applies to all tabs when none are named)."""
+
+    def walk(content: List[Dict[str, Any]]) -> str:
+        out = []
+        for el in content:
+            for pe in (el.get("paragraph") or {}).get("elements", []):
+                out.append((pe.get("textRun") or {}).get("content", ""))
+            for row in (el.get("table") or {}).get("tableRows", []):
+                for cell in row.get("tableCells", []):
+                    out.append(walk(cell.get("content", [])))
+            out.append(walk((el.get("tableOfContents") or {}).get("content", [])))
+        return "".join(out)
+
+    def tabs(nodes: List[Dict[str, Any]]) -> Iterator[Dict[str, Any]]:
+        for t in nodes:
+            yield t.get("documentTab") or {}
+            yield from tabs(t.get("childTabs", []))
+
+    segments: List[str] = []
+    for tab in tabs(doc.get("tabs") or [{"documentTab": doc}]):
+        segments.append(walk((tab.get("body") or {}).get("content", [])))
+        for kind in ("headers", "footers", "footnotes"):
+            for part in (tab.get(kind) or {}).values():
+                segments.append(walk(part.get("content", [])))
+    return segments
 
 
 def _q_quote(value: str) -> str:
@@ -499,19 +557,22 @@ class GDriveConnector(BaseConnector):
             clauses.append(f"mimeType = {_q_quote(_FILE_TYPES[file_type])}")
         return self._list(" and ".join(clauses), max_results)
 
-    def get_document(self, *, file_id: str) -> str:
-        """The text of one Google Doc, Sheet (CSV) or Slides file, cut at 20,000."""
-        if not isinstance(file_id, str) or not _GDRIVE_ID_RE.fullmatch(file_id):
-            raise GoogleRefused(f"Not a valid Drive file id: {str(file_id)[:40]!r}.")
-        self._read_guard()
+    def _file_meta(self, file_id: str) -> Dict[str, Any]:
         try:
-            meta = call_with_refresh(
+            return call_with_refresh(
                 _gdrive_api_get_file, self._credentials_path, file_id
             )
         except httpx.HTTPStatusError as exc:
             if exc.response is not None and exc.response.status_code == 404:
                 raise GoogleRefused(f"No file {file_id}.") from exc
             raise
+
+    def get_document(self, *, file_id: str) -> str:
+        """The text of one Google Doc, Sheet (CSV) or Slides file, cut at 20,000."""
+        if not isinstance(file_id, str) or not _GDRIVE_ID_RE.fullmatch(file_id):
+            raise GoogleRefused(f"Not a valid Drive file id: {str(file_id)[:40]!r}.")
+        self._read_guard()
+        meta = self._file_meta(file_id)
         export = _EXPORT_MIME_MAP.get(meta.get("mimeType", ""))
         if export is None:
             raise GoogleRefused(
@@ -621,14 +682,7 @@ class GDriveConnector(BaseConnector):
             raise GoogleRefused(f"Not a valid Drive file id: {str(file_id)[:40]!r}.")
         self._write_guard()
         try:
-            try:
-                meta = call_with_refresh(
-                    _gdrive_api_get_file, self._credentials_path, file_id
-                )
-            except httpx.HTTPStatusError as exc:
-                if exc.response is not None and exc.response.status_code == 404:
-                    raise GoogleRefused(f"No file {file_id}.") from exc
-                raise
+            meta = self._file_meta(file_id)
             label = _fold(meta.get("name", ""))
             if meta.get("mimeType") == _FOLDER_MIME:
                 raise GoogleRefused(
@@ -671,11 +725,116 @@ class GDriveConnector(BaseConnector):
         return f"Moved {label!r} to {bin_name}. Nothing was deleted."
 
     # ------------------------------------------------------------------
+    # Doc edits: add text at the end, replace one passage. Only insertText and
+    # replaceAllText are ever sent; deleteContentRange never is, and Google's
+    # version history keeps every edit undoable.
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _check_edit_input(file_id: Any, *texts: Any) -> None:
+        """Refuse a bad id or text before any call, as ``get_document`` does."""
+        if not isinstance(file_id, str) or not _GDRIVE_ID_RE.fullmatch(file_id):
+            raise GoogleRefused(f"Not a valid Drive file id: {str(file_id)[:40]!r}.")
+        for text in texts:
+            if not isinstance(text, str):
+                raise GoogleRefused("Give the text as a string.")
+            if len(text) > _EDIT_MAX_TEXT:
+                raise GoogleRefused(f"Text is limited to {_EDIT_MAX_TEXT} characters.")
+
+    def _edit_target(self, file_id: str) -> Dict[str, Any]:
+        self._write_guard()
+        meta = self._file_meta(file_id)
+        if meta.get("mimeType") != _DOC_MIME:
+            raise GoogleRefused(
+                f"{_fold(meta.get('name', ''))!r} is not a Google Doc, so it "
+                "cannot be edited."
+            )
+        return meta
+
+    def _batch_update(self, file_id: str, request: Dict[str, Any]) -> Dict[str, Any]:
+        try:
+            return call_with_refresh(
+                _gdocs_api_batch_update, self._credentials_path, file_id, [request]
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 403:
+                raise GoogleRefused("You can view this Doc but not edit it.") from exc
+            raise
+
+    def append(self, *, file_id: str, text: str) -> str:
+        """Add *text* as new paragraph(s) at the end of a Google Doc."""
+        self._check_edit_input(file_id, text)
+        if not text.strip():
+            raise GoogleRefused("Give the text to add.")
+        meta = self._edit_target(file_id)
+        label = _fold(meta.get("name", ""))
+        doc = call_with_refresh(
+            _gdocs_api_get,
+            self._credentials_path,
+            file_id,
+            fields="body/content/endIndex",
+        )
+        content = (doc.get("body") or {}).get("content") or [{}]
+        # An empty Doc ends at index 2 (one empty paragraph): no break before.
+        lead = "\n" if content[-1].get("endIndex", 2) > 2 else ""
+        self._batch_update(
+            file_id,
+            {"insertText": {"text": lead + text, "endOfSegmentLocation": {}}},
+        )
+        return (
+            f"Added {len(text)} characters to the end of {label!r}. It can be "
+            "undone from the Doc's version history (File > Version history)."
+        )
+
+    def replace(self, *, file_id: str, find: str, replace: str) -> str:
+        """Replace one exact passage; refused unless it occurs exactly once."""
+        self._check_edit_input(file_id, find, replace)
+        if not find:
+            raise GoogleRefused("Give the passage to replace.")
+        meta = self._edit_target(file_id)
+        label = _fold(meta.get("name", ""))
+        doc = call_with_refresh(
+            _gdocs_api_get, self._credentials_path, file_id, includeTabsContent="true"
+        )
+        found = sum(seg.count(find) for seg in _doc_texts(doc))
+        if found == 0:
+            raise GoogleRefused(
+                f"{_fold(find, 60)!r} was not found in {label!r}; nothing changed. "
+                "Read the Doc and copy the passage exactly, including case."
+            )
+        if found > 1:
+            raise GoogleRefused(
+                f"{_fold(find, 60)!r} was found {found} times in {label!r}; give "
+                "a longer passage that appears once. Nothing changed."
+            )
+        reply = self._batch_update(
+            file_id,
+            {
+                "replaceAllText": {
+                    "containsText": {"text": find, "matchCase": True},
+                    "replaceText": replace,
+                }
+            },
+        )
+        changed = ((reply.get("replies") or [{}])[0].get("replaceAllText") or {}).get(
+            "occurrencesChanged", 0
+        )
+        if changed != 1:
+            raise GoogleRefused(
+                f"Google changed {changed} places in {label!r}, not one; check the "
+                "Doc and its version history (File > Version history)."
+            )
+        return (
+            f"Replaced one passage in {label!r}. It can be undone from the Doc's "
+            "version history (File > Version history)."
+        )
+
+    # ------------------------------------------------------------------
     # MCP tools
     # ------------------------------------------------------------------
 
     def mcp_tools(self) -> List[ToolSpec]:
-        """Expose the MCP tool specs: three reads and two bounded writes."""
+        """Expose the MCP tool specs: three reads and four bounded writes."""
         return [
             ToolSpec(
                 name="gdrive_search_files",
@@ -784,6 +943,52 @@ class GDriveConnector(BaseConnector):
                         },
                     },
                     "required": ["file_id"],
+                },
+                category="productivity",
+            ),
+            ToolSpec(
+                name="gdocs_append",
+                description=(
+                    "Add text at the end of an existing Google Doc, as a new "
+                    "paragraph. Nothing already in the Doc is changed or removed."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "file_id": {
+                            "type": "string",
+                            "description": "Google Drive file ID of the Doc",
+                        },
+                        "text": {"type": "string", "description": "Text to add"},
+                    },
+                    "required": ["file_id", "text"],
+                },
+                category="productivity",
+            ),
+            ToolSpec(
+                name="gdocs_replace",
+                description=(
+                    "Replace one exact passage of an existing Google Doc. The "
+                    "passage must appear exactly once, with the same letters "
+                    "and case; read the Doc first and copy it."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "file_id": {
+                            "type": "string",
+                            "description": "Google Drive file ID of the Doc",
+                        },
+                        "find": {
+                            "type": "string",
+                            "description": "The exact passage to replace",
+                        },
+                        "replace": {
+                            "type": "string",
+                            "description": "The text to put in its place",
+                        },
+                    },
+                    "required": ["file_id", "find", "replace"],
                 },
                 category="productivity",
             ),

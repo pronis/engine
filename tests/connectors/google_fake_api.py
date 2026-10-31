@@ -1,4 +1,4 @@
-"""A fake Google (Drive v3, Calendar v3, People v1) behind ``httpx``.
+"""A fake Google (Drive v3, Docs v1, Calendar v3, People v1) behind ``httpx``.
 
 ``FakeGoogle`` records every request of every method and answers like the real
 endpoints the Drive, Calendar and Contacts tools use. Anything the tools should
@@ -35,6 +35,10 @@ class FakeGoogle:
         self.people: List[Dict[str, Any]] = []
         self.people_page_size = 2
         self.fail_status: Optional[int] = None
+        # Docs batchUpdate only (a view-only Doc reads fine and refuses the write).
+        self.fail_docs_write: Optional[int] = None
+        # Docs v1 documents.get answers (a fid -> JSON), for tabs and headers.
+        self.doc_override: Dict[str, Dict[str, Any]] = {}
         self._n = 0
 
     # -- seeding ---------------------------------------------------------
@@ -92,7 +96,30 @@ class FakeGoogle:
             out = [f for f in out if "root" in f["parents"]]
         return out
 
+    def _doc_json(self, fid: str, params: Dict[str, str]) -> Dict[str, Any]:
+        if fid in self.doc_override:
+            return self.doc_override[fid]
+        content, start = [], 1
+        for line in (self.texts[fid] + "\n").splitlines(keepends=True):
+            end = start + len(line)
+            content.append(
+                {
+                    "startIndex": start,
+                    "endIndex": end,
+                    "paragraph": {"elements": [{"textRun": {"content": line}}]},
+                }
+            )
+            start = end
+        body = {"content": content}
+        if params.get("includeTabsContent") == "true":
+            return {"tabs": [{"documentTab": {"body": body}}]}
+        return {"body": body}
+
     def _get(self, url: str, path: str, params: Dict[str, str]):
+        if m := re.search(r"/v1/documents/([^/:]+)$", path):
+            if m.group(1) not in self.files:
+                return self._resp_status("GET", url, 404)
+            return self._resp("GET", url, self._doc_json(m.group(1), params))
         if path.endswith("/drive/v3/files"):
             return self._resp("GET", url, {"files": self._find(params.get("q", ""))})
         if m := re.search(r"/drive/v3/files/([^/]+)/export$", path):
@@ -115,7 +142,30 @@ class FakeGoogle:
     def _resp_status(self, method: str, url: str, status: int):
         return httpx.Response(status, json={}, request=httpx.Request(method, url))
 
+    def _batch_update(self, url: str, fid: str, requests: List[Dict[str, Any]]):
+        if self.fail_docs_write:
+            return self._resp_status("POST", url, self.fail_docs_write)
+        replies: List[Dict[str, Any]] = []
+        for req in requests:
+            if "insertText" in req:
+                assert req["insertText"]["endOfSegmentLocation"] == {}
+                self.texts[fid] += req["insertText"]["text"]
+                replies.append({})
+            elif "replaceAllText" in req:
+                crit = req["replaceAllText"]["containsText"]
+                assert crit["matchCase"] is True
+                n = self.texts[fid].count(crit["text"])
+                self.texts[fid] = self.texts[fid].replace(
+                    crit["text"], req["replaceAllText"]["replaceText"]
+                )
+                replies.append({"replaceAllText": {"occurrencesChanged": n}})
+            else:
+                raise AssertionError(f"unexpected Docs request {sorted(req)}")
+        return self._resp("POST", url, {"documentId": fid, "replies": replies})
+
     def _post(self, url: str, path: str, params: Dict[str, str], kw: Dict[str, Any]):
+        if m := re.search(r"/v1/documents/([^/:]+):batchUpdate$", path):
+            return self._batch_update(url, m.group(1), kw["json"]["requests"])
         if path.endswith("/upload/drive/v3/files"):
             raw = kw["content"].decode()
             parts = re.split(r"--[0-9a-f]{32}(?:--)?\r\n?", raw)

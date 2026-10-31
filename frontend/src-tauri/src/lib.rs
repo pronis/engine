@@ -3207,13 +3207,16 @@ const GUEST_TOOLS: &[&str] = &[
     "gmail_list_unread",
     "gmail_move",
     "gmail_draft",
-    // Drive, Calendar and Contacts: reads, plus three writes that cannot
-    // delete (a new Doc, a file into the bin folder, a guest-less event).
+    // Drive, Calendar and Contacts: reads, plus five writes that cannot
+    // delete (a new Doc, text added to or one passage replaced in a Doc, a
+    // file into the bin folder, a guest-less event).
     "gdrive_search_files",
     "gdrive_get_document",
     "gdrive_list_recent",
     "gdrive_save",
     "gdrive_bin",
+    "gdocs_append",
+    "gdocs_replace",
     "calendar_get_events_today",
     "calendar_search_events",
     "calendar_next_meeting",
@@ -5107,6 +5110,8 @@ mod tests {
             "gdrive_list_recent",
             "gdrive_save",
             "gdrive_bin",
+            "gdocs_append",
+            "gdocs_replace",
             "calendar_get_events_today",
             "calendar_search_events",
             "calendar_next_meeting",

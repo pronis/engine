@@ -78,3 +78,31 @@ class GDriveBinTool(_Drive):
 
     def execute(self, **params: Any) -> ToolResult:
         return self._call(lambda c: c.bin(file_id=params.get("file_id")))
+
+
+@ToolRegistry.register("gdocs_append")
+class GDocsAppendTool(_Drive):
+    """Add text at the end of a Google Doc (GDriveConnector.append)."""
+
+    tool_id = "gdocs_append"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(
+            lambda c: c.append(file_id=params.get("file_id"), text=params.get("text"))
+        )
+
+
+@ToolRegistry.register("gdocs_replace")
+class GDocsReplaceTool(_Drive):
+    """Replace one exact passage of a Google Doc (GDriveConnector.replace)."""
+
+    tool_id = "gdocs_replace"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(
+            lambda c: c.replace(
+                file_id=params.get("file_id"),
+                find=params.get("find"),
+                replace=params.get("replace"),
+            )
+        )

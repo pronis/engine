@@ -177,11 +177,13 @@ Drive's permission is the full one (`drive`), not the read-only one, because the
 
 ### What the assistant can do with your files (Google sign-in)
 
-When Drive is connected through Google sign-in, the assistant can **search** your files, **list** the most recently changed ones, **read** the text of a Google Doc, Sheet or Slides file, **save** text as a brand-new Google Doc, and **move** one file into a bin folder.
+When Drive is connected through Google sign-in, the assistant can **search** your files, **list** the most recently changed ones, **read** the text of a Google Doc, Sheet or Slides file, **save** text as a brand-new Google Doc, **add text to** or **replace a passage in** a Google Doc you can edit, and **move** one file into a bin folder.
 
 Reading is done by `gdrive_search_files` (plain words, or Drive's own search syntax, at most 25 results), `gdrive_list_recent` (newest first, optionally one kind of file) and `gdrive_get_document`. A document is cut at 20,000 characters so a small local model can take it in. Only files in My Drive are covered; files that live in a shared drive may not be found.
 
 `gdrive_save` creates a **new** Google Doc from the text the assistant prepared. You can name a folder that already exists to put it in; if no folder or several folders have that name, it saves nothing and says so, and it never creates a folder. It never edits, replaces or overwrites a file, even when a file with the same name exists: you simply get a second one.
+
+`gdocs_append` adds text as a new paragraph at the end of an existing Google Doc, and `gdocs_replace` swaps one exact passage of it for another text. Both work on any Doc you can edit, including one shared with you, and ask for no approval; they refuse a file that is not a Google Doc, and a Doc you may only view ("You can view this Doc but not edit it"). `gdocs_replace` first reads the Doc and refuses unless the passage occurs exactly once, with the same letters and case, anywhere in it (body, headers, footers, footnotes, every tab); it tells the assistant to give a longer passage otherwise, so a short word can never rewrite several places. Each text is limited to 20,000 characters. Neither tool sends a request that deletes a range of text, and every edit appears in the Doc's version history (File > Version history), where you can undo it. Replacing a passage with an empty text removes that passage, and the version history is what brings it back.
 
 `gdrive_bin` moves one file into a folder called **Assistant bin** at the top of your Drive (it creates that one folder the first time, and it is the only folder the assistant ever creates). The file leaves its previous folders, stays complete and can be moved back by hand. Folders themselves are never moved, and neither is a file someone else owns, since moving it out of a shared folder would hide it from them. To use another name, set it in `config.toml`:
 
@@ -190,7 +192,7 @@ Reading is done by `gdrive_search_files` (plain words, or Drive's own search syn
 bin_folder = "Assistant bin"
 ```
 
-**Nothing is ever deleted.** The assistant cannot delete a file, empty a trash, put a file in Google's Trash, rename or edit one, or change who can see it. The tools only create a Doc and change a file's folder, and they refuse the rest in code. Like every tool they are used only when named in `[tools] enabled`.
+**Nothing is ever deleted.** The assistant cannot delete a file, empty a trash, put a file in Google's Trash, rename one, or change who can see it. The tools only create a Doc, add to or replace a passage of a Doc, and change a file's folder, and they refuse the rest in code. Like every tool they are used only when named in `[tools] enabled`.
 
 ### Setup
 
