@@ -140,7 +140,11 @@ with no credential.
   `uv.lock`, `README.md`, `LICENSE`, `scripts/install`, `deploy/windows`) in the
   installer as `engine/` beside the exe, with a `.engine-bundle` stamp holding
   the commit. First start copies it to `OpenJarvis` in the home folder instead
-  of cloning, so git is not required. A later installer with another stamp
+  of cloning, so git is not required. Rust is not required either: with the
+  prebuilt wheel in `wheels/`, the app skips its `cargo` check and passes
+  `--no-sources --find-links <wheels>` to `uv sync` and to every `uv run`,
+  since `uv run` re-locks and would otherwise look for the crate's source,
+  which the bundle does not carry. A later installer with another stamp
   replaces the files of a folder the bundle made, keeping `.venv`; a folder
   without the stamp is never touched. Without `engine/` the clone path above
   applies unchanged.

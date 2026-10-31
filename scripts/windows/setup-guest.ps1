@@ -7,10 +7,12 @@
     so running the script twice is safe:
 
       1. Tailscale (winget), the private network the owner's model is reached on.
-      2. Git (winget), which the app uses to fetch its engine on first start.
-      3. uv (Astral's installer, pinned), which the app uses to install the engine.
-      4. The OpenJarvis installer found next to this script (OpenJarvis_*-setup.exe).
-      5. Tailscale sign-in, in the browser.
+      2. uv (Astral's installer, pinned), which the app uses to install the engine.
+      3. The OpenJarvis installer found next to this script (OpenJarvis_*-setup.exe).
+      4. Tailscale sign-in, in the browser.
+
+    Git and Rust are not needed: the installer carries the engine source and a
+    prebuilt Rust wheel.
 
     uv comes from Astral's installer rather than winget because the app looks
     for uv.exe in fixed folders (~\.local\bin among them) and does not search
@@ -41,7 +43,6 @@ $ErrorActionPreference = 'Continue'
 $UvVersion = '0.13.1'
 $UvDir = Join-Path $HOME '.local\bin'
 $TailscaleExe = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
-$GitExe = Join-Path $env:ProgramFiles 'Git\cmd\git.exe'
 $UvExe = Join-Path $UvDir 'uv.exe'
 $AppDir = Join-Path $env:LOCALAPPDATA 'OpenJarvis'
 $AppUninstaller = Join-Path $AppDir 'uninstall.exe'
@@ -79,7 +80,6 @@ function Install-Guest {
     }
 
     Install-Winget 'Tailscale.Tailscale' $TailscaleExe 'Tailscale'
-    Install-Winget 'Git.Git' $GitExe 'Git'
 
     Step 'uv'
     if (Test-Path $UvExe) {
@@ -154,6 +154,7 @@ function Uninstall-Guest {
         Done 'signed out and removed'
     } else { Done 'not installed by this script, left alone' }
 
+    # Only laptops set up before the installer carried the engine have Git from here.
     Step 'Git'
     if ($state -contains 'Git.Git') {
         winget uninstall --exact --id Git.Git --silent

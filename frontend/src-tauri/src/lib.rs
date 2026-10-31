@@ -1030,7 +1030,10 @@ async fn verify_openjarvis_rust_extension(
     uv_bin: &str,
 ) -> Result<(), String> {
     let mut cmd = tokio::process::Command::new(uv_bin);
-    cmd.args(["run", "python", "-c", "import openjarvis_rust"])
+    cmd.args(uv_run_args(
+        &exe_wheel_args(),
+        ["python", "-c", "import openjarvis_rust"].map(String::from),
+    ))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .current_dir(root);
@@ -1583,8 +1586,12 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 
     let root = project_root.as_ref().unwrap();
 
+    // A bundled prebuilt wheel means nothing is compiled, so no Rust is needed.
     let cargo_bin = resolve_bin("cargo");
-    if !std::path::Path::new(&cargo_bin).exists() && cargo_bin == "cargo" {
+    if exe_wheel_args().is_empty()
+        && !std::path::Path::new(&cargo_bin).exists()
+        && cargo_bin == "cargo"
+    {
         let mut s = status.lock().await;
         s.error = Some(format_missing_rust_toolchain());
         return;
@@ -1623,12 +1630,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             "--group",
             "desktop-native",
         ])
-        .args(
-            std::env::current_exe()
-                .ok()
-                .and_then(|e| e.parent().map(|p| bundled_wheel_args(&p.join("wheels"))))
-                .unwrap_or_default(),
-        )
+        .args(exe_wheel_args())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .current_dir(root);
@@ -1668,13 +1670,10 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     }
 
     let mut cmd = tokio::process::Command::new(&uv_bin);
-    let mut serve_argv: Vec<String> = vec![
-        "run".into(),
-        "jarvis".into(),
-        "serve".into(),
-        "--port".into(),
-        JARVIS_PORT.to_string(),
-    ];
+    let mut serve_argv = uv_run_args(
+        &exe_wheel_args(),
+        ["jarvis".into(), "serve".into(), "--port".into(), JARVIS_PORT.to_string()],
+    );
     serve_argv.extend(plan.serve_args.iter().cloned());
     // If the Ollama pull fell back to a different tag than planned, serve the
     // tag that is actually present. boot_plan always emits `--model` followed
@@ -1749,7 +1748,11 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 JARVIS_PORT,
                 // Show the args actually passed (after `serve --port <port>`),
                 // including any post-fallback `--model` override.
-                match serve_argv.get(5..) {
+                match serve_argv
+                    .iter()
+                    .position(|a| a == "--port")
+                    .and_then(|i| serve_argv.get(i + 2..))
+                {
                     Some(rest) if !rest.is_empty() => format!(" {}", rest.join(" ")),
                     _ => String::new(),
                 },
@@ -2063,8 +2066,7 @@ async fn fetch_models(api_url: String) -> Result<serde_json::Value, String> {
 async fn run_jarvis_command(args: Vec<String>) -> Result<String, String> {
     let uv_bin = resolve_bin("uv");
 
-    let mut cmd_args = vec!["run".to_string(), "jarvis".to_string()];
-    cmd_args.extend(args.iter().cloned());
+    let cmd_args = uv_run_args(&exe_wheel_args(), std::iter::once("jarvis".into()).chain(args.iter().cloned()));
 
     let mut cmd = tokio::process::Command::new(&uv_bin);
     cmd.args(&cmd_args);
@@ -2491,6 +2493,24 @@ fn bundled_wheel_args(dir: &std::path::Path) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// `bundled_wheel_args` for the `wheels/` folder beside this exe.
+fn exe_wheel_args() -> Vec<String> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| bundled_wheel_args(&p.join("wheels"))))
+        .unwrap_or_default()
+}
+
+/// `uv run` re-locks before it runs, so it needs the same wheel source as the
+/// sync: without it uv looks for the Rust crate's path source, which a bundled
+/// engine does not carry, and fails (or builds from source with cargo).
+fn uv_run_args(wheel_args: &[String], rest: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut a = vec!["run".to_string()];
+    a.extend(wheel_args.iter().cloned());
+    a.extend(rest);
+    a
 }
 
 /// What first launch does about the engine folder. A guest installer carries the
@@ -3935,7 +3955,7 @@ pub fn run() {
 mod tests {
     use super::{
         bundle_action, bundled_wheel_args, google_client_env, install_bundle, read_stamp,
-        BundleAction,
+        uv_run_args, BundleAction,
         audio_mime, boot_plan, TRANSCRIBE_TIMEOUT, default_local_model, discard_pending_inference_setup_at, engine_clone_plan,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
         format_uv_sync_failure, format_uv_sync_spawn_error, guest_inference_config,
@@ -3973,6 +3993,16 @@ mod tests {
         assert_eq!(a[..2], ["--no-sources", "--find-links"]);
         assert_eq!(a[2], d.display().to_string());
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn uv_run_puts_the_wheel_source_before_the_command() {
+        let w: Vec<String> = vec!["--no-sources".into(), "--find-links".into(), "W".into()];
+        assert_eq!(
+            uv_run_args(&w, ["jarvis".to_string(), "serve".to_string()]),
+            ["run", "--no-sources", "--find-links", "W", "jarvis", "serve"]
+        );
+        assert_eq!(uv_run_args(&[], ["jarvis".to_string()]), ["run", "jarvis"]);
     }
 
     #[test]
