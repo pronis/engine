@@ -143,6 +143,8 @@ Moving and drafting need that permission. A Gmail connected before it was reques
 
 One Google sign-in asks for Gmail, Drive, Calendar, Contacts and Tasks together, and Google's consent screen shows each with its own checkbox. Untick any you do not want to share: each connector counts as connected only when its own permission was granted, so a sign-in that granted Gmail alone shows Gmail connected and the other four not connected. To add one later, connect that service again and tick it.
 
+Drive's permission is the full one (`drive`), not the read-only one, because the assistant can save a new Google Doc and move a file into a bin folder. The permission on its own would also allow deleting, so the limit comes from the tools, which refuse it in code: see "What the assistant can do with your files" under Google Drive. A Drive connected earlier with the read-only permission keeps working for reading, and the assistant answers a save or a move with "Reconnect Google to allow saving documents and moving files to the bin". Reconnect Google once to allow it.
+
 ### Setup (App Password — recommended)
 
 1. **Enable 2-Factor Authentication** on your Google account:
@@ -173,6 +175,23 @@ One Google sign-in asks for Gmail, Drive, Calendar, Contacts and Tasks together,
 
 **What it indexes:** Documents, Sheets, PDFs, and other files from your Drive.
 
+### What the assistant can do with your files (Google sign-in)
+
+When Drive is connected through Google sign-in, the assistant can **search** your files, **list** the most recently changed ones, **read** the text of a Google Doc, Sheet or Slides file, **save** text as a brand-new Google Doc, and **move** one file into a bin folder.
+
+Reading is done by `gdrive_search_files` (plain words, or Drive's own search syntax, at most 25 results), `gdrive_list_recent` (newest first, optionally one kind of file) and `gdrive_get_document`. A document is cut at 20,000 characters so a small local model can take it in. Only files in My Drive are covered; files that live in a shared drive may not be found.
+
+`gdrive_save` creates a **new** Google Doc from the text the assistant prepared. You can name a folder that already exists to put it in; if no folder or several folders have that name, it saves nothing and says so, and it never creates a folder. It never edits, replaces or overwrites a file, even when a file with the same name exists: you simply get a second one.
+
+`gdrive_bin` moves one file into a folder called **Assistant bin** at the top of your Drive (it creates that one folder the first time, and it is the only folder the assistant ever creates). The file leaves its previous folders, stays complete and can be moved back by hand. Folders themselves are never moved. To use another name, set it in `config.toml`:
+
+```toml
+[tools.gdrive]
+bin_folder = "Assistant bin"
+```
+
+**Nothing is ever deleted.** The assistant cannot delete a file, empty a trash, put a file in Google's Trash, rename or edit one, or change who can see it. The tools only create a Doc and change a file's folder, and they refuse the rest in code. Like every tool they are used only when named in `[tools] enabled`.
+
 ### Setup
 
 1. **Go to Google Cloud Console** and create a project (or use an existing one):
@@ -199,7 +218,7 @@ One Google sign-in asks for Gmail, Drive, Calendar, Contacts and Tasks together,
 
 6. **Connect in OpenJarvis:**
    - Desktop/Browser: Agents → Channels tab → Google Drive → paste Client ID and Client Secret
-   - Your browser will open Google's consent page → grant read-only access
+   - Your browser will open Google's consent page → grant access (the assistant's tools can only read, save a new Doc and move a file to the bin, as described above)
    - You'll see "Authorization successful!" → Drive data starts syncing
 
 ### Troubleshooting
@@ -217,6 +236,12 @@ One Google sign-in asks for Gmail, Drive, Calendar, Contacts and Tasks together,
 ## Google Calendar
 
 **What it indexes:** Events, meetings, and calendar entries.
+
+### What the assistant can do with your calendar (Google sign-in)
+
+The assistant can **read** your events and **add** one. `calendar_get_events_today` lists today's events, `calendar_search_events` finds events by a word (from 30 days back to one year ahead, at most 25 results) and `calendar_next_meeting` gives the next event that has a start time.
+
+`calendar_add_event` puts one event with a title, a start and an end (and optionally a description and a location) on your main calendar. A time with a date and hour such as `2026-11-03T14:00:00+01:00` makes a timed event; a bare day such as `2026-11-03` makes an all-day event. A time written without a time zone is read in your computer's zone. The event has **no guests**: the tool cannot name any and asks Google to send no notification to anyone. It cannot change or delete an existing event, and answering an invitation (accept or decline) is not offered either.
 
 ### Setup
 
@@ -241,6 +266,10 @@ Same as Google Drive. Additionally:
 ## Google Contacts
 
 **What it indexes:** People, phone numbers, emails, and contact information.
+
+### What the assistant can do with your contacts (Google sign-in)
+
+Contacts are **read only**. `contacts_find` looks a word up in names, email addresses and organizations (at most 25 results, among your first 2,000 contacts) and `contacts_get_info` shows one contact by its id or exact email address. The assistant cannot add, change or delete a contact.
 
 ### Setup
 
