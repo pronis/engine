@@ -285,6 +285,23 @@ class StdioTransport(MCPTransport):
             self._stderr_thread = None
 
 
+def http_timeout_kwargs(cfg: Any) -> Dict[str, float]:
+    """``request_timeout`` from a server's ``timeout`` (seconds), empty when unset.
+
+    Empty keeps the transport constructed exactly as upstream does. A server
+    whose tool runs for minutes (a lent research run) needs more than the 60 s
+    read default, or the call fails while the server is still working.
+    """
+    timeout = cfg.get("timeout") if isinstance(cfg, dict) else None
+    if (
+        isinstance(timeout, (int, float))
+        and not isinstance(timeout, bool)
+        and timeout > 0
+    ):
+        return {"request_timeout": float(timeout)}
+    return {}
+
+
 class StreamableHTTPTransport(MCPTransport):
     """MCP Streamable HTTP transport (JSON-RPC over HTTP).
 
