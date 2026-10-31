@@ -16,5 +16,27 @@ fn main() {
             println!("cargo:rustc-env=OPENJARVIS_GOOGLE_CLIENT_SECRET={secret}");
         }
     }
+    // The engine repo's read token, from a file so it never sits on a command line
+    // or in the caller's environment. An exported OPENJARVIS_ENGINE_TOKEN still wins.
+    println!("cargo:rerun-if-env-changed=OPENJARVIS_ENGINE_TOKEN");
+    println!("cargo:rerun-if-env-changed=OPENJARVIS_ENGINE_TOKEN_FILE");
+    if std::env::var_os("OPENJARVIS_ENGINE_TOKEN").is_none() {
+        let path = std::env::var("OPENJARVIS_ENGINE_TOKEN_FILE")
+            .ok()
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                let home = std::env::var("HOME").ok()?;
+                Some(std::path::Path::new(&home).join(".config/hai/engine-read-token"))
+            });
+        if let Some(path) = path {
+            println!("cargo:rerun-if-changed={}", path.display());
+            if let Ok(raw) = std::fs::read_to_string(&path) {
+                let token = raw.trim();
+                if !token.is_empty() {
+                    println!("cargo:rustc-env=OPENJARVIS_ENGINE_TOKEN={token}");
+                }
+            }
+        }
+    }
     tauri_build::build();
 }
