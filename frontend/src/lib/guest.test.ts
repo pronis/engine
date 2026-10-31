@@ -10,12 +10,14 @@ vi.mock('./api', () => ({
 vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.fn() }));
 
 import {
+  GUEST_HIDDEN_PAGES,
   GUEST_HIDDEN_SOURCES,
   getGuestMode,
   hiddenInGuestMode,
   loadGuestMode,
   setGuestMode,
   shouldOpenOptIn,
+  visiblePages,
 } from './guest';
 import { SOURCES } from './sources';
 import { reduceNotifications } from './notifications';
@@ -76,5 +78,21 @@ describe('guest mode', () => {
     expect(notices(false).some((id) => id.startsWith('source:speech'))).toBe(true);
     expect(notices(true).some((id) => id.startsWith('source:speech'))).toBe(false);
     expect(notices(true).some((id) => id.startsWith('source:api'))).toBe(true);
+  });
+});
+
+describe('sidebar pages in guest mode', () => {
+  const pages = ['/', '/agents', '/data-sources', '/cockpit', '/settings', '/get-started'].map((path) => ({ path }));
+  const paths = (g: boolean | null, advanced: boolean) => visiblePages(pages, g, advanced).map((p) => p.path);
+
+  it('hides Agents, Cockpit and Get Started for a guest until the switch is on', () => {
+    expect([...GUEST_HIDDEN_PAGES]).toEqual(['/agents', '/cockpit', '/get-started']);
+    expect(paths(true, false)).toEqual(['/', '/data-sources', '/settings']);
+    expect(paths(true, true)).toEqual(pages.map((p) => p.path));
+  });
+
+  it('hides nothing outside guest mode, or while it is not known yet', () => {
+    expect(paths(false, false)).toEqual(pages.map((p) => p.path));
+    expect(paths(null, false)).toEqual(pages.map((p) => p.path));
   });
 });

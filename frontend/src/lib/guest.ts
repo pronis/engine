@@ -55,3 +55,14 @@ export function hiddenInGuestMode<T extends { id: string }>(
 ): readonly T[] {
   return guestMode === true ? items.filter((i) => !GUEST_HIDDEN_SOURCES.includes(i.id)) : items;
 }
+
+/** Sidebar pages a guest has no use for; Settings → "Show advanced pages" brings them back. */
+export const GUEST_HIDDEN_PAGES: readonly string[] = ['/agents', '/cockpit', '/get-started'];
+
+export function visiblePages<T extends { path: string }>(
+  items: readonly T[],
+  guestMode: boolean | null,
+  showAdvanced: boolean,
+): readonly T[] {
+  return guestMode === true && !showAdvanced ? items.filter((i) => !GUEST_HIDDEN_PAGES.includes(i.path)) : items;
+}
