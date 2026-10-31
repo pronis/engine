@@ -66,3 +66,10 @@ def test_gmail_readonly_token_still_reads(tmp_path):
     path = tmp_path / "google.json"
     _write(path, "openid https://www.googleapis.com/auth/gmail.readonly")
     assert GmailConnector(str(path)).is_connected() is True
+
+
+def test_drive_readonly_token_still_reads(tmp_path):
+    # Staff connected before the full drive scope existed keep reading.
+    path = tmp_path / "google.json"
+    _write(path, "openid https://www.googleapis.com/auth/drive.readonly")
+    assert GDriveConnector(str(path)).is_connected() is True

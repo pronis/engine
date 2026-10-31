@@ -52,7 +52,9 @@ class OAuthProvider:
     credential_files: Tuple[str, ...] = ()
 
 
-GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
+# drive (not .readonly) so the assistant can save a new Doc and move a file to
+# the bin folder; the tools refuse deletion in code, not through the scope.
+GOOGLE_DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 # calendar (not .readonly) so the proactive agent can accept/decline events.
 GOOGLE_CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar"
 GOOGLE_CONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.readonly"

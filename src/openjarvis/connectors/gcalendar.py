@@ -7,13 +7,14 @@ to make them trivially mockable in tests.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, Iterator, List, Optional
 
 import httpx
 
 from openjarvis.connectors._stubs import BaseConnector, Document, SyncStatus
-from openjarvis.connectors.google_auth import call_with_refresh
+from openjarvis.connectors.google_auth import GoogleRefused, call_with_refresh
 from openjarvis.connectors.oauth import (
     GOOGLE_ALL_SCOPES,
     GOOGLE_CALENDAR_SCOPE,
@@ -35,6 +36,17 @@ from openjarvis.tools._stubs import ToolSpec
 _GCAL_API_BASE = "https://www.googleapis.com/calendar/v3"
 _GCAL_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 _DEFAULT_CREDENTIALS_PATH = str(DEFAULT_CONFIG_DIR / "connectors" / "gcalendar.json")
+# A calendar id goes into a URL path: "primary", an address, or a group id.
+_CALENDAR_ID_RE = re.compile(r"[A-Za-z0-9_@#][A-Za-z0-9_.@#-]{0,199}")
+# Read-tool caps: the output goes into a small local model's context.
+_READ_MAX_RESULTS = 25
+_READ_MAX_QUERY = 500
+_READ_EVENT_CAP = 1_000
+# A keyword search looks this far back and ahead (events.list has no
+# "everything" that is also newest-first).
+_SEARCH_DAYS_BACK = 30
+_SEARCH_DAYS_AHEAD = 365
+_NEXT_MEETING_DAYS = 30
 
 # ---------------------------------------------------------------------------
 # Module-level API functions (easy to patch in tests)
@@ -111,6 +123,9 @@ def _gcal_api_events_list(
     *,
     page_token: Optional[str] = None,
     time_min: Optional[str] = None,
+    time_max: Optional[str] = None,
+    query: Optional[str] = None,
+    max_results: int = 250,
 ) -> Dict[str, Any]:
     """Call the Calendar ``events.list`` endpoint for a single calendar.
 
@@ -125,6 +140,12 @@ def _gcal_api_events_list(
     time_min:
         Lower bound (exclusive) for an event's end time (RFC3339 timestamp).
         When omitted the API returns all events.
+    time_max:
+        Upper bound (exclusive) for an event's start time (RFC3339 timestamp).
+    query:
+        Free-text filter over title, description, location and attendees.
+    max_results:
+        Events per page.
 
     Returns
     -------
@@ -135,12 +156,16 @@ def _gcal_api_events_list(
     params: Dict[str, Any] = {
         "singleEvents": "true",
         "orderBy": "startTime",
-        "maxResults": 250,
+        "maxResults": max_results,
     }
     if page_token:
         params["pageToken"] = page_token
     if time_min:
         params["timeMin"] = time_min
+    if time_max:
+        params["timeMax"] = time_max
+    if query:
+        params["q"] = query
 
     resp = httpx.get(
         f"{_GCAL_API_BASE}/calendars/{calendar_id}/events",
@@ -477,6 +502,102 @@ class GCalendarConnector(BaseConnector):
             last_sync=self._last_sync,
             cursor=self._last_cursor,
         )
+
+    # ------------------------------------------------------------------
+    # Read tools (GET endpoints only)
+    # ------------------------------------------------------------------
+
+    def _read_guard(self, calendar_id: Any) -> str:
+        if not isinstance(calendar_id, str) or not (
+            _CALENDAR_ID_RE.fullmatch(calendar_id) and ".." not in calendar_id
+        ):
+            raise GoogleRefused(f"Not a valid calendar id: {str(calendar_id)[:40]!r}.")
+        if not self.is_connected():
+            raise GoogleRefused(
+                "Google Calendar is not connected. Connect Google with Google "
+                "sign-in first."
+            )
+        return calendar_id
+
+    def _events(
+        self,
+        calendar_id: str,
+        *,
+        time_min: datetime,
+        time_max: datetime,
+        query: str = "",
+        limit: int = _READ_MAX_RESULTS,
+    ) -> List[Dict[str, Any]]:
+        return call_with_refresh(
+            _gcal_api_events_list,
+            self._credentials_path,
+            calendar_id,
+            time_min=time_min.isoformat(),
+            time_max=time_max.isoformat(),
+            query=query or None,
+            max_results=limit,
+        ).get("items", [])[:limit]
+
+    @staticmethod
+    def _event_rows(events: List[Dict[str, Any]], empty: str) -> str:
+        if not events:
+            return empty
+        rows = [_format_event(e)[:_READ_EVENT_CAP] for e in events]
+        return f"{len(rows)} event(s):\n\n" + "\n\n".join(rows)
+
+    def events_today(self, *, calendar_id: str = "primary") -> str:
+        """Today's events, midnight to midnight in this machine's time zone."""
+        calendar_id = self._read_guard(calendar_id)
+        start = (
+            datetime.now()
+            .astimezone()
+            .replace(hour=0, minute=0, second=0, microsecond=0)
+        )
+        events = self._events(
+            calendar_id, time_min=start, time_max=start + timedelta(days=1)
+        )
+        return self._event_rows(events, "No events today.")
+
+    def search_events(
+        self, *, query: str, max_results: Any = 20, calendar_id: str = "primary"
+    ) -> str:
+        """Events matching *query* from 30 days back to a year ahead."""
+        if not isinstance(query, str) or not query.strip():
+            raise GoogleRefused("Give a non-empty search query.")
+        if len(query) > _READ_MAX_QUERY:
+            raise GoogleRefused(f"The query is over {_READ_MAX_QUERY} characters.")
+        try:
+            limit = max(1, min(_READ_MAX_RESULTS, int(max_results)))
+        except (TypeError, ValueError):
+            raise GoogleRefused("max_results must be an integer.") from None
+        calendar_id = self._read_guard(calendar_id)
+        now = datetime.now().astimezone()
+        events = self._events(
+            calendar_id,
+            time_min=now - timedelta(days=_SEARCH_DAYS_BACK),
+            time_max=now + timedelta(days=_SEARCH_DAYS_AHEAD),
+            query=query.strip(),
+            limit=limit,
+        )
+        return self._event_rows(
+            events,
+            f"No events matching {query.strip()[:80]!r} in the last "
+            f"{_SEARCH_DAYS_BACK} days or the next {_SEARCH_DAYS_AHEAD}.",
+        )
+
+    def next_meeting(self, *, calendar_id: str = "primary") -> str:
+        """The first timed event that has not started yet (all-day ones skipped)."""
+        calendar_id = self._read_guard(calendar_id)
+        now = datetime.now().astimezone()
+        # events.list filters on an event's END, so one already running comes back.
+        for event in self._events(
+            calendar_id, time_min=now, time_max=now + timedelta(days=_NEXT_MEETING_DAYS)
+        ):
+            if _parse_event_timestamp(event).astimezone() > now and event.get(
+                "start", {}
+            ).get("dateTime"):
+                return _format_event(event)[:_READ_EVENT_CAP]
+        return f"No timed event in the next {_NEXT_MEETING_DAYS} days."
 
     # ------------------------------------------------------------------
     # MCP tools
