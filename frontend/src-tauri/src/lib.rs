@@ -2502,18 +2502,27 @@ fn read_cloud_keys() -> Vec<(String, String)> {
 /// `wheels/` beside the exe, so the laptop needs no Rust or Visual Studio.
 /// `--no-sources` makes uv ignore the path source (which would build from Rust)
 /// and take the package by name from that folder.
+/// `--python` follows the wheel's `cpXY` tag, so uv uses (or downloads) that
+/// interpreter instead of whatever Python the PC already has.
 fn bundled_wheel_args(dir: &std::path::Path) -> Vec<String> {
-    let has_wheel = std::fs::read_dir(dir).is_ok_and(|rd| {
-        rd.flatten().any(|e| {
-            let n = e.file_name().to_string_lossy().into_owned();
-            n.starts_with("openjarvis_rust-") && n.ends_with(".whl")
-        })
+    let wheel = std::fs::read_dir(dir).ok().and_then(|rd| {
+        rd.flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .find(|n| n.starts_with("openjarvis_rust-") && n.ends_with(".whl"))
     });
-    if has_wheel {
-        vec!["--no-sources".into(), "--find-links".into(), dir.display().to_string()]
-    } else {
-        Vec::new()
+    let Some(wheel) = wheel else {
+        return Vec::new();
+    };
+    let mut args = vec![
+        "--no-sources".into(),
+        "--find-links".into(),
+        dir.display().to_string(),
+    ];
+    // Name: openjarvis_rust-<ver>-cp312-cp312-<platform>.whl
+    if let Some(tag) = wheel.split('-').nth(2).and_then(|t| t.strip_prefix("cp3")) {
+        args.extend(["--python".into(), format!("3.{tag}")]);
     }
+    args
 }
 
 /// `bundled_wheel_args` for the `wheels/` folder beside this exe.
@@ -4085,6 +4094,9 @@ mod tests {
         let a = bundled_wheel_args(&d);
         assert_eq!(a[..2], ["--no-sources", "--find-links"]);
         assert_eq!(a[2], d.display().to_string());
+        // The wheel's ABI tag picks the interpreter: a PC whose own Python is 3.13
+        // otherwise resolves against 3.13 and finds no wheel.
+        assert_eq!(a[3..], ["--python", "3.12"]);
         std::fs::remove_dir_all(d).unwrap();
     }
 
