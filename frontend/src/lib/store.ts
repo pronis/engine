@@ -132,6 +132,8 @@ interface Settings {
   speechEnabled: boolean;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
+  // Guest mode hides Agents, Cockpit and Get Started unless this is on.
+  showAdvancedPages: boolean;
 }
 
 function loadSettings(): Settings {
@@ -148,6 +150,7 @@ function loadSettings(): Settings {
     speechEnabled: false,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
+    showAdvancedPages: false,
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);

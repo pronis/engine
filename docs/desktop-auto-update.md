@@ -172,4 +172,4 @@ tools reach the engine under their own names, `pages_search` and `pages_read`
 speech model for meeting recordings (`[speech] model = "small"`,
 `compute_type = "int8"`, which a laptop CPU runs). Those keys are written only
 when missing, so edits survive restarts and a user's own MCP servers are kept. The "Share your savings" pop-up and
-the speech and gateway notices are hidden.
+the speech and gateway notices are hidden. The sidebar also hides Agents, Cockpit and Get Started (their URLs still work); Settings → Appearance → "Show advanced pages", shown only in a guest build, brings them back.

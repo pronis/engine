@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
 import { useAppStore } from '../../lib/store';
+import { useGuestMode, visiblePages } from '../../lib/guest';
 
 export function Sidebar() {
   const navigate = useNavigate();
@@ -51,6 +52,7 @@ export function Sidebar() {
     navigate('/');
   };
 
+  const guestMode = useGuestMode();
   const navGroups = [
     {
       label: 'Work',
@@ -68,7 +70,7 @@ export function Sidebar() {
         { path: '/get-started', icon: Rocket, label: 'Get Started' },
       ],
     },
-  ];
+  ].map((g) => ({ ...g, items: visiblePages(g.items, guestMode, settings.showAdvancedPages) }));
 
   return (
     <>

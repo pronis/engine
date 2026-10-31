@@ -19,6 +19,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
+import { useGuestMode } from '../lib/guest';
 import {
   checkHealth,
   fetchSpeechHealth,
@@ -449,6 +450,7 @@ const themeOptions: { value: ThemeMode; label: string; icon: typeof Sun }[] = [
 export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
+  const guestMode = useGuestMode();
   const conversations = useAppStore((s) => s.conversations);
   const serverInfo = useAppStore((s) => s.serverInfo);
   const [healthy, setHealthy] = useState<boolean | null>(null);
@@ -677,6 +679,26 @@ export function SettingsPage() {
                 <option value="large">Large</option>
               </select>
             </SettingRow>
+            {guestMode === true && (
+              <SettingRow label="Show advanced pages" description="Bring back Agents, Cockpit and Get Started in the sidebar">
+                <button
+                  role="switch"
+                  aria-checked={settings.showAdvancedPages}
+                  aria-label="Show advanced pages"
+                  onClick={() => { updateSettings({ showAdvancedPages: !settings.showAdvancedPages }); showSaved(); }}
+                  className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                  style={{ background: settings.showAdvancedPages ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}
+                >
+                  <span
+                    className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white"
+                    style={{
+                      transform: settings.showAdvancedPages ? 'translateX(20px)' : 'translateX(0)',
+                      boxShadow: '0 1px 3px rgba(0,0,0,0.2)',
+                    }}
+                  />
+                </button>
+              </SettingRow>
+            )}
           </Section>
 
           <InterfaceSection />
