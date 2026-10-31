@@ -263,6 +263,16 @@ def test_bin_refuses_a_folder_a_bad_id_and_two_bins(google, bin_name) -> None:
     assert _writes(google) == []
 
 
+def test_bin_refuses_a_file_someone_else_owns(google, bin_name) -> None:
+    # Moving a colleague's file out of a shared folder would hide it from them.
+    shared = google.add_file("Team", FOLDER)
+    fid = google.add_file("Budget", parents=(shared,), owned=False)
+    res = _run("gdrive_bin", file_id=fid)
+    assert res.success is False and "owned by someone else" in res.content
+    assert google.files[fid]["parents"] == [shared]
+    assert _writes(google) == []
+
+
 def test_bin_on_a_readonly_token_says_reconnect_and_calls_nothing(google) -> None:
     fid = google.add_file("Old")
     google.calls.clear()

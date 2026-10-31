@@ -158,7 +158,7 @@ def _gdrive_api_get_file(token: str, file_id: str) -> Dict[str, Any]:
     resp = httpx.get(
         f"{_GDRIVE_API_BASE}/files/{file_id}",
         headers={"Authorization": f"Bearer {token}"},
-        params={"fields": "id,name,mimeType,parents"},
+        params={"fields": "id,name,mimeType,parents,ownedByMe"},
         timeout=30.0,
     )
     resp.raise_for_status()
@@ -614,7 +614,8 @@ class GDriveConnector(BaseConnector):
 
         The bin folder (``[tools.gdrive] bin_folder``, at the Drive root) is
         found by name or created: the only folder ever created. Folders are
-        refused. All current parents are removed, so the file leaves its place.
+        refused, and so are files the user does not own. All current parents
+        are removed, so the file leaves its place.
         """
         if not isinstance(file_id, str) or not _GDRIVE_ID_RE.fullmatch(file_id):
             raise GoogleRefused(f"Not a valid Drive file id: {str(file_id)[:40]!r}.")
@@ -632,6 +633,12 @@ class GDriveConnector(BaseConnector):
             if meta.get("mimeType") == _FOLDER_MIME:
                 raise GoogleRefused(
                     f"{label!r} is a folder; only single files go to the bin."
+                )
+            if meta.get("ownedByMe") is not True:
+                # Moving it out of a shared folder would hide it from its owner.
+                raise GoogleRefused(
+                    f"{label!r} is owned by someone else; only your own files "
+                    "go to the bin."
                 )
             bin_name = self._bin_folder_name()
             found = self._folders_named(bin_name, at_root=True)
@@ -765,8 +772,8 @@ class GDriveConnector(BaseConnector):
                 name="gdrive_bin",
                 description=(
                     "Move one Drive file into the bin folder. Nothing is ever "
-                    "deleted: the file can be moved back by hand. Folders are "
-                    "refused."
+                    "deleted: the file can be moved back by hand. Folders and "
+                    "files owned by someone else are refused."
                 ),
                 parameters={
                     "type": "object",

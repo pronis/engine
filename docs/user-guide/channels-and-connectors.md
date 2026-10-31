@@ -183,7 +183,7 @@ Reading is done by `gdrive_search_files` (plain words, or Drive's own search syn
 
 `gdrive_save` creates a **new** Google Doc from the text the assistant prepared. You can name a folder that already exists to put it in; if no folder or several folders have that name, it saves nothing and says so, and it never creates a folder. It never edits, replaces or overwrites a file, even when a file with the same name exists: you simply get a second one.
 
-`gdrive_bin` moves one file into a folder called **Assistant bin** at the top of your Drive (it creates that one folder the first time, and it is the only folder the assistant ever creates). The file leaves its previous folders, stays complete and can be moved back by hand. Folders themselves are never moved. To use another name, set it in `config.toml`:
+`gdrive_bin` moves one file into a folder called **Assistant bin** at the top of your Drive (it creates that one folder the first time, and it is the only folder the assistant ever creates). The file leaves its previous folders, stays complete and can be moved back by hand. Folders themselves are never moved, and neither is a file someone else owns, since moving it out of a shared folder would hide it from them. To use another name, set it in `config.toml`:
 
 ```toml
 [tools.gdrive]
