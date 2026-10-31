@@ -27,9 +27,30 @@ _STATE_FILE = DEFAULT_CONFIG_DIR / "server.json"
 _LAUNCH_TOKEN_ENV = "OPENJARVIS_DAEMON_LAUNCH_TOKEN"
 
 
+_BOOT_ID_FILE = "/proc/sys/kernel/random/boot_id"
+
+
+def _boot_id() -> str | None:
+    """This boot's id on Linux, or None where the kernel does not expose one."""
+    try:
+        with open(_BOOT_ID_FILE, encoding="utf-8") as boot_file:
+            return boot_file.read().strip() or None
+    except OSError:
+        return None
+
+
 def _pid_alive(pid: int) -> bool:
     """Return whether *pid* identifies a running process without signaling it."""
-    return process_alive(pid)
+    if not process_alive(pid):
+        return False
+    # A pid recorded before a reboot can name an unrelated process now, and the
+    # clock may jump at boot, so the recorded boot id is what tells them apart.
+    state = _read_state()
+    recorded = state.get("boot_id")
+    current = _boot_id()
+    if state.get("pid") == pid and recorded and current and recorded != current:
+        return False
+    return True
 
 
 @contextmanager
@@ -141,6 +162,9 @@ def _write_pid_unlocked(
             state["ready"] = False
         if launch_token is not None:
             state["launch_token"] = launch_token
+        boot_id = _boot_id()
+        if boot_id is not None:
+            state["boot_id"] = boot_id
         secure_write_json(_STATE_FILE, state)
     else:
         _STATE_FILE.unlink(missing_ok=True)
@@ -162,6 +186,7 @@ def _read_state() -> dict:
         or type(state.get("port")) is not int
         or not 0 <= state["port"] <= 65535
         or type(state.get("ready", True)) is not bool
+        or not isinstance(state.get("boot_id", ""), str)
         or (
             "launch_token" in state
             and (
