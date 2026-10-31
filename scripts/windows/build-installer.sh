@@ -13,7 +13,8 @@
 # exists, build.rs embeds its client id and secret; without it Gmail stays unconfigured.
 #
 # Needs cargo-xwin, clang, lld, llvm, makensis and the rustup target (see build-wheel.sh).
-# The prebuilt openjarvis_rust wheel is bundled as wheels/ beside the installed exe.
+# The prebuilt openjarvis_rust wheel is bundled as wheels/ beside the installed exe, and a
+# pinned uv as bin/uv.exe.
 set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
 : "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
@@ -34,9 +35,24 @@ git -C "$root" archive "$OPENJARVIS_ENGINE_BRANCH" \
   src pyproject.toml uv.lock README.md LICENSE scripts/install deploy/windows | tar -x -C "$engine"
 git -C "$root" rev-parse "$OPENJARVIS_ENGINE_BRANCH" > "$engine/.engine-bundle"
 
+# uv installs the engine on first start. It rides in the installer as bin/uv.exe so a
+# laptop that ran only this installer needs nothing else. Same pin as setup-guest.ps1;
+# the release's own .sha256 is checked before the binary is bundled.
+uv_version="${OPENJARVIS_UV_VERSION:-0.13.1}"
+uv_dir="$root/dist/windows-uv/$uv_version"
+if [ ! -f "$uv_dir/uv.exe" ]; then
+  rm -rf "$uv_dir" && mkdir -p "$uv_dir"
+  base="https://github.com/astral-sh/uv/releases/download/$uv_version/uv-x86_64-pc-windows-msvc.zip"
+  curl -fsSL -o "$uv_dir/uv.zip" "$base"
+  want="$(curl -fsSL "$base.sha256" | cut -d' ' -f1)"
+  echo "$want  $uv_dir/uv.zip" | sha256sum -c --quiet
+  python3 -c 'import sys, zipfile; zipfile.ZipFile(sys.argv[1]).extract("uv.exe", sys.argv[2])' "$uv_dir/uv.zip" "$uv_dir"
+  rm "$uv_dir/uv.zip"
+fi
+
 # Updater off: the engine-repo pin already drops the plugin; this also stops artifact signing.
-config="$(printf '{"bundle":{"createUpdaterArtifacts":false,"resources":{"%s":"wheels/%s","%s":"engine"}},"plugins":{"updater":{"active":false}}}' \
-  "$wheel" "$(basename "$wheel")" "$engine")"
+config="$(printf '{"bundle":{"createUpdaterArtifacts":false,"resources":{"%s":"wheels/%s","%s":"engine","%s":"bin/uv.exe"}},"plugins":{"updater":{"active":false}}}' \
+  "$wheel" "$(basename "$wheel")" "$engine" "$uv_dir/uv.exe")"
 
 cd "$root/frontend"
 npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "$config"

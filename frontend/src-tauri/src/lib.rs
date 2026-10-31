@@ -198,6 +198,21 @@ fn home_dir() -> String {
 
 /// Resolve full path to a binary by checking common locations.
 /// macOS .app bundles don't inherit the shell PATH, so we probe manually.
+/// `bin/<name>` beside this exe, when the installer shipped one.
+fn bundled_bin(name: &str) -> Option<String> {
+    let file = if cfg!(target_os = "windows") {
+        format!("{name}.exe")
+    } else {
+        name.to_string()
+    };
+    let path = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join("bin")
+        .join(file);
+    path.exists().then(|| path.to_string_lossy().into_owned())
+}
+
 fn resolve_bin(name: &str) -> String {
     let home = home_dir();
 
@@ -239,6 +254,12 @@ fn resolve_bin(name: &str) -> String {
         if std::path::Path::new(path).exists() {
             return path.clone();
         }
+    }
+
+    // A guest installer carries a pinned uv in bin/ beside the exe, so a laptop
+    // that ran only the installer still finds one.
+    if let Some(bundled) = bundled_bin(name) {
+        return bundled;
     }
 
     // Fallback: ask the OS to find it on PATH.
@@ -4003,6 +4024,28 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn resolve_bin_finds_a_tool_bundled_beside_the_exe() {
+        use crate::resolve_bin;
+        let name = format!("oj-bundled-probe-{}", std::process::id());
+        let dir = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .join("bin");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(if cfg!(target_os = "windows") {
+            format!("{name}.exe")
+        } else {
+            name.clone()
+        });
+        assert_eq!(resolve_bin(&name), name, "nothing bundled yet: falls through to the bare name");
+        std::fs::write(&file, b"").unwrap();
+        let found = resolve_bin(&name);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(found, file.to_string_lossy());
+    }
     use super::{
         bundle_action, bundled_wheel_args, google_client_env, install_bundle, read_stamp,
         uv_run_args, BundleAction,
