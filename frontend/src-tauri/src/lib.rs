@@ -2518,9 +2518,13 @@ fn bundled_wheel_args(dir: &std::path::Path) -> Vec<String> {
         "--find-links".into(),
         dir.display().to_string(),
     ];
-    // Name: openjarvis_rust-<ver>-cp312-cp312-<platform>.whl
-    if let Some(tag) = wheel.split('-').nth(2).and_then(|t| t.strip_prefix("cp3")) {
-        args.extend(["--python".into(), format!("3.{tag}")]);
+    // Name: openjarvis_rust-<ver>-cp312-cp312-<platform>.whl; an abi3 wheel
+    // (cp310-abi3) runs on any later Python, so the PC's own one is kept.
+    let parts: Vec<&str> = wheel.split('-').collect();
+    if parts.get(3) != Some(&"abi3") {
+        if let Some(tag) = parts.get(2).and_then(|t| t.strip_prefix("cp3")) {
+            args.extend(["--python".into(), format!("3.{tag}")]);
+        }
     }
     args
 }
@@ -4097,6 +4101,22 @@ mod tests {
         // The wheel's ABI tag picks the interpreter: a PC whose own Python is 3.13
         // otherwise resolves against 3.13 and finds no wheel.
         assert_eq!(a[3..], ["--python", "3.12"]);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn abi3_wheel_keeps_the_pcs_python() {
+        let d = std::env::temp_dir().join(format!("wheels-abi3-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(
+            d.join("openjarvis_rust-0.1.0-cp310-abi3-win_amd64.whl"),
+            b"",
+        )
+        .unwrap();
+        assert_eq!(
+            bundled_wheel_args(&d),
+            ["--no-sources", "--find-links", &d.display().to_string()]
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 
