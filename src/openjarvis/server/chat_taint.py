@@ -1,0 +1,57 @@
+"""Taint for one chat conversation on the agent's shared executor.
+
+One agent and one ``ToolExecutor`` serve every ``/v1/chat/completions``
+request, one run at a time. Under ``security.taint_tracking`` taint only
+widens, so without this it would pile up across unrelated conversations. The
+clients post plain user/assistant turns (no tool results, no conversation id),
+so the history cannot carry the EXTERNAL label: it is remembered here, keyed
+by the conversation's first user message.
+
+shortcut: two live conversations opening with the same text share taint
+(over-cautious, never leaky), and a client that trims the opening message
+starts clean; upgrade when the request carries a conversation id.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import threading
+from collections import OrderedDict
+from contextlib import contextmanager
+from typing import Any, Iterator, Sequence
+
+from openjarvis.security.taint import TaintSet
+
+_MAX_CONVERSATIONS = 256
+_taints: "OrderedDict[str, TaintSet]" = OrderedDict()
+_guard = threading.Lock()
+
+
+@contextmanager
+def conversation_taint(agent: Any, messages: Sequence[Any]) -> Iterator[None]:
+    """Run one chat request with this conversation's taint, and keep it after.
+
+    The caller holds the agent's lock, so no other request touches the
+    executor meanwhile. No-op when the agent has no tracking executor.
+    """
+    executor = getattr(agent, "_executor", None)
+    if executor is None or getattr(executor, "taint_tracking", False) is not True:
+        yield
+        return
+    turns = [m for m in messages if getattr(m, "role", "") != "system"]
+    first_user = next((m for m in turns if getattr(m, "role", "") == "user"), None)
+    key = hashlib.sha256(
+        (getattr(first_user, "content", "") or "").encode()
+    ).hexdigest()
+    # A single turn opens a conversation: it starts clean.
+    with _guard:
+        seed = _taints.get(key) if len(turns) > 1 else None
+    executor.reset_taint(seed)
+    try:
+        yield
+    finally:
+        with _guard:
+            _taints[key] = executor.taint
+            _taints.move_to_end(key)
+            while len(_taints) > _MAX_CONVERSATIONS:
+                _taints.popitem(last=False)

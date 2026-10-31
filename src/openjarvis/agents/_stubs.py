@@ -458,12 +458,18 @@ class ToolUsingAgent(BaseAgent):
         # ``[tools] core`` / ``preload``: which tools are sent in full and how
         # many deferred ones the scorer pre-loads. Config failing to load keeps
         # today's behaviour: nothing deferred.
+        # ``security.taint_tracking`` is read here too, so a chat served by this
+        # executor stamps outside content; config failing to load means off.
         try:
-            tools_cfg = load_config().tools
+            from openjarvis.security.taint import is_tracking
+
+            _cfg = load_config()
+            tools_cfg = _cfg.tools
             _core = [n.strip() for n in tools_cfg.core.split(",") if n.strip()]
             _preload = tools_cfg.preload
+            _tracking = is_tracking(_cfg.security)
         except Exception:
-            _core, _preload = [], 4
+            _core, _preload, _tracking = [], 4, False
         self._executor = ToolExecutor(
             self._tools,
             bus=bus,
@@ -474,6 +480,7 @@ class ToolUsingAgent(BaseAgent):
             rate_limiter=rate_limiter,
             core=_core,
             preload=_preload,
+            taint_tracking=_tracking,
         )
         # Resolve max_turns: explicit arg > config > class default > 10
         if max_turns is not None:
