@@ -151,6 +151,8 @@ class AgentStreamBridge:
 
     def _run_agent(self) -> object:
         """Execute the agent synchronously (called via asyncio.to_thread)."""
+        from openjarvis.server.chat_taint import conversation_taint
+
         ctx = AgentContext()
         # Build conversation context from prior messages
         if len(self._request.messages) > 1:
@@ -177,16 +179,17 @@ class AgentStreamBridge:
             if self._model:
                 self._agent._model = self._model
             try:
-                if self._trace_store is not None:
-                    from openjarvis.traces.collector import TraceCollector
+                with conversation_taint(self._agent, self._request.messages):
+                    if self._trace_store is not None:
+                        from openjarvis.traces.collector import TraceCollector
 
-                    collector = TraceCollector(
-                        self._agent,
-                        store=self._trace_store,
-                        bus=self._bus,
-                    )
-                    return collector.run(input_text, context=ctx)
-                return self._agent.run(input_text, context=ctx)
+                        collector = TraceCollector(
+                            self._agent,
+                            store=self._trace_store,
+                            bus=self._bus,
+                        )
+                        return collector.run(input_text, context=ctx)
+                    return self._agent.run(input_text, context=ctx)
             finally:
                 self._agent._model = original_model
 
