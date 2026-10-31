@@ -57,7 +57,8 @@ function StepRow({
         <div className="text-sm font-medium" style={{ color: 'var(--color-text)' }}>
           {label}
         </div>
-        <div className="text-xs truncate" style={{ color: 'var(--color-text-tertiary)', maxWidth: '280px' }}>
+        {/* Wraps: the long steps explain how long they take and show live progress. */}
+        <div className="text-xs whitespace-pre-line" style={{ color: 'var(--color-text-tertiary)' }}>
           {done ? 'Ready' : active ? detail : 'Waiting...'}
         </div>
       </div>

@@ -849,6 +849,41 @@ fn uv_sync_stderr_tail(stderr: &str, max_chars: usize) -> String {
 ///
 /// `exit_code` is `None` when the process was terminated by a signal with
 /// no exit code (rendered as "unknown" rather than a misleading -1).
+/// Shown while `uv sync` runs: on a first launch it downloads the whole engine,
+/// and a person who sees only a spinner closes the app.
+const INSTALL_DETAIL: &str = "Downloading and installing the assistant. The first launch \
+     can take 5 to 10 minutes; keep the app open.";
+/// Shown while `jarvis serve` comes up; its first start prepares every file it imports.
+const START_DETAIL: &str = "Starting the assistant. The first start can take a few minutes; \
+     keep the app open.";
+
+/// A uv stderr line worth showing a person ("Downloading torch (110.2MiB)"), or None.
+fn uv_progress_line(line: &str) -> Option<String> {
+    let line = line.trim();
+    [
+        "Downloading ",
+        "Downloaded ",
+        "Resolved ",
+        "Prepared ",
+        "Installed ",
+        "Using CPython ",
+    ]
+    .iter()
+    .any(|p| line.starts_with(p))
+    .then(|| line.to_string())
+}
+
+/// `text`, then uv's latest line and the time spent so far, on their own line.
+fn progress_detail(text: &str, latest: &str, elapsed: Duration) -> String {
+    let s = elapsed.as_secs();
+    let clock = format!("{}:{:02} elapsed", s / 60, s % 60);
+    if latest.is_empty() {
+        format!("{text}\n{clock}")
+    } else {
+        format!("{text}\n{latest} · {clock}")
+    }
+}
+
 fn format_uv_sync_failure(root: &std::path::Path, exit_code: Option<i32>, stderr: &str) -> String {
     let code = exit_code
         .map(|c| c.to_string())
@@ -956,8 +991,13 @@ fn with_updater<R: tauri::Runtime>(
 /// spawn. Conditional on `APPIMAGE` being set so regular Linux installs that
 /// legitimately use `LD_LIBRARY_PATH` are untouched. Linux-only — the
 /// `#[cfg]` makes this a no-op on macOS / Windows.
-#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+///
+/// On Windows it also sets CREATE_NO_WINDOW: every command here runs headless, and
+/// without it uv and the server each open a black console beside the app.
+#[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(unused_variables))]
 fn prepare_subprocess_for_appimage(cmd: &mut tokio::process::Command) {
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x0800_0000);
     #[cfg(target_os = "linux")]
     {
         if std::env::var_os("APPIMAGE").is_some() {
@@ -1634,7 +1674,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     // boot so users don't restart the app thinking it's stuck.
     {
         let mut s = status.lock().await;
-        s.detail = "Installing dependencies (uv sync — may take 1-2 min on first boot)...".into();
+        s.detail = progress_detail(INSTALL_DETAIL, "", Duration::ZERO);
     }
     let mut sync_cmd = tokio::process::Command::new(&uv_bin);
     sync_cmd
@@ -1659,12 +1699,46 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     prepare_subprocess_for_appimage(&mut sync_cmd);
     add_cargo_bin_to_path(&mut sync_cmd);
     sync_cmd.kill_on_drop(true);
-    let sync_output = sync_cmd.output().await;
-    match sync_output {
-        Ok(out) if !out.status.success() => {
-            let stderr = String::from_utf8_lossy(&out.stderr);
+    let mut child = match sync_cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
             let mut s = status.lock().await;
-            s.error = Some(format_uv_sync_failure(root, out.status.code(), &stderr));
+            s.error = Some(format_uv_sync_spawn_error(root, &uv_bin, &e.to_string()));
+            return;
+        }
+    };
+    // Read uv's stderr as it comes, so the step shows what is downloading and for
+    // how long; the whole text is kept for the failure message.
+    let mut stderr_all = String::new();
+    if let Some(pipe) = child.stderr.take() {
+        use tokio::io::AsyncBufReadExt;
+        let mut lines = tokio::io::BufReader::new(pipe).split(b'\n');
+        let started = tokio::time::Instant::now();
+        let mut latest = String::new();
+        let mut tick = tokio::time::interval(Duration::from_secs(1));
+        loop {
+            tokio::select! {
+                line = lines.next_segment() => match line {
+                    Ok(Some(bytes)) => {
+                        let line = String::from_utf8_lossy(&bytes);
+                        stderr_all.push_str(&line);
+                        stderr_all.push('\n');
+                        if let Some(p) = uv_progress_line(&line) {
+                            latest = p;
+                        }
+                    }
+                    _ => break,
+                },
+                _ = tick.tick() => {}
+            }
+            status.lock().await.detail =
+                progress_detail(INSTALL_DETAIL, &latest, started.elapsed());
+        }
+    }
+    match child.wait().await {
+        Ok(code) if !code.success() => {
+            let mut s = status.lock().await;
+            s.error = Some(format_uv_sync_failure(root, code.code(), &stderr_all));
             return;
         }
         Err(e) => {
@@ -1687,7 +1761,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 
     {
         let mut s = status.lock().await;
-        s.detail = format!("Starting API server from {}...", root.display());
+        s.detail = progress_detail(START_DETAIL, "", Duration::ZERO);
     }
 
     let mut cmd = tokio::process::Command::new(&uv_bin);
@@ -1756,7 +1830,20 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     }
 
     let server_url = format!("http://127.0.0.1:{}/health", JARVIS_PORT);
-    match wait_for_jarvis_health(&server_url, Duration::from_secs(600), &backend).await {
+    let health = wait_for_jarvis_health(&server_url, Duration::from_secs(600), &backend);
+    tokio::pin!(health);
+    let started = tokio::time::Instant::now();
+    let mut tick = tokio::time::interval(Duration::from_secs(1));
+    let health = loop {
+        tokio::select! {
+            r = &mut health => break r,
+            _ = tick.tick() => {
+                status.lock().await.detail =
+                    progress_detail(START_DETAIL, "", started.elapsed());
+            }
+        }
+    };
+    match health {
         JarvisStartResult::Ready => {}
         JarvisStartResult::ServiceUnavailable(body) => {
             let mut s = status.lock().await;
@@ -4102,6 +4189,26 @@ mod tests {
         // otherwise resolves against 3.13 and finds no wheel.
         assert_eq!(a[3..], ["--python", "3.12"]);
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn setup_progress_shows_uv_downloads_and_the_clock() {
+        use crate::{progress_detail, uv_progress_line};
+        assert_eq!(
+            uv_progress_line(" Downloading torch (110.2MiB)").as_deref(),
+            Some("Downloading torch (110.2MiB)")
+        );
+        assert_eq!(uv_progress_line(" + httpx==0.28.1"), None);
+        assert_eq!(uv_progress_line("warning: something"), None);
+        let d = std::time::Duration::from_secs(125);
+        assert_eq!(
+            progress_detail("Installing.", "", d),
+            "Installing.\n2:05 elapsed"
+        );
+        assert_eq!(
+            progress_detail("Installing.", "Prepared 11 packages in 376ms", d),
+            "Installing.\nPrepared 11 packages in 376ms · 2:05 elapsed"
+        );
     }
 
     #[test]
