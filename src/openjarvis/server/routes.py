@@ -839,6 +839,7 @@ def _handle_agent(
     (``check_readiness``, min 20 traces) could never open.
     """
     from openjarvis.agents._stubs import AgentContext
+    from openjarvis.server.chat_taint import conversation_taint
 
     # Build context from prior messages
     ctx = AgentContext()
@@ -859,13 +860,14 @@ def _handle_agent(
         if model:
             agent._model = model
         try:
-            if trace_store is not None:
-                from openjarvis.traces.collector import TraceCollector
+            with conversation_taint(agent, req.messages):
+                if trace_store is not None:
+                    from openjarvis.traces.collector import TraceCollector
 
-                collector = TraceCollector(agent, store=trace_store, bus=bus)
-                result = collector.run(input_text, context=ctx)
-            else:
-                result = agent.run(input_text, context=ctx)
+                    collector = TraceCollector(agent, store=trace_store, bus=bus)
+                    result = collector.run(input_text, context=ctx)
+                else:
+                    result = agent.run(input_text, context=ctx)
         finally:
             agent._model = original_model
 
