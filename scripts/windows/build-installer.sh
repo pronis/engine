@@ -25,7 +25,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 wheels="$root/dist/windows-wheel"
 
 "$root/scripts/windows/build-wheel.sh" "$wheels" >/dev/null
-wheel="$(ls -t "$wheels"/openjarvis_rust-*-win_amd64.whl | head -1)"
+wheel="$(ls -t "$wheels"/openjarvis_rust-*-abi3-win_amd64.whl | head -1)"
 
 # Only what the engine builds from: pyproject's readme and force-include paths, plus the lock.
 engine="$root/dist/windows-engine"
