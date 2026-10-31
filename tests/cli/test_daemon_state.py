@@ -21,6 +21,7 @@ def state_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon_cmd, "_PID_FILE", tmp_path / "server.pid")
     monkeypatch.setattr(daemon_cmd, "_STATE_FILE", tmp_path / "server.json")
     monkeypatch.setattr(daemon_cmd, "DEFAULT_CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(daemon_cmd, "_boot_id", lambda: None)
     return tmp_path
 
 
@@ -266,3 +267,28 @@ def test_cleanup_waits_for_in_progress_registration(state_dir, monkeypatch):
     assert not cleanup.is_alive()
     assert daemon_cmd._read_state()["pid"] == 1234
     assert (state_dir / "server.pid").read_text() == "1234"
+
+
+def test_pid_from_a_previous_boot_is_not_alive(state_dir, monkeypatch):
+    # After a reboot the recorded pid can belong to an unrelated live process;
+    # treating it as the server crash-looped the gateway on every start.
+    import os
+
+    monkeypatch.setattr(daemon_cmd, "_boot_id", lambda: "boot-before")
+    daemon_cmd._write_pid(os.getpid(), "127.0.0.1", 8899)
+    assert daemon_cmd._read_state()["boot_id"] == "boot-before"
+    assert daemon_cmd._pid_alive(os.getpid()) is True
+
+    monkeypatch.setattr(daemon_cmd, "_boot_id", lambda: "boot-after")
+    assert daemon_cmd._pid_alive(os.getpid()) is False
+    daemon_cmd._write_pid(os.getpid() + 1, "127.0.0.1", 8000)
+    assert daemon_cmd._read_pid_file() == os.getpid() + 1
+
+
+def test_state_without_boot_id_keeps_the_old_check(state_dir):
+    import os
+
+    (state_dir / "server.json").write_text(
+        json.dumps({"pid": os.getpid(), "host": "127.0.0.1", "port": 8000})
+    )
+    assert daemon_cmd._pid_alive(os.getpid()) is True
