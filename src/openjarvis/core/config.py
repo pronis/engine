@@ -1131,6 +1131,9 @@ class WebSearchToolConfig:
 
     engine: str = ""  # one of web_search.ENGINES; empty means auto
     searxng_url: str = ""  # base URL of a SearXNG instance, for engine "searxng"
+    reading: str = ""  # "snippets" (default) or "pages": also open the result pages
+    page_chars: int = 3000  # characters kept of each page read under "pages"
+    quiet_pages: int = 2  # stop reading after this many pages in a row add nothing
 
 
 @dataclass(slots=True)
@@ -2512,6 +2515,9 @@ enabled = true
 # [tools.web_search]
 # engine = "searxng"            # auto, youcom, tavily, duckduckgo, serply, searxng
 # searxng_url = "http://127.0.0.1:8080"   # or OPENJARVIS_SEARXNG_URL
+# reading = "pages"             # snippets (default) or pages
+# page_chars = 3000
+# quiet_pages = 2
 
 [server]
 # Loopback is safe for local use and works without API authentication.

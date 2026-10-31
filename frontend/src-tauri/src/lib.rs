@@ -3135,6 +3135,13 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
         url.as_str().into(),
         false,
     )?;
+    // Staff test the page-reading `web_search`; one edit back to "snippets" undoes it.
+    let out = upsert_toml_value(
+        &out,
+        &["tools", "web_search", "reading"],
+        "pages".into(),
+        false,
+    )?;
     // `servers` is one JSON string (the engine's format). Written only when
     // absent, so a user's own MCP servers are never replaced; `include_tools`
     // keeps the guest side to the two read-only tools whatever the door adds.
@@ -4858,6 +4865,10 @@ mod tests {
             doc["tools"]["web_search"]["searxng_url"].as_str(),
             Some("https://box.example.ts.net:18710/v1")
         );
+        assert_eq!(
+            doc["tools"]["web_search"]["reading"].as_str(),
+            Some("pages")
+        );
         // Speech runs on a laptop CPU.
         assert_eq!(doc["speech"]["model"].as_str(), Some("small"));
         assert_eq!(doc["speech"]["compute_type"].as_str(), Some("int8"));
@@ -4940,7 +4951,7 @@ mod tests {
 
     #[test]
     fn guest_tools_config_leaves_a_users_edit_alone() {
-        let edited = "[tools]\nenabled = [\"think\"]\n\n[tools.web_search]\nengine = \"duckduckgo\"\nsearxng_url = \"http://mine\"\n";
+        let edited = "[tools]\nenabled = [\"think\"]\n\n[tools.web_search]\nengine = \"duckduckgo\"\nsearxng_url = \"http://mine\"\nreading = \"snippets\"\n";
         let out = guest_tools_config(edited, &profile()).unwrap();
         let doc: toml_edit::DocumentMut = out.parse().unwrap();
         assert_eq!(doc["tools"]["enabled"].as_array().unwrap().len(), 1);
@@ -4951,6 +4962,10 @@ mod tests {
         assert_eq!(
             doc["tools"]["web_search"]["searxng_url"].as_str(),
             Some("http://mine")
+        );
+        assert_eq!(
+            doc["tools"]["web_search"]["reading"].as_str(),
+            Some("snippets")
         );
         // A key the user did not set is still filled in.
         let partial = "[tools.web_search]\nengine = \"duckduckgo\"\n";
