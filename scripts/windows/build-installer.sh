@@ -6,8 +6,9 @@
 #   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (required)
 #   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to clone                      (default: guest)
-#   OPENJARVIS_ENGINE_TOKEN  read token for a private repo; if set it is baked into the
-#                            app, so pass it only from the caller's own environment.
+#   OPENJARVIS_ENGINE_TOKEN  read token for a private repo, baked into the app. Prefer the
+#                            file ~/.config/hai/engine-read-token (or
+#                            $OPENJARVIS_ENGINE_TOKEN_FILE), which build.rs reads itself.
 # Gmail sign-in: if ~/.config/hai/google-client.json (or $OPENJARVIS_GOOGLE_CLIENT_FILE)
 # exists, build.rs embeds its client id and secret; without it Gmail stays unconfigured.
 #
