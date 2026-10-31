@@ -11,7 +11,21 @@ from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 
-class _GmailReadTool(BaseTool):
+class _GmailAccountTool(BaseTool):
+    """A Gmail tool: offered only while the Gmail account is connected."""
+
+    def available(self) -> bool:
+        # Reads the token file, never the network; a missing or corrupt file
+        # means not connected.
+        from openjarvis.connectors.gmail import GmailConnector
+
+        try:
+            return GmailConnector().is_connected()
+        except (OSError, ValueError):
+            return False
+
+
+class _GmailReadTool(_GmailAccountTool):
     """Shared shell: spec from the connector, refusals and HTTP errors as results."""
 
     # Mail is other people's text: non-local makes the executor stamp it as
