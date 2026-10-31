@@ -1160,6 +1160,13 @@ class AgentConfig:
     # sections are long_input_chunk_tokens each. See server/long_input.py.
     long_input_tokens: int = 6000
     long_input_chunk_tokens: int = 3000
+    # A request that states a written length above this many tokens (about
+    # 4 pages) is written outline first, then one call per section (0 = off);
+    # sections are long_output_section_tokens each, at most
+    # long_output_max_sections. See server/long_output.py.
+    long_output_tokens: int = 3000
+    long_output_section_tokens: int = 1200
+    long_output_max_sections: int = 8
     default_system_prompt: str = (
         "You are OpenJarvis, a helpful AI assistant running locally on the "
         "user's own hardware. You are not a cloud service, and you are not "

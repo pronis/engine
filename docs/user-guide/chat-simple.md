@@ -151,6 +151,26 @@ long_input_chunk_tokens = 3000  # size of one section
 Sizes are estimated at 3.5 characters per token. Requests that carry their own
 `tools` are left alone.
 
+### Long written pieces
+
+A model that answers at most about 4,000 tokens cannot write eight pages in one
+call. When a request asks for a piece to be written ("write a grant draft of
+about 8 pages", "rédige un rapport de 3 000 mots") and states a length above
+`long_output_tokens` (a page counts as 500 words, a word as 1.5 tokens), the
+engine first asks for a numbered outline, then writes each section in its own
+call. Each call sees the request, the outline, the material (the notes, when a
+long document was pasted) and the first sentence of every section before it.
+The sections come back in order under the outline's headings; there is no final
+rewrite. A request that states no length is answered as usual. The chat shows
+"Writing the outline", then "Writing section 2 of 6", while it works.
+
+```toml
+[agent]
+long_output_tokens = 3000          # written in sections above this stated length (0 = off)
+long_output_section_tokens = 1200  # most one section may take
+long_output_max_sections = 8       # most sections in the outline
+```
+
 ## Attaching Documents and Recordings
 
 In the desktop and browser app the paperclip beside the message box attaches a
