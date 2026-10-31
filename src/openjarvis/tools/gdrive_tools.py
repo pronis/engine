@@ -7,6 +7,7 @@ from typing import Any
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._google import GoogleReadTool, GoogleTool
+from openjarvis.tools._stubs import SinkContext
 
 
 class _Drive(GoogleTool):
@@ -69,6 +70,9 @@ class GDriveSaveTool(_Drive):
             )
         )
 
+    def sink_target(self, params: dict, context: SinkContext) -> str | None:
+        return self._connector().save_target_risk(params.get("folder") or "")
+
 
 @ToolRegistry.register("gdrive_bin")
 class GDriveBinTool(_Drive):
@@ -80,8 +84,15 @@ class GDriveBinTool(_Drive):
         return self._call(lambda c: c.bin(file_id=params.get("file_id")))
 
 
+class _DocEdit(_Drive):
+    """A Doc edit carries content into that Doc: risky unless it is private."""
+
+    def sink_target(self, params: dict, context: SinkContext) -> str | None:
+        return self._connector().edit_target_risk(params.get("file_id"))
+
+
 @ToolRegistry.register("gdocs_append")
-class GDocsAppendTool(_Drive):
+class GDocsAppendTool(_DocEdit):
     """Add text at the end of a Google Doc (GDriveConnector.append)."""
 
     tool_id = "gdocs_append"
@@ -93,7 +104,7 @@ class GDocsAppendTool(_Drive):
 
 
 @ToolRegistry.register("gdocs_replace")
-class GDocsReplaceTool(_Drive):
+class GDocsReplaceTool(_DocEdit):
     """Replace one exact passage of a Google Doc (GDriveConnector.replace)."""
 
     tool_id = "gdocs_replace"

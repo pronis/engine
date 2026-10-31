@@ -33,7 +33,7 @@ from openjarvis import __version__
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.security.ssrf import check_ssrf
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.tools._stubs import BaseTool, SinkContext, ToolSpec
 
 logger = logging.getLogger(__name__)
 
@@ -624,6 +624,15 @@ class WebSearchTool(BaseTool):
 
         formatted = "\n\n---\n\n".join(results)
         return formatted, [r["href"] for r in raw_results if r.get("href")]
+
+    def sink_target(self, params: dict, context: SinkContext) -> str | None:
+        """A URL in the query is fetched, so it can carry text out; plain words go
+        to the owner's own search engine. Safe when the user typed that URL."""
+        query = str(params.get("query") or "")
+        url = query.strip() if self._is_url(query) else self._extract_url(query)
+        if url and url not in context.user_text:
+            return f"fetches {url[:200]}, a URL the user did not type"
+        return None
 
     def execute(self, **params: Any) -> ToolResult:
         query = params.get("query", "")
