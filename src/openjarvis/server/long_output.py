@@ -79,7 +79,9 @@ _SPLIT = re.compile(r"\s+[-–—]\s+|\s*:\s+")
 
 
 def _item(text: str) -> tuple[str, str]:
-    head, *rest = _SPLIT.split(text.replace("**", "").strip(), maxsplit=1)
+    # A model may write "1. - Heading": the bullet after the number is not the heading.
+    text = text.replace("**", "").strip().lstrip("-–—*• ")
+    head, *rest = _SPLIT.split(text, maxsplit=1)
     return head.strip(" _`#:."), (rest[0].strip(" _`") if rest else "")
 
 
