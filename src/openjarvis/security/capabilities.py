@@ -291,6 +291,8 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     "skill_manage": [Capability.FILE_READ, Capability.FILE_WRITE],
     "text_to_speech": [Capability.NETWORK_FETCH, Capability.FILE_WRITE],
     "think": [],
+    # Built by ToolExecutor, not registered: the inventory test names it.
+    "tool_search": [],
     "user_profile_manage": [Capability.FILE_READ, Capability.FILE_WRITE],
     "web_search": [Capability.NETWORK_FETCH],
 }
@@ -298,6 +300,7 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
 _SAFE_BUILTIN_PROVENANCE = {
     "calculator": ("openjarvis.tools.calculator", "CalculatorTool"),
     "think": ("openjarvis.tools.think", "ThinkTool"),
+    "tool_search": ("openjarvis.tools.tool_search", "ToolSearchTool"),
 }
 
 

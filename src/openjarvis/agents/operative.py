@@ -133,7 +133,9 @@ class OperativeAgent(ToolUsingAgent):
                 messages = self._loop_guard.compress_context(messages)
 
             gen_kwargs: dict[str, Any] = {}
-            openai_tools = self._executor.get_openai_tools() if self._tools else []
+            openai_tools = (
+                self._executor.get_openai_tools(messages) if self._tools else []
+            )
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
 

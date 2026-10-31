@@ -204,7 +204,9 @@ class TestCapabilityPolicy:
                     ):
                         registered.add(decorator.args[0].value)
 
-        assert registered == set(DEFAULT_TOOL_CAPABILITIES)
+        # ToolExecutor builds tool_search itself (it needs the executor), so it
+        # is inventoried without a registry entry.
+        assert registered | {"tool_search"} == set(DEFAULT_TOOL_CAPABILITIES)
 
     def test_real_repl_cannot_execute_under_default_deny(self):
         from openjarvis.tools.repl import ReplTool

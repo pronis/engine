@@ -1156,6 +1156,11 @@ class ToolsConfig:
     web_search: WebSearchToolConfig = field(default_factory=WebSearchToolConfig)
     gdrive: GDriveToolConfig = field(default_factory=GDriveToolConfig)
     enabled: str = ""  # comma-separated default tools
+    # Comma-separated tools sent in full on every call; the rest are deferred
+    # behind ``tool_search``. Empty (default) defers nothing.
+    core: str = ""
+    # Deferred tools the scorer may send in full from the first call (0 = none).
+    preload: int = 4
 
 
 @dataclass

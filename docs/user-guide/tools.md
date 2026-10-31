@@ -131,7 +131,24 @@ If the tool name is unknown, a `ToolResult` with `success=False` is returned. If
 |---------------------|------------------------|--------------------------------------------|
 | `execute(tool_call)`| `ToolResult`           | Parse args, dispatch, measure, emit events |
 | `available_tools()` | `list[ToolSpec]`       | Return specs for all registered tools      |
-| `get_openai_tools()`| `list[dict]`           | Return tools in OpenAI function format     |
+| `get_openai_tools(messages=None)`| `list[dict]` | Return tools in OpenAI function format; `messages` drives pre-loading |
+
+### Which tools the model is offered
+
+A small local model chooses worse, and reads a longer prompt, with every tool it is offered. The executor therefore decides on each model call which tools to send, so a change (an account connected, a tool loaded) takes effect on the next call:
+
+- **Only tools that can run now.** A tool whose `available()` returns `False` is neither sent nor listed. The Google and Gmail tools return `False` until their account is connected with that service's permission, so a user who connected Gmail alone is never offered the Drive or Calendar tools.
+- **Core tools in full, the others on demand.** With `[tools] core` set, only the tools named there are sent with their full schema. Every other available tool is deferred: listed by name and one line in the description of a `tool_search` tool, which loads the ones the model asks for, so their full schemas are sent from the next call. `tool_search` runs through the same executor and approval gate as any tool, and so does a tool it loaded.
+- **Pre-loading.** Before the model's first call, the deferred tools are scored against the user's last few messages with the engine's BM25 scorer, and the best `[tools] preload` matches are sent in full straight away. A message about "my calendar today" gets the calendar tools with no extra round trip; a phrasing the scorer misses still reaches them through the list.
+
+```toml
+[tools]
+enabled = ["think", "calculator", "web_search", "gmail_search_emails", "calendar_get_events_today"]
+core = ["think", "calculator", "web_search"]  # empty (the default): every tool is sent in full, as before
+preload = 4                                     # deferred tools sent in full when they match the message; 0 = none
+```
+
+Only the function-calling agents (the orchestrator in function-calling mode, operative, monitor operative, native OpenHands) defer tools; the others are offered every available tool.
 
 ---
 
