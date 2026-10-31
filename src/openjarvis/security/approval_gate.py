@@ -89,6 +89,7 @@ class ApprovalGate:
         policy: Any = None,
         context: str = AUTONOMOUS,
         only: Optional[frozenset[str]] = None,
+        taint_asks: bool = False,
     ) -> None:
         self._store = store
         self._bus = bus
@@ -101,6 +102,12 @@ class ApprovalGate:
         # Tools this gate may ask about; any other is refused as if there were
         # no callback (the plain chat route asks for ALWAYS_ASK tools only).
         self.only = only
+        # With ``only`` set, a prompt for a tool outside it is still put to the
+        # human when it comes from the executor's taint paths (EXTERNAL gate,
+        # per-call risky target, SINK_POLICY ask): the executor refuses an
+        # uncovered ``requires_confirmation`` tool itself, via ``covers``, before
+        # it ever calls the callback, so such a prompt here is a taint ask.
+        self.taint_asks = taint_asks
         self._local = threading.local()
 
     def covers(self, tool: str) -> bool:
@@ -125,12 +132,15 @@ class ApprovalGate:
         taint_match = _TAINT_PROMPT_RE.match(prompt)
         match = taint_match or _PROMPT_RE.match(prompt)
         tool = match.group(1) if match else "unknown"
-        if not self.covers(tool):
+        # An uncovered tool is a taint ask only when the gate was built to take
+        # them and the prompt names a tool; an unparsed prompt stays refused.
+        uncovered_taint_ask = not self.covers(tool) and self.taint_asks and match
+        if not self.covers(tool) and not uncovered_taint_ask:
             return False
         arguments = match.group(2) if match else prompt
         labels = taint_match.group(3) if taint_match else ""
         permission_key = f"{ACTION_TYPE}:{tool}"
-        if labels:
+        if labels or uncovered_taint_ask:
             permission_key += TAINT_KEY_SUFFIX
         store = self.store
         payload: dict[str, Any] = {"tool": tool, "arguments": arguments}
@@ -148,7 +158,9 @@ class ApprovalGate:
             payload.update(current_origin() or {})
         # An install, or an ALWAYS_ASK tool, always asks: neither the bar nor a
         # remembered rule covers it.
-        if not always_asks(tool, cls):
+        # Neither the bar nor a remembered rule answers a taint ask put to the
+        # chat: it exists because outside content drove the call.
+        if not (always_asks(tool, cls) or uncovered_taint_ask):
             rule = store.get_permission(permission_key)
             if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
                 return True
@@ -208,6 +220,7 @@ def make_confirm_callback(
     when_off: Optional[Callable[[str], bool]] = _auto_approve,
     context: str = AUTONOMOUS,
     only: Optional[frozenset[str]] = None,
+    taint_asks: bool = False,
 ) -> Optional[Callable[[str], bool]]:
     """Return the gate when the flag is on, else ``when_off`` (auto-approve).
 
@@ -224,6 +237,7 @@ def make_confirm_callback(
         policy=security.approval_policy if is_policy_on(security) else None,
         context=context,
         only=only,
+        taint_asks=taint_asks,
     ).confirm
 
 

@@ -537,7 +537,11 @@ class TestChatAsksOnlyForAlwaysAskTools:
         assert "no confirmation callback is available" in result.content
         assert _queued_tools(store) == []
 
-    def test_a_taint_ask_for_another_tool_is_refused_quietly(self, store) -> None:
+    def test_a_taint_ask_for_another_tool_is_refused_without_taint_asks(
+        self, store
+    ) -> None:
+        # The gate built with only= and no taint_asks (its default) keeps the
+        # quiet refusal; chat_confirm_kwargs turns taint_asks on.
         tainted = _prompt("shell_exec")[:-1] + "? [taint: external]"
         executor = self._chat(store)
         assert executor._confirm_callback(tainted) is False
@@ -552,6 +556,7 @@ class TestChatAsksOnlyForAlwaysAskTools:
         )
         assert on["interactive"] is True
         assert on["confirm_callback"].__self__.only == ALWAYS_ASK
+        assert on["confirm_callback"].__self__.taint_asks is True
         off = chat_confirm_kwargs(
             JarvisConfig(security=SecurityConfig(enforce_tool_confirmation=False)), None
         )
