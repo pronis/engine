@@ -8,11 +8,12 @@ import httpx
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.tools._stubs import ToolSpec
+from openjarvis.tools.gmail_read import _GmailAccountTool
 
 
 @ToolRegistry.register("gmail_draft")
-class GmailDraftTool(BaseTool):
+class GmailDraftTool(_GmailAccountTool):
     """Save a draft mail (see GmailConnector.draft); the person sends it."""
 
     tool_id = "gmail_draft"

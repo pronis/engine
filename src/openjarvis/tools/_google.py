@@ -27,6 +27,14 @@ class GoogleTool(BaseTool):
         module, name = self.connector.split(":")
         return getattr(import_module(module), name)()
 
+    def available(self) -> bool:
+        # Reads the token file, never the network; a missing or corrupt file
+        # means not connected.
+        try:
+            return self._connector().is_connected()
+        except (OSError, ValueError):
+            return False
+
     @property
     def spec(self) -> ToolSpec:
         return next(t for t in self._connector().mcp_tools() if t.name == self.tool_id)

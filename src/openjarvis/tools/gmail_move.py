@@ -8,11 +8,12 @@ import httpx
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.tools._stubs import ToolSpec
+from openjarvis.tools.gmail_read import _GmailAccountTool
 
 
 @ToolRegistry.register("gmail_move")
-class GmailMoveTool(BaseTool):
+class GmailMoveTool(_GmailAccountTool):
     """Move a Gmail message or thread to another label (see GmailConnector.move)."""
 
     tool_id = "gmail_move"

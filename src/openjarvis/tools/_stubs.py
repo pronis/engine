@@ -169,6 +169,15 @@ class BaseTool(ABC):
     def execute(self, **params: Any) -> ToolResult:
         """Execute the tool with the given parameters."""
 
+    def available(self) -> bool:
+        """Whether the tool can run now, e.g. its account is connected.
+
+        An unavailable tool is not offered to the model (see ``ToolExecutor``
+        and ``build_tool_descriptions``); it is asked on every model call, so
+        connecting an account takes effect on the next one.
+        """
+        return True
+
     def to_openai_function(self) -> Dict[str, Any]:
         """Convert to OpenAI function-calling format."""
         from openjarvis.tools.description_loader import (
@@ -695,11 +704,11 @@ class ToolExecutor:
 
     def available_tools(self) -> List[ToolSpec]:
         """Return specs for all available tools."""
-        return [t.spec for t in self._tools.values()]
+        return [t.spec for t in self._tools.values() if t.available()]
 
     def get_openai_tools(self) -> List[Dict[str, Any]]:
         """Return tools in OpenAI function-calling format."""
-        return [t.to_openai_function() for t in self._tools.values()]
+        return [t.to_openai_function() for t in self._tools.values() if t.available()]
 
 
 def build_tool_descriptions(
@@ -728,6 +737,7 @@ def build_tool_descriptions(
         Formatted multi-tool description, or ``"No tools available."`` if
         *tools* is empty.
     """
+    tools = [t for t in tools if t.available()]
     if not tools:
         return "No tools available."
 
