@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urljoin
 
@@ -94,6 +95,48 @@ class _WebSearchEngineError(RuntimeError):
 
 
 @ToolRegistry.register("web_search")
+class _PageText(HTMLParser):
+    """Text runs of a page, sorted by where they sit (see ``_html_text``)."""
+
+    _HIDDEN = frozenset({"script", "style", "noscript", "template", "svg"})
+    _AROUND = frozenset({"nav", "header", "footer", "aside", "form"})
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.depth = {"hidden": 0, "around": 0, "main": 0, "article": 0}
+        self.main: list[str] = []
+        self.article: list[str] = []
+        self.body: list[str] = []
+        self.everything: list[str] = []
+
+    def _kind(self, tag: str) -> str | None:
+        if tag in self._HIDDEN:
+            return "hidden"
+        if tag in self._AROUND:
+            return "around"
+        return tag if tag in ("main", "article") else None
+
+    def handle_starttag(self, tag: str, attrs: list) -> None:
+        if kind := self._kind(tag):
+            self.depth[kind] += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if (kind := self._kind(tag)) and self.depth[kind]:
+            self.depth[kind] -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self.depth["hidden"]:
+            return
+        self.everything.append(data)
+        if self.depth["around"]:
+            return
+        self.body.append(data)
+        if self.depth["main"]:
+            self.main.append(data)
+        if self.depth["article"]:
+            self.article.append(data)
+
+
 class WebSearchTool(BaseTool):
     """Search the web via You.com or Tavily, falling back to DuckDuckGo."""
 
@@ -261,10 +304,26 @@ class WebSearchTool(BaseTool):
         return url
 
     @staticmethod
+    def _html_text(html: str) -> str:
+        """A page's readable text: its ``<main>`` (else ``<article>``, else the
+        body) without menus, headers, footers, sidebars, forms or scripts.
+
+        A cut to the first few thousand characters otherwise keeps the site's
+        menu and little of the article. A skipped tag left open would swallow
+        the rest of the page, so an empty result falls back to all the text.
+        """
+        parser = _PageText()
+        parser.feed(html)
+        parser.close()
+        for found in (parser.main, parser.article, parser.body, parser.everything):
+            text = re.sub(r"\s+", " ", " ".join(found)).strip()
+            if text:
+                return text
+        return ""
+
+    @staticmethod
     def _fetch_url(url: str, max_chars: int = 6000) -> str:
         """Fetch a URL and return extracted text after checking each redirect."""
-        import re as _re
-
         import httpx
 
         url = WebSearchTool._normalize_url(url)
@@ -301,18 +360,7 @@ class WebSearchTool(BaseTool):
                 "[This URL points to a PDF file which"
                 f" cannot be read directly. URL: {url}]"
             )
-        html = resp.text
-        # Strip script/style tags and their contents
-        html = _re.sub(
-            r"<(script|style)[^>]*>.*?</\1>",
-            "",
-            html,
-            flags=_re.DOTALL | _re.IGNORECASE,
-        )
-        # Strip HTML tags
-        text = _re.sub(r"<[^>]+>", " ", html)
-        # Collapse whitespace
-        text = _re.sub(r"\s+", " ", text).strip()
+        text = WebSearchTool._html_text(resp.text)
         if len(text) > max_chars:
             text = text[:max_chars] + "\n\n[Content truncated]"
         return text

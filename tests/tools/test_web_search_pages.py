@@ -173,3 +173,24 @@ def test_reading_comes_from_the_config_when_not_passed(monkeypatch, tmp_path):
     seen = _fetch(monkeypatch, {f"https://s{i}.test/": OTHER for i in range(1, 6)})
     _tool().execute(query=QUERY)
     assert seen == ["https://s1.test/"]
+
+
+def test_page_text_keeps_the_article_not_the_site_menu():
+    html = (
+        "<html><head><title>Brussels</title><style>p{}</style></head><body>"
+        "<header>Jump to content Main menu</header>"
+        "<nav><a>Donate</a> <a>Log in</a></nav>"
+        "<main><h1>Brussels</h1><p>Brussels has 1.2 million people.</p>"
+        "<aside>Related articles</aside></main>"
+        "<footer>Privacy policy</footer></body></html>"
+    )
+    assert WebSearchTool._html_text(html) == "Brussels Brussels has 1.2 million people."
+
+
+def test_page_text_without_main_drops_menus_and_keeps_the_body():
+    html = "<body><nav>Home About</nav><p>Body text</p><script>x=1</script></body>"
+    assert WebSearchTool._html_text(html) == "Body text"
+
+
+def test_page_text_falls_back_when_a_menu_is_never_closed():
+    assert WebSearchTool._html_text("<nav>only <p>text here") == "only text here"
