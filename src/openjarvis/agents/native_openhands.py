@@ -305,7 +305,6 @@ class NativeOpenHandsAgent(ToolUsingAgent):
         total_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
         # Build OpenAI-format tool schemas for native function calling
-        openai_tools = self._executor.get_openai_tools() if self._tools else []
         # Side dict for Gemini thought_signatures (ToolCall uses slots)
         _thought_sigs: dict[str, bytes] = {}
 
@@ -316,6 +315,7 @@ class NativeOpenHandsAgent(ToolUsingAgent):
             messages = self._truncate_if_needed(messages)
 
             gen_kwargs: dict[str, Any] = {}
+            openai_tools = self._executor.get_openai_tools() if self._tools else []
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
 
