@@ -80,7 +80,11 @@ def load_mcp_tools_from_config(
     # cheaply from CLI startup paths without dragging in the heavy MCP
     # client stack until something actually wants to discover tools.
     from openjarvis.mcp.client import MCPClient
-    from openjarvis.mcp.transport import StdioTransport, StreamableHTTPTransport
+    from openjarvis.mcp.transport import (
+        StdioTransport,
+        StreamableHTTPTransport,
+        http_timeout_kwargs,
+    )
     from openjarvis.security.secret_proxy import proxy_kwargs
     from openjarvis.tools.mcp_adapter import MCPToolProvider
 
@@ -105,7 +109,10 @@ def load_mcp_tools_from_config(
 
             if url:
                 transport = StreamableHTTPTransport(
-                    url=url, token=token, **proxy_kwargs(secret_proxy)
+                    url=url,
+                    token=token,
+                    **proxy_kwargs(secret_proxy),
+                    **http_timeout_kwargs(cfg),
                 )
             elif command:
                 transport = StdioTransport(

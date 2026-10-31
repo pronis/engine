@@ -786,7 +786,11 @@ class SystemBuilder:
         import json
 
         from openjarvis.mcp.client import MCPClient
-        from openjarvis.mcp.transport import StdioTransport, StreamableHTTPTransport
+        from openjarvis.mcp.transport import (
+            StdioTransport,
+            StreamableHTTPTransport,
+            http_timeout_kwargs,
+        )
         from openjarvis.security.secret_proxy import proxy_kwargs
         from openjarvis.security.taint import trusts_local_mcp
         from openjarvis.tools.mcp_adapter import MCPToolProvider
@@ -803,7 +807,10 @@ class SystemBuilder:
 
         if url:
             transport = StreamableHTTPTransport(
-                url=url, token=token, **proxy_kwargs(secret_proxy)
+                url=url,
+                token=token,
+                **proxy_kwargs(secret_proxy),
+                **http_timeout_kwargs(cfg),
             )
         elif command:
             transport = StdioTransport(
