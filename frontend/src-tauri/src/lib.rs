@@ -3321,7 +3321,34 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     // Staff transcribe meeting recordings on a laptop CPU: the engine's
     // base/float16 default is for a GPU.
     let out = upsert_toml_value(&out, &["speech", "model"], "small".into(), false)?;
-    upsert_toml_value(&out, &["speech", "compute_type"], "int8".into(), false)
+    let out = upsert_toml_value(&out, &["speech", "compute_type"], "int8".into(), false)?;
+    guest_security_config(&out)
+}
+
+/// The engine's own injection defences, on for staff: outside content (mail,
+/// a shared Doc, a page) is stamped, and a risky action after it, or a
+/// sink-policy hit, is put to the staff member as an approval card. No
+/// `[security] always_ask_approvers`: this engine runs without auth and only
+/// always-ask tools check it, which staff do not have. Written only when absent
+/// so a user's edit stands; run on every launch so an install that predates the
+/// keys gets them.
+fn guest_security_config(existing: &str) -> Result<String, String> {
+    let out = upsert_toml_value(existing, &["security", "taint_tracking"], true.into(), false)?;
+    upsert_toml_value(&out, &["security", "sink_policy_asks"], true.into(), false)
+}
+
+/// Every launch of a guest build: add the `[security]` keys an older
+/// `config.toml` lacks. Nothing is written when they are all there.
+fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String> {
+    let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
+    let updated = guest_security_config(&existing)?;
+    if updated == existing {
+        return Ok(());
+    }
+    if let Some(parent) = config_toml.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(config_toml, updated).map_err(|e| format!("Failed to write config.toml: {}", e))
 }
 
 /// First start of a guest build: write the tool tables, then the inference
@@ -3817,6 +3844,10 @@ pub fn run() {
             .map_err(|e| eprintln!("Warning: could not set up the guest profile: {e}"))
             .ok()
     });
+    if build_guest_profile().is_some() {
+        let _ = ensure_guest_security_at(&config_toml_path())
+            .map_err(|e| eprintln!("Warning: could not enable the staff safety checks: {e}"));
+    }
     let initial_status = configured_at_launch
         .as_ref()
         .map(SetupStatus::starting)
@@ -5115,6 +5146,41 @@ mod tests {
         // Speech runs on a laptop CPU.
         assert_eq!(doc["speech"]["model"].as_str(), Some("small"));
         assert_eq!(doc["speech"]["compute_type"].as_str(), Some("int8"));
+    }
+
+    #[test]
+    fn guest_tools_config_turns_the_engines_security_on() {
+        let out = guest_tools_config("", &profile()).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
+        assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
+        // A user's own choice stands.
+        let off = "[security]\ntaint_tracking = false\n";
+        let kept: toml_edit::DocumentMut =
+            guest_tools_config(off, &profile()).unwrap().parse().unwrap();
+        assert_eq!(kept["security"]["taint_tracking"].as_bool(), Some(false));
+        assert_eq!(kept["security"]["sink_policy_asks"].as_bool(), Some(true));
+    }
+
+    #[test]
+    fn an_install_that_predates_the_security_keys_gets_them_on_launch() {
+        let dir = std::env::temp_dir().join(format!(
+            "oj-guest-sec-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, "[tools]\nenabled = [\"think\"]\n").unwrap();
+        super::ensure_guest_security_at(&path).unwrap();
+        let doc: toml_edit::DocumentMut =
+            std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
+        assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
+        assert_eq!(doc["tools"]["enabled"].as_array().unwrap().len(), 1);
     }
 
     #[test]
