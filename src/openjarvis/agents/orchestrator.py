@@ -357,9 +357,6 @@ class OrchestratorAgent(ToolUsingAgent):
             system_prompt=self._system_prompt,
         )
 
-        # Get OpenAI-format tool definitions
-        openai_tools = self._executor.get_openai_tools() if self._tools else []
-
         all_tool_results: list[ToolResult] = []
         turns = 0
         total_prompt_tokens = 0
@@ -373,6 +370,9 @@ class OrchestratorAgent(ToolUsingAgent):
 
             # Build generate kwargs
             gen_kwargs: dict[str, Any] = {}
+            # OpenAI-format tool definitions, read per call so a tool the executor
+            # gained mid-run is offered on the next one.
+            openai_tools = self._executor.get_openai_tools() if self._tools else []
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
 
