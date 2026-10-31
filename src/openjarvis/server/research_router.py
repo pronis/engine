@@ -42,6 +42,8 @@ from openjarvis.core.config import DEFAULT_CONFIG_DIR, JarvisConfig, load_config
 from openjarvis.core.types import TelemetryRecord
 from openjarvis.engine._base import InferenceEngine
 from openjarvis.engine._discovery import get_engine
+from openjarvis.security.taint import TaintLabel, TaintSet
+from openjarvis.server.chat_taint import mark_external
 from openjarvis.telemetry.store import TelemetryStore
 
 logger = logging.getLogger(__name__)
@@ -336,6 +338,9 @@ class ResearchRequest(BaseModel):
     model: Optional[str] = Field(
         default=None, description="Preferred planner model for this request."
     )
+    # The conversation's first user message, which keys its taint
+    # (``chat_taint``); absent, the query opens the conversation.
+    first_message: Optional[str] = Field(default=None)
 
 
 # ---------------------------------------------------------------------------
@@ -561,6 +566,40 @@ async def _stream_research(
                 logger.debug("research: worker task ended with %s", exc)
 
 
+async def _stream_tool_research(
+    tool: Any, query: str, first_message: str
+) -> AsyncGenerator[str, None]:
+    """Deep Research through ``[deep_research] tool``: one call to that tool,
+    depth ``extended``, streamed in the same event schema as the agent.
+
+    The answer is web content that never passed the chat executor, so the
+    conversation is marked EXTERNAL here: the next chat turn's risky actions
+    still need an approval.
+    """
+    yield _sse({"type": "search_call", "arguments": {"query": query}})
+    result = await asyncio.to_thread(tool.execute, question=query, depth="extended")
+    yield _sse({"type": "search_result", "num_hits": None, "top_titles": []})
+    if not result.success:
+        yield _sse({"type": "error", "message": str(result.content)})
+        yield _sse({"type": "done", "usage": {}})
+        return
+    mark_external(first_message, TaintSet.from_labels(TaintLabel.EXTERNAL))
+    for piece in _chunk_synthesis(str(result.content)):
+        yield _sse({"type": "synthesis", "text": piece})
+    yield _sse({"type": "done", "usage": {}})
+
+
+async def _no_tool(name: str) -> AsyncGenerator[str, None]:
+    yield _sse(
+        {
+            "type": "error",
+            "message": f"Deep Research uses the tool '{name}', which is not "
+            "available right now.",
+        }
+    )
+    yield _sse({"type": "done", "usage": {}})
+
+
 # ---------------------------------------------------------------------------
 # Route
 # ---------------------------------------------------------------------------
@@ -580,14 +619,31 @@ async def research(req: ResearchRequest, request: Request) -> StreamingResponse:
     active_engine_key = str(getattr(request.app.state, "engine_name", "") or "")
     if active_engine is not None and not active_engine_key:
         active_engine_key = str(getattr(active_engine, "engine_id", "") or "")
-    return StreamingResponse(
-        _stream_research(
+    tool_name = load_config().deep_research.tool.strip()
+    if tool_name:
+        tool = next(
+            (
+                t
+                for t in getattr(request.app.state, "mcp_tools", None) or []
+                if getattr(getattr(t, "spec", None), "name", None) == tool_name
+            ),
+            None,
+        )
+        stream = (
+            _stream_tool_research(tool, req.query, req.first_message or req.query)
+            if tool is not None
+            else _no_tool(tool_name)
+        )
+    else:
+        stream = _stream_research(
             req.query,
             active_engine=active_engine,
             active_engine_key=active_engine_key,
             active_model=active_model,
             request_model=req.model or "",
-        ),
+        )
+    return StreamingResponse(
+        stream,
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",

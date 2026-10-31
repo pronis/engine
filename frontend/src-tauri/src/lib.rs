@@ -3450,6 +3450,14 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
         servers.as_str().into(),
         false,
     )?;
+    // Deep Research runs the owner's research at the door, not the local
+    // agent over a knowledge store staff never fill.
+    let out = upsert_toml_value(
+        &out,
+        &["deep_research", "tool"],
+        "research".into(),
+        false,
+    )?;
     // Staff transcribe meeting recordings on a laptop CPU: the engine's
     // base/float16 default is for a GPU.
     let out = upsert_toml_value(&out, &["speech", "model"], "small".into(), false)?;
@@ -3518,7 +3526,12 @@ fn guest_research_config(existing: &str) -> Result<String, String> {
             enabled.push("research");
         }
     }
-    Ok(doc.to_string())
+    upsert_toml_value(
+        &doc.to_string(),
+        &["deep_research", "tool"],
+        "research".into(),
+        false,
+    )
 }
 
 /// Every launch of a guest build: add the `[security]` keys an older
@@ -5460,6 +5473,8 @@ mod tests {
         );
         // An extended research runs for minutes: longer than the 60 s default.
         assert_eq!(list[0]["timeout"], 1560);
+        // The Deep Research switch runs it, extended.
+        assert_eq!(doc["deep_research"]["tool"].as_str(), Some("research"));
         assert!(enabled.contains(&"research"));
         // The MCP tools are not secrets-bearing: no token in the entry.
         assert!(list[0].get("token").is_none());
@@ -5484,6 +5499,7 @@ mod tests {
             serde_json::json!(["pages_search", "pages_read", "research"])
         );
         assert_eq!(servers[0]["timeout"], 1560);
+        assert_eq!(doc["deep_research"]["tool"].as_str(), Some("research"));
         assert_eq!(
             servers[1],
             serde_json::json!({"name": "mine", "url": "http://x"})

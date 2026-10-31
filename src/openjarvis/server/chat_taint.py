@@ -27,6 +27,22 @@ _taints: "OrderedDict[str, TaintSet]" = OrderedDict()
 _guard = threading.Lock()
 
 
+def _key(first_user_message: str) -> str:
+    return hashlib.sha256((first_user_message or "").encode()).hexdigest()
+
+
+def mark_external(first_user_message: str, taint: TaintSet) -> None:
+    """Fold *taint* into a conversation's record, for content that reached it
+    outside the executor (Deep Research calling a tool directly), so the next
+    chat turn starts with it."""
+    key = _key(first_user_message)
+    with _guard:
+        _taints[key] = _taints.get(key, TaintSet()).union(taint)
+        _taints.move_to_end(key)
+        while len(_taints) > _MAX_CONVERSATIONS:
+            _taints.popitem(last=False)
+
+
 @contextmanager
 def conversation_taint(agent: Any, messages: Sequence[Any]) -> Iterator[None]:
     """Run one chat request with this conversation's taint, and keep it after.
@@ -40,9 +56,7 @@ def conversation_taint(agent: Any, messages: Sequence[Any]) -> Iterator[None]:
         return
     turns = [m for m in messages if getattr(m, "role", "") != "system"]
     first_user = next((m for m in turns if getattr(m, "role", "") == "user"), None)
-    key = hashlib.sha256(
-        (getattr(first_user, "content", "") or "").encode()
-    ).hexdigest()
+    key = _key(getattr(first_user, "content", "") or "")
     # A single turn opens a conversation: it starts clean.
     with _guard:
         seed = _taints.get(key) if len(turns) > 1 else None
