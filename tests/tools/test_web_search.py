@@ -277,8 +277,14 @@ class TestWebSearchTool:
         assert tool.tool_id == "web_search"
 
     def test_registry_registration(self):
-        ToolRegistry.register_value("web_search", WebSearchTool)
-        assert ToolRegistry.contains("web_search")
+        # The decorator, not a manual register: a class slipped in under it
+        # once registered an HTML parser as web_search, and serve dropped it.
+        import importlib
+
+        import openjarvis.tools.web_search as module
+
+        importlib.reload(module)
+        assert ToolRegistry.get("web_search") is module.WebSearchTool
 
     def test_tavily_results_use_labeled_content_format(self, monkeypatch):
         """Regression for #390: results expose page CONTENT under labeled
