@@ -13,7 +13,7 @@ from typing import Any, Dict, Iterator, List, Optional
 import httpx
 
 from openjarvis.connectors._stubs import BaseConnector, Document, SyncStatus
-from openjarvis.connectors.google_auth import call_with_refresh
+from openjarvis.connectors.google_auth import GoogleRefused, call_with_refresh
 from openjarvis.connectors.oauth import (
     GOOGLE_ALL_SCOPES,
     GOOGLE_CONTACTS_SCOPE,
@@ -35,6 +35,13 @@ from openjarvis.tools._stubs import ToolSpec
 _GCONTACTS_API_BASE = "https://people.googleapis.com/v1"
 _GCONTACTS_SCOPE = "https://www.googleapis.com/auth/contacts.readonly"
 _DEFAULT_CREDENTIALS_PATH = str(DEFAULT_CONFIG_DIR / "connectors" / "gcontacts.json")
+# Read-tool caps: the output goes into a small local model's context.
+_READ_MAX_RESULTS = 25
+_READ_MAX_QUERY = 200
+_READ_CONTACT_CAP = 600
+# shortcut: a search reads the first 20 pages of 100 contacts and filters here;
+# the People API's own search needs a warm-up call. Upgrade for bigger address books.
+_READ_MAX_PAGES = 20
 
 # ---------------------------------------------------------------------------
 # Module-level API functions (easy to patch in tests)
@@ -298,6 +305,91 @@ class GContactsConnector(BaseConnector):
             last_sync=self._last_sync,
             cursor=self._last_cursor,
         )
+
+    # ------------------------------------------------------------------
+    # Read tools (GET endpoints only)
+    # ------------------------------------------------------------------
+
+    def _people(self) -> Iterator[Dict[str, Any]]:
+        if not self.is_connected():
+            raise GoogleRefused(
+                "Google Contacts is not connected. Connect Google with Google "
+                "sign-in first."
+            )
+        page_token: Optional[str] = None
+        for _ in range(_READ_MAX_PAGES):
+            resp = call_with_refresh(
+                _gcontacts_api_list, self._credentials_path, page_token=page_token
+            )
+            yield from resp.get("connections", [])
+            page_token = resp.get("nextPageToken")
+            if not page_token:
+                return
+
+    @staticmethod
+    def _show(person: Dict[str, Any]) -> str:
+        return (
+            f"id: {' '.join(str(person.get('resourceName', '')).split())[:100]}\n"
+            + _format_contact(person)
+        )[:_READ_CONTACT_CAP]
+
+    @staticmethod
+    def _values(person: Dict[str, Any]) -> List[str]:
+        out: List[str] = []
+        for key, field in (
+            ("names", "displayName"),
+            ("emailAddresses", "value"),
+            ("phoneNumbers", "value"),
+            ("organizations", "name"),
+            ("organizations", "title"),
+        ):
+            out += [str(e.get(field, "")) for e in person.get(key, [])]
+        return [v.lower() for v in out if v]
+
+    def find(self, *, query: str, max_results: Any = 20) -> str:
+        """Contacts whose name, email, phone or organization holds *query*."""
+        if not isinstance(query, str) or not query.strip():
+            raise GoogleRefused("Give a non-empty search query.")
+        if len(query) > _READ_MAX_QUERY:
+            raise GoogleRefused(f"The query is over {_READ_MAX_QUERY} characters.")
+        try:
+            limit = max(1, min(_READ_MAX_RESULTS, int(max_results)))
+        except (TypeError, ValueError):
+            raise GoogleRefused("max_results must be an integer.") from None
+        needle = query.strip().lower()
+        found: List[Dict[str, Any]] = []
+        for person in self._people():
+            if any(needle in v for v in self._values(person)):
+                found.append(person)
+                if len(found) == limit:
+                    break
+        if not found:
+            return f"No contact matching {query.strip()[:80]!r}."
+        return f"{len(found)} contact(s):\n\n" + "\n\n".join(
+            self._show(p) for p in found
+        )
+
+    def get_info(self, *, identifier: str) -> str:
+        """One contact by resource name (``people/c123``) or exact email address."""
+        ident = identifier.strip() if isinstance(identifier, str) else ""
+        if not ident or len(ident) > _READ_MAX_QUERY:
+            raise GoogleRefused("Give a contact resource name or an email address.")
+        by_name = ident.startswith("people/")
+        if not by_name and "@" not in ident:
+            raise GoogleRefused(
+                "identifier must be a resource name (people/...) or an email address."
+            )
+        for person in self._people():
+            if by_name:
+                hit = person.get("resourceName") == ident
+            else:
+                hit = ident.lower() in [
+                    str(e.get("value", "")).lower()
+                    for e in person.get("emailAddresses", [])
+                ]
+            if hit:
+                return self._show(person)
+        return f"No contact {ident[:80]!r}."
 
     # ------------------------------------------------------------------
     # MCP tools

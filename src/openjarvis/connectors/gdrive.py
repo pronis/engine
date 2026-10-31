@@ -7,13 +7,14 @@ to make them trivially mockable in tests.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Dict, Iterator, List, Optional
 
 import httpx
 
 from openjarvis.connectors._stubs import BaseConnector, Document, SyncStatus
-from openjarvis.connectors.google_auth import call_with_refresh
+from openjarvis.connectors.google_auth import GoogleRefused, call_with_refresh
 from openjarvis.connectors.oauth import (
     GOOGLE_ALL_SCOPES,
     GOOGLE_DRIVE_SCOPE,
@@ -35,6 +36,25 @@ from openjarvis.tools._stubs import ToolSpec
 _GDRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
 _GDRIVE_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 _DEFAULT_CREDENTIALS_PATH = str(DEFAULT_CONFIG_DIR / "connectors" / "gdrive.json")
+# Drive ids are letters, digits, "_" and "-"; anything else never reaches a URL.
+_GDRIVE_ID_RE = re.compile(r"[A-Za-z0-9_-]{10,100}")
+_FOLDER_MIME = "application/vnd.google-apps.folder"
+# Read-tool caps: the output goes into a small local model's context.
+_READ_MAX_RESULTS = 25
+_READ_MAX_QUERY = 500
+_READ_DOC_CAP = 20_000
+_READ_NAME_CAP = 300
+_FILE_TYPES = {
+    "document": "application/vnd.google-apps.document",
+    "spreadsheet": "application/vnd.google-apps.spreadsheet",
+    "presentation": "application/vnd.google-apps.presentation",
+}
+# A query that already speaks Drive's own syntax (name contains '...') is
+# passed on as is; plain words become a full-text search.
+_DRIVE_Q_RE = re.compile(
+    r"\b(name|fullText|mimeType|modifiedTime|createdTime|starred|sharedWithMe)\b"
+    r"\s*(=|!=|contains|<|>)|\bin\s+parents\b"
+)
 
 # Map from Google Workspace MIME types to export MIME types
 _EXPORT_MIME_MAP: Dict[str, str] = {
@@ -52,6 +72,8 @@ def _gdrive_api_list_files(
     token: str,
     *,
     page_token: Optional[str] = None,
+    query: Optional[str] = None,
+    page_size: int = 100,
 ) -> Dict[str, Any]:
     """Call the Drive ``files.list`` endpoint.
 
@@ -61,6 +83,10 @@ def _gdrive_api_list_files(
         OAuth access token.
     page_token:
         Pagination token from a previous response's ``nextPageToken``.
+    query:
+        Drive ``q`` filter (e.g. ``"trashed = false"``); none lists everything.
+    page_size:
+        Files per page.
 
     Returns
     -------
@@ -71,9 +97,11 @@ def _gdrive_api_list_files(
     _fields = "nextPageToken,files(id,name,mimeType,modifiedTime,owners,webViewLink)"
     params: Dict[str, Any] = {
         "fields": _fields,
-        "pageSize": 100,
+        "pageSize": page_size,
         "orderBy": "modifiedTime desc",
     }
+    if query:
+        params["q"] = query
     if page_token:
         params["pageToken"] = page_token
 
@@ -114,6 +142,28 @@ def _gdrive_api_export(token: str, file_id: str, mime_type: str) -> str:
     return resp.text
 
 
+def _gdrive_api_get_file(token: str, file_id: str) -> Dict[str, Any]:
+    """Call ``files.get`` for the fields the tools decide on."""
+    resp = httpx.get(
+        f"{_GDRIVE_API_BASE}/files/{file_id}",
+        headers={"Authorization": f"Bearer {token}"},
+        params={"fields": "id,name,mimeType,parents"},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _q_quote(value: str) -> str:
+    """A string literal for a Drive ``q`` expression."""
+    return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _fold(value: Any, cap: int = _READ_NAME_CAP) -> str:
+    """Untrusted text on one line, capped (a file name must not add lines)."""
+    return " ".join(str(value).split())[:cap]
+
+
 # ---------------------------------------------------------------------------
 # GDriveConnector
 # ---------------------------------------------------------------------------
@@ -152,7 +202,12 @@ class GDriveConnector(BaseConnector):
 
     def is_connected(self) -> bool:
         """Return ``True`` if the credentials carry an access token for this scope."""
-        return google_connected(self._credentials_path, GOOGLE_DRIVE_SCOPE)
+        # A token granted only drive.readonly (connected before drive was
+        # asked) still reads; saving and binning say to reconnect.
+        return any(
+            google_connected(self._credentials_path, s)
+            for s in (GOOGLE_DRIVE_SCOPE, _GDRIVE_SCOPE)
+        )
 
     def disconnect(self) -> None:
         """Delete the stored credentials file."""
@@ -301,6 +356,104 @@ class GDriveConnector(BaseConnector):
             last_sync=self._last_sync,
             cursor=self._last_cursor,
         )
+
+    # ------------------------------------------------------------------
+    # Read tools (GET endpoints only)
+    # ------------------------------------------------------------------
+
+    def _read_guard(self) -> None:
+        if not self.is_connected():
+            raise GoogleRefused(
+                "Google Drive is not connected. Connect Google with Google "
+                "sign-in first."
+            )
+
+    @staticmethod
+    def _format_file(f: Dict[str, Any]) -> str:
+        kind = {v: k for k, v in _FILE_TYPES.items()}.get(f.get("mimeType", ""))
+        kind = kind or ("folder" if f.get("mimeType") == _FOLDER_MIME else "file")
+        return (
+            f"id: {_fold(f.get('id', ''), 100)}  type: {kind}  "
+            f"modified: {_fold(f.get('modifiedTime', ''), 40)}\n"
+            f"Name: {_fold(f.get('name', ''))}\n"
+            f"Link: {_fold(f.get('webViewLink', ''), 300)}"
+        )
+
+    def _list(self, q: str, max_results: Any) -> str:
+        try:
+            limit = max(1, min(_READ_MAX_RESULTS, int(max_results)))
+        except (TypeError, ValueError):
+            raise GoogleRefused("max_results must be an integer.") from None
+        self._read_guard()
+        files = call_with_refresh(
+            _gdrive_api_list_files,
+            self._credentials_path,
+            query=q,
+            page_size=limit,
+        ).get("files", [])[:limit]
+        if not files:
+            return "No files found."
+        return f"{len(files)} file(s):\n\n" + "\n\n".join(
+            self._format_file(f) for f in files
+        )
+
+    def search(self, *, query: str, max_results: Any = 20) -> str:
+        """Files matching *query*: Drive's own ``q`` syntax, or plain words."""
+        if not isinstance(query, str) or not query.strip():
+            raise GoogleRefused("Give a non-empty search query.")
+        if len(query) > _READ_MAX_QUERY:
+            raise GoogleRefused(f"The query is over {_READ_MAX_QUERY} characters.")
+        text = query.strip()
+        clauses = ["trashed = false"]
+        # The tool description promises ``type:document``: Drive has no such operator.
+        kind = re.search(r"\btype:(\w+)", text)
+        if kind and kind.group(1) in _FILE_TYPES:
+            clauses.append(f"mimeType = {_q_quote(_FILE_TYPES[kind.group(1)])}")
+            text = (text[: kind.start()] + text[kind.end() :]).strip()
+        if text:
+            clauses.append(
+                f"({text})"
+                if _DRIVE_Q_RE.search(text)
+                else f"fullText contains {_q_quote(text)}"
+            )
+        return self._list(" and ".join(clauses), max_results)
+
+    def list_recent(self, *, file_type: str = "", max_results: Any = 20) -> str:
+        """Most recently modified files, optionally of one Google Workspace type."""
+        clauses = ["trashed = false"]
+        if file_type:
+            if file_type not in _FILE_TYPES:
+                raise GoogleRefused(
+                    "file_type must be one of: " + ", ".join(_FILE_TYPES) + "."
+                )
+            clauses.append(f"mimeType = {_q_quote(_FILE_TYPES[file_type])}")
+        return self._list(" and ".join(clauses), max_results)
+
+    def get_document(self, *, file_id: str) -> str:
+        """The text of one Google Doc, Sheet (CSV) or Slides file, cut at 20,000."""
+        if not isinstance(file_id, str) or not _GDRIVE_ID_RE.fullmatch(file_id):
+            raise GoogleRefused(f"Not a valid Drive file id: {str(file_id)[:40]!r}.")
+        self._read_guard()
+        try:
+            meta = call_with_refresh(
+                _gdrive_api_get_file, self._credentials_path, file_id
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 404:
+                raise GoogleRefused(f"No file {file_id}.") from exc
+            raise
+        export = _EXPORT_MIME_MAP.get(meta.get("mimeType", ""))
+        if export is None:
+            raise GoogleRefused(
+                f"{_fold(meta.get('name', ''))!r} is not a Google Doc, Sheet or "
+                "Slides file, so its text cannot be read."
+            )
+        text = call_with_refresh(
+            _gdrive_api_export, self._credentials_path, file_id, export
+        ).strip()
+        if len(text) > _READ_DOC_CAP:
+            text = text[:_READ_DOC_CAP] + f"\n[... cut at {_READ_DOC_CAP} chars]"
+        return f"Name: {_fold(meta.get('name', ''))}\n\n{text}"
 
     # ------------------------------------------------------------------
     # MCP tools

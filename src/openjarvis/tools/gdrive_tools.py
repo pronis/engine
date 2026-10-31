@@ -1,0 +1,54 @@
+"""Executable Google Drive tools (see GDriveConnector for what each may do)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from openjarvis.core.registry import ToolRegistry
+from openjarvis.core.types import ToolResult
+from openjarvis.tools._google import GoogleReadTool, GoogleTool
+
+
+class _Drive(GoogleTool):
+    connector = "openjarvis.connectors.gdrive:GDriveConnector"
+    service = "Google Drive"
+
+
+@ToolRegistry.register("gdrive_search_files")
+class GDriveSearchTool(_Drive, GoogleReadTool):
+    """Search files by words or Drive's own query syntax (GDriveConnector.search)."""
+
+    tool_id = "gdrive_search_files"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(
+            lambda c: c.search(
+                query=params.get("query") or "",
+                max_results=params.get("max_results", 20),
+            )
+        )
+
+
+@ToolRegistry.register("gdrive_get_document")
+class GDriveGetDocumentTool(_Drive, GoogleReadTool):
+    """Read the text of one Doc, Sheet or Slides file (GDriveConnector.get_document)."""
+
+    tool_id = "gdrive_get_document"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(lambda c: c.get_document(file_id=params.get("file_id")))
+
+
+@ToolRegistry.register("gdrive_list_recent")
+class GDriveListRecentTool(_Drive, GoogleReadTool):
+    """List recently modified files (GDriveConnector.list_recent)."""
+
+    tool_id = "gdrive_list_recent"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(
+            lambda c: c.list_recent(
+                file_type=str(params.get("file_type") or ""),
+                max_results=params.get("max_results", 20),
+            )
+        )

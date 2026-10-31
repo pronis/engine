@@ -186,4 +186,19 @@ try:
 except ImportError:
     pass
 
+try:
+    import openjarvis.tools.gdrive_tools  # noqa: F401
+except ImportError:
+    pass
+
+try:
+    import openjarvis.tools.gcalendar_tools  # noqa: F401
+except ImportError:
+    pass
+
+try:
+    import openjarvis.tools.gcontacts_tools  # noqa: F401
+except ImportError:
+    pass
+
 __all__ = ["BaseTool", "ToolExecutor", "ToolSpec"]

@@ -31,6 +31,11 @@ class GoogleAuthError(RuntimeError):
     """Raised when Google credentials are missing or refresh-token grant fails."""
 
 
+class GoogleRefused(ValueError):
+    """A Drive, Calendar or Contacts action the assistant may not take; the
+    text is shown to the model (as ``GmailMoveRefused`` is for mail)."""
+
+
 def current_access_token(credentials_path: str) -> str:
     """Return the current access token from the credentials file (empty if absent)."""
     tokens = load_tokens(credentials_path) or {}
@@ -124,6 +129,7 @@ def call_with_refresh(
 
 __all__ = [
     "GoogleAuthError",
+    "GoogleRefused",
     "current_access_token",
     "refresh_access_token",
     "call_with_refresh",
