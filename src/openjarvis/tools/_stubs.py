@@ -14,14 +14,15 @@ import functools
 import json
 import logging
 import queue
+import re
 import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from openjarvis.core.events import EventBus, EventType
-from openjarvis.core.types import ToolCall, ToolResult
+from openjarvis.core.types import Message, ToolCall, ToolResult
 from openjarvis.security.taint import (
     EXTERNAL_SINKS,
     INJECTION_KEY,
@@ -210,6 +211,16 @@ class ToolExecutor:
         List of tool instances to make available.
     bus:
         Optional event bus for publishing ``TOOL_CALL_START``/``TOOL_CALL_END``.
+    core:
+        Names of the tools sent to the model in full on every call. Empty (the
+        default) defers nothing: every available tool is sent, as before. Set,
+        every other available tool is *deferred*: listed by name and one line in
+        ``tool_search``'s description and sent in full only once pre-loaded
+        (``preload``, scored against the user's message) or loaded by the model
+        through ``tool_search``.
+    preload:
+        How many deferred tools the scorer may send in full from the first
+        call; ``0`` leaves loading to ``tool_search``.
     """
 
     def __init__(
@@ -225,8 +236,24 @@ class ToolExecutor:
         boundary_guard: Optional[Any] = None,
         taint_tracking: bool = False,
         rate_limiter: Optional[Any] = None,
+        core: Iterable[str] = (),
+        preload: int = 4,
     ) -> None:
         self._tools: Dict[str, BaseTool] = {t.spec.name: t for t in tools}
+        self._core = frozenset(core)
+        self._preload = preload
+        # Deferred tools in full on the current call: ``preloaded`` is rebuilt
+        # by every ``get_openai_tools(messages)``, ``loaded`` is what
+        # ``tool_search`` added and lasts until the user's query changes.
+        self._preloaded: List[str] = []
+        self.loaded: List[str] = []
+        self._query = ""
+        if self._core:
+            # Built here and kept among the tools so a call to it takes the same
+            # ``execute`` path (gate, capability policy, taint) as any tool.
+            from openjarvis.tools.tool_search import ToolSearchTool
+
+            self._tools[ToolSearchTool.tool_id] = ToolSearchTool(self)
         self._bus = bus
         self._interactive = interactive
         self._confirm_callback = confirm_callback
@@ -706,9 +733,61 @@ class ToolExecutor:
         """Return specs for all available tools."""
         return [t.spec for t in self._tools.values() if t.available()]
 
-    def get_openai_tools(self) -> List[Dict[str, Any]]:
-        """Return tools in OpenAI function-calling format."""
-        return [t.to_openai_function() for t in self._tools.values() if t.available()]
+    def deferred_tools(self) -> List[BaseTool]:
+        """Available tools outside ``core`` (none when ``core`` is empty)."""
+        if not self._core:
+            return []
+        return [
+            t
+            for name, t in self._tools.items()
+            if name not in self._core and name != "tool_search" and t.available()
+        ]
+
+    def unloaded_tools(self) -> List[BaseTool]:
+        """Deferred tools the model has not been sent in full."""
+        sent = {*self._preloaded, *self.loaded}
+        return [t for t in self.deferred_tools() if t.spec.name not in sent]
+
+    def get_openai_tools(
+        self, messages: Optional[Sequence[Message]] = None
+    ) -> List[Dict[str, Any]]:
+        """Return tools in OpenAI function-calling format.
+
+        With ``core`` set, only core tools are sent in full, then the deferred
+        tools that best match the last user messages (see *preload*), then those
+        ``tool_search`` loaded, then ``tool_search`` itself. *messages* is the
+        conversation so far; without it nothing is pre-loaded.
+        """
+        if not self._core:
+            return [
+                t.to_openai_function() for t in self._tools.values() if t.available()
+            ]
+        from openjarvis.tools.tool_search import rank_tools, user_query
+
+        deferred = self.deferred_tools()
+        if messages is None:
+            self._preloaded = []
+        else:
+            query = user_query(messages)
+            if query != self._query:
+                self._query = query
+                self.loaded = []
+            self._preloaded = [
+                t.spec.name for t in rank_tools(deferred, query, self._preload)
+            ]
+        by_name = {t.spec.name: t for t in deferred}
+        names = dict.fromkeys([*self._preloaded, *self.loaded])
+        order = [
+            *(t for t in self._tools.values() if t.spec.name in self._core),
+            *(by_name[n] for n in names if n in by_name),
+            self._tools["tool_search"],
+        ]
+        return [t.to_openai_function() for t in order if t.available()]
+
+
+def _first_sentence(text: str) -> str:
+    """The text up to its first full stop or line break."""
+    return re.split(r"(?<=[.!?])\s|\n", text.strip(), maxsplit=1)[0]
 
 
 def build_tool_descriptions(
@@ -716,6 +795,7 @@ def build_tool_descriptions(
     *,
     include_category: bool = True,
     include_cost: bool = False,
+    brief: bool = False,
 ) -> str:
     """Build rich text descriptions from a list of tools.
 
@@ -730,6 +810,8 @@ def build_tool_descriptions(
         Whether to include the ``Category:`` line.
     include_cost:
         Whether to include ``Cost estimate:`` and ``Latency estimate:`` lines.
+    brief:
+        One ``name: first sentence`` line per tool, in place of the sections.
 
     Returns
     -------
@@ -749,6 +831,9 @@ def build_tool_descriptions(
     for t in tools:
         s = t.spec
         desc = get_tool_description_override(s.name) or s.description
+        if brief:
+            sections.append(f"{s.name}: {_first_sentence(desc)}")
+            continue
         lines = [f"### {s.name}", desc]
 
         if include_category and s.category:
@@ -776,7 +861,7 @@ def build_tool_descriptions(
 
         sections.append("\n".join(lines))
 
-    return "\n\n".join(sections)
+    return ("\n" if brief else "\n\n").join(sections)
 
 
 __all__ = ["BaseTool", "ToolExecutor", "ToolSpec", "build_tool_descriptions"]

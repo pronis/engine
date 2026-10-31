@@ -455,6 +455,15 @@ class ToolUsingAgent(BaseAgent):
         # into their own system prompt templates as appropriate.
         self._skill_few_shot_examples = list(skill_few_shot_examples or [])
         _aid = agent_id or getattr(self, "agent_id", "")
+        # ``[tools] core`` / ``preload``: which tools are sent in full and how
+        # many deferred ones the scorer pre-loads. Config failing to load keeps
+        # today's behaviour: nothing deferred.
+        try:
+            tools_cfg = load_config().tools
+            _core = [n.strip() for n in tools_cfg.core.split(",") if n.strip()]
+            _preload = tools_cfg.preload
+        except Exception:
+            _core, _preload = [], 4
         self._executor = ToolExecutor(
             self._tools,
             bus=bus,
@@ -463,6 +472,8 @@ class ToolUsingAgent(BaseAgent):
             interactive=interactive,
             confirm_callback=confirm_callback,
             rate_limiter=rate_limiter,
+            core=_core,
+            preload=_preload,
         )
         # Resolve max_turns: explicit arg > config > class default > 10
         if max_turns is not None:

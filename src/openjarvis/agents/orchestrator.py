@@ -372,7 +372,9 @@ class OrchestratorAgent(ToolUsingAgent):
             gen_kwargs: dict[str, Any] = {}
             # OpenAI-format tool definitions, read per call so a tool the executor
             # gained mid-run is offered on the next one.
-            openai_tools = self._executor.get_openai_tools() if self._tools else []
+            openai_tools = (
+                self._executor.get_openai_tools(messages) if self._tools else []
+            )
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
 

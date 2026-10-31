@@ -255,7 +255,9 @@ class MonitorOperativeAgent(ToolUsingAgent):
             turns += 1
 
             gen_kwargs: dict[str, Any] = {}
-            openai_tools = self._executor.get_openai_tools() if self._tools else []
+            openai_tools = (
+                self._executor.get_openai_tools(messages) if self._tools else []
+            )
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
 
