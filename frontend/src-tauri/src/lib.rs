@@ -1586,6 +1586,12 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             "--group",
             "desktop-native",
         ])
+        .args(
+            std::env::current_exe()
+                .ok()
+                .and_then(|e| e.parent().map(|p| bundled_wheel_args(&p.join("wheels"))))
+                .unwrap_or_default(),
+        )
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
         .current_dir(root);
@@ -1659,6 +1665,10 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     for (key, value) in cloud_keys_for_inference(&cfg) {
         cmd.env(&key, &value);
     }
+    cmd.envs(google_client_env(
+        option_env!("OPENJARVIS_GOOGLE_CLIENT_ID"),
+        option_env!("OPENJARVIS_GOOGLE_CLIENT_SECRET"),
+    ));
     let jarvis_child = spawn_owned_child(&mut cmd);
 
     match jarvis_child {
@@ -2426,6 +2436,40 @@ fn read_cloud_keys() -> Vec<(String, String)> {
             _ => None,
         })
         .collect()
+}
+
+/// A Windows guest installer carries a prebuilt `openjarvis_rust` wheel in
+/// `wheels/` beside the exe, so the laptop needs no Rust or Visual Studio.
+/// `--no-sources` makes uv ignore the path source (which would build from Rust)
+/// and take the package by name from that folder.
+fn bundled_wheel_args(dir: &std::path::Path) -> Vec<String> {
+    let has_wheel = std::fs::read_dir(dir).is_ok_and(|rd| {
+        rd.flatten().any(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("openjarvis_rust-") && n.ends_with(".whl")
+        })
+    });
+    if has_wheel {
+        vec!["--no-sources".into(), "--find-links".into(), dir.display().to_string()]
+    } else {
+        Vec::new()
+    }
+}
+
+// Parsed by build.rs too; compiled here only so its tests run with `cargo test --lib`.
+#[cfg(test)]
+mod google_client;
+
+/// The Google OAuth client a guest build carries (read by the engine's
+/// `get_client_credentials`). Both values or nothing: Gmail stays unconfigured.
+fn google_client_env(id: Option<&str>, secret: Option<&str>) -> Vec<(&'static str, String)> {
+    match (id.filter(|v| !v.is_empty()), secret.filter(|v| !v.is_empty())) {
+        (Some(i), Some(s)) => vec![
+            ("OPENJARVIS_GOOGLE_CLIENT_ID", i.to_string()),
+            ("OPENJARVIS_GOOGLE_CLIENT_SECRET", s.to_string()),
+        ],
+        _ => Vec::new(),
+    }
 }
 
 /// Overlay a staged first-run credential onto the child-process environment.
@@ -3758,6 +3802,7 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
+        bundled_wheel_args, google_client_env,
         audio_mime, boot_plan, TRANSCRIBE_TIMEOUT, default_local_model, discard_pending_inference_setup_at, engine_clone_plan,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
         format_uv_sync_failure, format_uv_sync_spawn_error, guest_inference_config,
@@ -3774,6 +3819,28 @@ mod tests {
     use std::collections::HashMap;
     use std::path::Path;
     use std::sync::Mutex as StdMutex;
+
+    #[test]
+    fn google_client_env_needs_both_values() {
+        assert!(google_client_env(None, Some("s")).is_empty());
+        assert!(google_client_env(Some("i"), Some("")).is_empty());
+        let e = google_client_env(Some("i"), Some("s"));
+        assert_eq!(e[0], ("OPENJARVIS_GOOGLE_CLIENT_ID", "i".to_string()));
+        assert_eq!(e[1], ("OPENJARVIS_GOOGLE_CLIENT_SECRET", "s".to_string()));
+    }
+
+    #[test]
+    fn bundled_wheel_is_used_only_when_present() {
+        let d = std::env::temp_dir().join(format!("wheels-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(bundled_wheel_args(&d).is_empty());
+        assert!(bundled_wheel_args(&d.join("absent")).is_empty());
+        std::fs::write(d.join("openjarvis_rust-0.1.0-cp312-cp312-win_amd64.whl"), b"").unwrap();
+        let a = bundled_wheel_args(&d);
+        assert_eq!(a[..2], ["--no-sources", "--find-links"]);
+        assert_eq!(a[2], d.display().to_string());
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     #[test]
     fn engine_clone_plan_upstream_has_no_auth_or_branch() {
