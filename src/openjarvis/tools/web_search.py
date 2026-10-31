@@ -94,7 +94,6 @@ class _WebSearchEngineError(RuntimeError):
     """An engine failed in a way that should be reported, not swallowed."""
 
 
-@ToolRegistry.register("web_search")
 class _PageText(HTMLParser):
     """Text runs of a page, sorted by where they sit (see ``_html_text``)."""
 
@@ -137,6 +136,7 @@ class _PageText(HTMLParser):
             self.article.append(data)
 
 
+@ToolRegistry.register("web_search")
 class WebSearchTool(BaseTool):
     """Search the web via You.com or Tavily, falling back to DuckDuckGo."""
 
