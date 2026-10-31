@@ -3207,6 +3207,19 @@ const GUEST_TOOLS: &[&str] = &[
     "gmail_list_unread",
     "gmail_move",
     "gmail_draft",
+    // Drive, Calendar and Contacts: reads, plus three writes that cannot
+    // delete (a new Doc, a file into the bin folder, a guest-less event).
+    "gdrive_search_files",
+    "gdrive_get_document",
+    "gdrive_list_recent",
+    "gdrive_save",
+    "gdrive_bin",
+    "calendar_get_events_today",
+    "calendar_search_events",
+    "calendar_next_meeting",
+    "calendar_add_event",
+    "contacts_find",
+    "contacts_get_info",
     // The owner's read-only pages, served by the door's MCP endpoint.
     "pages_search",
     "pages_read",
@@ -5060,8 +5073,25 @@ mod tests {
             "web_search",
             "gmail_move",
             "gmail_draft",
+            "gdrive_search_files",
+            "gdrive_get_document",
+            "gdrive_list_recent",
+            "gdrive_save",
+            "gdrive_bin",
+            "calendar_get_events_today",
+            "calendar_search_events",
+            "calendar_next_meeting",
+            "calendar_add_event",
+            "contacts_find",
+            "contacts_get_info",
         ] {
             assert!(enabled.contains(&name), "{name}");
+        }
+        // Nothing that deletes, trashes or edits is ever offered to staff.
+        for name in &enabled {
+            for word in ["delete", "trash", "update", "edit", "share"] {
+                assert!(!name.contains(word), "{name}");
+            }
         }
         assert_eq!(
             doc["tools"]["web_search"]["engine"].as_str(),
