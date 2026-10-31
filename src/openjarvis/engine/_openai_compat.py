@@ -220,7 +220,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
-                    delta = chunk.get("choices", [{}])[0].get("delta", {})
+                    # A usage frame carries ``"choices": []``: nothing to index.
+                    delta = (chunk.get("choices") or [{}])[0].get("delta", {})
                     content = delta.get("content")
                     if content:
                         yield content
@@ -277,7 +278,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
-                    choice = chunk.get("choices", [{}])[0]
+                    choice = (chunk.get("choices") or [{}])[0]
                     delta = choice.get("delta", {})
                     finish = choice.get("finish_reason")
                     content = delta.get("content")

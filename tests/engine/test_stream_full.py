@@ -196,6 +196,33 @@ class TestOpenAICompatStreamFull:
         assert chunks[2].usage["total_tokens"] == 7
 
     @pytest.mark.asyncio
+    async def test_a_usage_frame_with_empty_choices_is_read_not_indexed(self):
+        # llama-server and OpenAI end an include_usage stream with ``"choices": []``;
+        # indexing it failed every answer with "list index out of range".
+        usage = {"prompt_tokens": 5, "completion_tokens": 1, "total_tokens": 6}
+        sse_lines = [
+            "data: "
+            + json.dumps(
+                {"choices": [{"delta": {"content": "hi"}, "finish_reason": "stop"}]}
+            ),
+            f"data: {json.dumps({'choices': [], 'usage': usage})}",
+            "data: [DONE]",
+        ]
+        engine = VLLMEngine(host="http://localhost:8000")
+        messages = [Message(role=Role.USER, content="test")]
+
+        engine._async_transport = _sse_transport(sse_lines)
+        chunks = [c async for c in engine.stream_full(messages, model="m")]
+        engine._async_transport = _sse_transport(sse_lines)
+        tokens = [t async for t in engine.stream(messages, model="m")]
+
+        assert [(c.content, c.finish_reason, c.usage) for c in chunks] == [
+            ("hi", "stop", None),
+            (None, None, usage),
+        ]
+        assert tokens == ["hi"]
+
+    @pytest.mark.asyncio
     async def test_parses_tool_call_fragments(self):
         # Simulate streamed tool_call fragments
         _tc1 = (
