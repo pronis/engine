@@ -135,6 +135,15 @@ with no credential.
   extract it. Use a read-only account limited to the one repository.
 - The app clones once and never fetches or pulls afterwards, so the engine
   stays at the pinned branch's state at first launch.
+- `scripts/windows/build-installer.sh` (the Windows guest build) needs no token:
+  it puts a `git archive` of the engine branch (`src`, `pyproject.toml`,
+  `uv.lock`, `README.md`, `LICENSE`, `scripts/install`, `deploy/windows`) in the
+  installer as `engine/` beside the exe, with a `.engine-bundle` stamp holding
+  the commit. First start copies it to `OpenJarvis` in the home folder instead
+  of cloning, so git is not required. A later installer with another stamp
+  replaces the files of a folder the bundle made, keeping `.venv`; a folder
+  without the stamp is never touched. Without `engine/` the clone path above
+  applies unchanged.
 - A build with `OPENJARVIS_ENGINE_REPO` set does not register the updater
   plugin, so it never auto-updates to upstream's app (the frontend's update
   check fails and is ignored). Ship updates for such a build yourself.

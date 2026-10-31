@@ -1314,12 +1314,50 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 
     let mut project_root = find_project_root();
 
+    // A guest installer carries the engine source: copy it in (or refresh a copy
+    // an older installer made) instead of cloning, so staff need no git.
+    let target_path = std::path::PathBuf::from(home_dir()).join("OpenJarvis");
+    let bundle_dir = std::env::current_exe()
+        .ok()
+        .and_then(|e| e.parent().map(|p| p.join("engine")));
+    let bundle_stamp = bundle_dir.as_deref().and_then(read_stamp);
+    if let (Some(bundle), Some(_)) = (bundle_dir.as_deref(), bundle_stamp.as_deref()) {
+        // A checkout found elsewhere (OPENJARVIS_ROOT, a dev tree) is the owner's, not ours.
+        if project_root.is_none() || project_root.as_deref() == Some(target_path.as_path()) {
+            let nonempty = std::fs::read_dir(&target_path).is_ok_and(|mut rd| rd.next().is_some());
+            let action = bundle_action(
+                bundle_stamp.as_deref(),
+                read_stamp(&target_path).as_deref(),
+                nonempty,
+            );
+            if matches!(action, BundleAction::Copy | BundleAction::Refresh) {
+                {
+                    let mut s = status.lock().await;
+                    s.detail = "Installing OpenJarvis (first launch)...".into();
+                }
+                let refresh = action == BundleAction::Refresh;
+                if let Err(e) = install_bundle(bundle, &target_path, refresh) {
+                    let mut s = status.lock().await;
+                    s.error = Some(format!(
+                        "Could not install OpenJarvis into {}: {e}",
+                        target_path.display()
+                    ));
+                    return;
+                }
+                project_root = Some(target_path.clone());
+            }
+        }
+    }
+
     if project_root.is_none() {
         // Auto-clone on first launch
         let git_bin = resolve_bin("git");
 
-        // Check that git is installed
-        if !std::path::Path::new(&git_bin).exists() && git_bin == "git" {
+        // Check that git is installed (a bundled engine needs none)
+        if bundle_stamp.is_none()
+            && !std::path::Path::new(&git_bin).exists()
+            && git_bin == "git"
+        {
             let mut s = status.lock().await;
             s.error = Some(
                 "Could not find 'git'. \
@@ -1329,7 +1367,6 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             return;
         }
 
-        let target_path = std::path::PathBuf::from(home_dir()).join("OpenJarvis");
         let clone_target = target_path.display().to_string();
 
         // If the directory exists but is not a valid project, don't overwrite
@@ -2454,6 +2491,94 @@ fn bundled_wheel_args(dir: &std::path::Path) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// What first launch does about the engine folder. A guest installer carries the
+/// engine source in `engine/` beside the exe, stamped with its commit; an upstream
+/// build carries none and clones.
+#[derive(Debug, PartialEq)]
+enum BundleAction {
+    /// No bundle: today's clone path.
+    Clone,
+    /// Folder absent or empty: copy the bundle in.
+    Copy,
+    /// Folder made by an older bundle: replace its files, keep `.venv`.
+    Refresh,
+    /// Same stamp, or a folder the bundle never made: do not touch.
+    Leave,
+}
+
+fn bundle_action(
+    bundle_stamp: Option<&str>,
+    target_stamp: Option<&str>,
+    target_exists_nonempty: bool,
+) -> BundleAction {
+    match (bundle_stamp, target_stamp) {
+        (None, _) => BundleAction::Clone,
+        (Some(_), None) if !target_exists_nonempty => BundleAction::Copy,
+        (Some(_), None) => BundleAction::Leave,
+        (Some(b), Some(t)) if b != t => BundleAction::Refresh,
+        (Some(_), Some(_)) => BundleAction::Leave,
+    }
+}
+
+const ENGINE_STAMP: &str = ".engine-bundle";
+
+fn read_stamp(dir: &std::path::Path) -> Option<String> {
+    let s = std::fs::read_to_string(dir.join(ENGINE_STAMP)).ok()?;
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+fn copy_tree(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for e in std::fs::read_dir(src)? {
+        let e = e?;
+        let to = dst.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_tree(&e.path(), &to)?;
+        } else {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// Puts the bundle's files in `target`. A refresh first removes everything but
+/// `.venv` (uv's environment, expensive to rebuild). The stamp is written last, so
+/// an interrupted copy reads as unstamped, never as a finished bundle.
+fn install_bundle(
+    bundle: &std::path::Path,
+    target: &std::path::Path,
+    refresh: bool,
+) -> std::io::Result<()> {
+    if refresh {
+        for e in std::fs::read_dir(target)? {
+            let e = e?;
+            if e.file_name() == ".venv" {
+                continue;
+            }
+            if e.file_type()?.is_dir() {
+                std::fs::remove_dir_all(e.path())?;
+            } else {
+                std::fs::remove_file(e.path())?;
+            }
+        }
+    }
+    std::fs::create_dir_all(target)?;
+    for e in std::fs::read_dir(bundle)? {
+        let e = e?;
+        if e.file_name() == ENGINE_STAMP {
+            continue;
+        }
+        let to = target.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_tree(&e.path(), &to)?;
+        } else {
+            std::fs::copy(e.path(), to)?;
+        }
+    }
+    std::fs::copy(bundle.join(ENGINE_STAMP), target.join(ENGINE_STAMP))?;
+    Ok(())
 }
 
 // Parsed by build.rs too; compiled here only so its tests run with `cargo test --lib`.
@@ -3809,7 +3934,8 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::{
-        bundled_wheel_args, google_client_env,
+        bundle_action, bundled_wheel_args, google_client_env, install_bundle, read_stamp,
+        BundleAction,
         audio_mime, boot_plan, TRANSCRIBE_TIMEOUT, default_local_model, discard_pending_inference_setup_at, engine_clone_plan,
         format_extension_import_failure, format_missing_rust_toolchain, format_port_unavailable,
         format_uv_sync_failure, format_uv_sync_spawn_error, guest_inference_config,
@@ -3847,6 +3973,56 @@ mod tests {
         assert_eq!(a[..2], ["--no-sources", "--find-links"]);
         assert_eq!(a[2], d.display().to_string());
         std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn bundle_action_covers_every_branch() {
+        assert_eq!(bundle_action(None, None, false), BundleAction::Clone);
+        assert_eq!(bundle_action(None, Some("a"), true), BundleAction::Clone);
+        assert_eq!(bundle_action(Some("a"), None, false), BundleAction::Copy);
+        assert_eq!(bundle_action(Some("a"), None, true), BundleAction::Leave);
+        assert_eq!(bundle_action(Some("b"), Some("a"), true), BundleAction::Refresh);
+        assert_eq!(bundle_action(Some("a"), Some("a"), true), BundleAction::Leave);
+    }
+
+    fn bundle_fixture(name: &str, stamp: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("oj-bundle-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("bundle/src/pkg")).unwrap();
+        std::fs::write(d.join("bundle/pyproject.toml"), "x").unwrap();
+        std::fs::write(d.join("bundle/src/pkg/mod.py"), "new").unwrap();
+        std::fs::write(d.join("bundle/.engine-bundle"), format!("{stamp}\n")).unwrap();
+        d
+    }
+
+    #[test]
+    fn install_bundle_copies_tree_and_stamp() {
+        let d = bundle_fixture("copy", "abc");
+        let target = d.join("OpenJarvis");
+        install_bundle(&d.join("bundle"), &target, false).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join("src/pkg/mod.py")).unwrap(), "new");
+        assert!(target.join("pyproject.toml").exists());
+        assert_eq!(read_stamp(&target).as_deref(), Some("abc"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn install_bundle_refresh_keeps_venv_and_drops_stale_files() {
+        let d = bundle_fixture("refresh", "new");
+        let target = d.join("OpenJarvis");
+        std::fs::create_dir_all(target.join(".venv")).unwrap();
+        std::fs::write(target.join(".venv/marker"), "keep").unwrap();
+        std::fs::create_dir_all(target.join("src/gone")).unwrap();
+        std::fs::write(target.join("src/gone/old.py"), "old").unwrap();
+        std::fs::write(target.join("stale.txt"), "old").unwrap();
+        std::fs::write(target.join(".engine-bundle"), "old\n").unwrap();
+        install_bundle(&d.join("bundle"), &target, true).unwrap();
+        assert_eq!(std::fs::read_to_string(target.join(".venv/marker")).unwrap(), "keep");
+        assert!(!target.join("stale.txt").exists());
+        assert!(!target.join("src/gone").exists());
+        assert_eq!(std::fs::read_to_string(target.join("src/pkg/mod.py")).unwrap(), "new");
+        assert_eq!(read_stamp(&target).as_deref(), Some("new"));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]
