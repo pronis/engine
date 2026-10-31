@@ -23,6 +23,7 @@ _BLOCKED_CIDR = [
     ipaddress.ip_network("192.168.0.0/16"),
     ipaddress.ip_network("127.0.0.0/8"),
     ipaddress.ip_network("169.254.0.0/16"),  # link-local
+    ipaddress.ip_network("100.64.0.0/10"),  # CGNAT, every Tailscale node
     ipaddress.ip_network("224.0.0.0/4"),  # multicast
     ipaddress.ip_network("255.255.255.255/32"),  # broadcast
     ipaddress.ip_network("::/128"),  # IPv6 unspecified

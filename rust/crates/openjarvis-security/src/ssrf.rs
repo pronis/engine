@@ -51,6 +51,8 @@ pub fn is_private_ip(ip: &IpAddr) -> bool {
                 || v4.is_private()
                 || v4.is_link_local()
                 || is_in_cidr_v4(v4, Ipv4Addr::new(169, 254, 0, 0), 16)
+                // 100.64.0.0/10 — CGNAT, every Tailscale node
+                || is_in_cidr_v4(v4, Ipv4Addr::new(100, 64, 0, 0), 10)
                 || *v4 == Ipv4Addr::UNSPECIFIED
                 || v4.is_broadcast()
                 || v4.is_multicast()
@@ -301,6 +303,38 @@ mod tests {
     fn test_is_private_ip_blocks_multicast_and_broadcast() {
         assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::new(239, 0, 0, 1))));
         assert!(is_private_ip(&IpAddr::V4(Ipv4Addr::BROADCAST)));
+    }
+
+    #[test]
+    fn test_is_private_ip_blocks_tailnet_cgnat_range() {
+        for (a, b) in [(100, 64), (100, 71), (100, 100), (100, 127)] {
+            let ip = IpAddr::V4(Ipv4Addr::new(a, b, 1, 1));
+            assert!(is_private_ip(&ip), "{ip} is inside 100.64.0.0/10");
+        }
+        // Either side of the /10 stays public.
+        assert!(!is_private_ip(&IpAddr::V4(Ipv4Addr::new(100, 63, 255, 255))));
+        assert!(!is_private_ip(&IpAddr::V4(Ipv4Addr::new(100, 128, 0, 1))));
+    }
+
+    #[test]
+    fn test_check_ssrf_blocks_tailnet_ipv4_literal() {
+        let result = check_ssrf("http://100.64.0.1/x");
+        assert!(result.is_some(), "tailnet IPv4 must be blocked");
+        assert!(result.unwrap().contains("private IP"));
+    }
+
+    #[test]
+    fn test_check_ssrf_blocks_tailnet_ipv4_mapped() {
+        let result = check_ssrf("http://[::ffff:100.64.0.1]/x");
+        assert!(result.is_some(), "mapped tailnet IPv4 must be blocked");
+    }
+
+    #[test]
+    fn test_check_ssrf_blocks_tailnet_ipv6_ula() {
+        // Tailscale's IPv6 range fd7a:115c:a1e0::/48 sits inside fc00::/7.
+        let v6: Ipv6Addr = "fd7a:115c:a1e0::1".parse().unwrap();
+        assert!(is_private_ip(&IpAddr::V6(v6)));
+        assert!(check_ssrf("http://[fd7a:115c:a1e0:ab12::1]/x").is_some());
     }
 
     #[test]
