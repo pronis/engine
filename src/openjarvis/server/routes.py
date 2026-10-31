@@ -255,11 +255,14 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     # the window (server/long_input.py). Raw function-calling clients skip it.
     agent_cfg = getattr(config, "agent", None)
     if (
-        getattr(agent_cfg, "long_input_tokens", 0) > 0
+        (
+            getattr(agent_cfg, "long_input_tokens", 0) > 0
+            or getattr(agent_cfg, "long_output_tokens", 0) > 0
+        )
         and not request_body.tools
         and request_body.messages
     ):
-        from openjarvis.server import long_input
+        from openjarvis.server import long_input, long_output
 
         def _ask(system: str, user: str, max_tokens: int) -> str:
             result = engine.generate(
@@ -276,6 +279,72 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         long_messages = [
             {"role": m.role, "content": m.content} for m in request_body.messages
         ]
+
+        # A stated length above the setting is written in sections (long_output).
+        asked = next(
+            (m["content"] for m in reversed(long_messages) if m["role"] == "user"), ""
+        )
+        stated = long_output.wants(
+            long_input.split(asked or "")[0],
+            getattr(agent_cfg, "long_output_tokens", 0),
+        )
+
+        def _write_args() -> dict:
+            brief = next(
+                m.content for m in reversed(request_body.messages) if m.role == "user"
+            )
+            return dict(
+                brief=brief,
+                ask=_ask,
+                stated=stated,
+                section_tokens=agent_cfg.long_output_section_tokens,
+                max_sections=agent_cfg.long_output_max_sections,
+            )
+
+        async def _write_long() -> str:
+            try:
+                return await asyncio.to_thread(
+                    lambda: long_output.write(**_write_args())
+                )
+            except Exception as exc:
+                logging.getLogger("openjarvis.server").error(
+                    "Writing the long piece failed", exc_info=True
+                )
+                raise HTTPException(
+                    status_code=502, detail=f"Writing the long piece failed: {exc}"
+                ) from exc
+
+        async def _stream_long_output():
+            """status frame per step, then each section as it is written."""
+            chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+            started = False
+            steps = long_output.steps(**_write_args())
+            while True:
+                try:
+                    step = await asyncio.to_thread(next, steps, None)
+                except Exception as exc:
+                    logging.getLogger("openjarvis.server").error(
+                        "Writing the long piece failed", exc_info=True
+                    )
+                    yield _sse_event(
+                        "error", {"message": f"Writing the long piece failed: {exc}"}
+                    )
+                    yield "data: [DONE]\n\n"
+                    return
+                if step is None:
+                    break
+                kind, value = step
+                if kind == "status":
+                    yield _sse_event("status", {"message": value})
+                    continue
+                if not started:
+                    started = True
+                    yield _chunk_frame(
+                        chunk_id, model, DeltaMessage(role="assistant"), None
+                    )
+                yield _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
+            yield _chunk_frame(chunk_id, model, DeltaMessage(), "stop")
+            yield "data: [DONE]\n\n"
 
         async def _read_long() -> str | None:
             """Read the long text; a transform's finished answer, else None."""
@@ -300,17 +369,23 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             ]
             return prepared.final
 
-        if request_body.stream and long_input.reads_in_sections(
+        reads = long_input.reads_in_sections(
             long_messages,
             long_tokens=agent_cfg.long_input_tokens,
             chunk_tokens=agent_cfg.long_input_chunk_tokens,
-        ):
+        )
+        if request_body.stream and (reads or stated):
             # Reading takes minutes: answer the request now with a status frame
             # (a named event, never answer content), then stream what follows.
             async def _stream_after_reading():
-                yield _sse_event("status", {"message": READING_STATUS})
+                if reads:
+                    yield _sse_event("status", {"message": READING_STATUS})
                 try:
                     final = await _read_long()
+                    if final is None and stated:
+                        async for frame in _stream_long_output():
+                            yield frame
+                        return
                     response = (
                         _final_text_response(model, final, True)
                         if final is not None
@@ -337,6 +412,8 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
             )
         final = await _read_long()
+        if final is None and stated:
+            final = await _write_long()
         if final is not None:
             return _final_text_response(model, final, request_body.stream)
 
@@ -488,6 +565,15 @@ async def _answer(
     return response
 
 
+def _chunk_frame(chunk_id: str, model: str, delta, reason) -> str:
+    chunk = ChatCompletionChunk(
+        id=chunk_id,
+        model=model,
+        choices=[StreamChoice(delta=delta, finish_reason=reason)],
+    )
+    return f"data: {chunk.model_dump_json()}\n\n"
+
+
 def _final_text_response(model: str, text: str, stream: bool):
     """A finished answer in the shapes the route already returns."""
     if not stream:
@@ -503,12 +589,7 @@ def _final_text_response(model: str, text: str, stream: bool):
             (DeltaMessage(content=text), None),
             (DeltaMessage(), "stop"),
         ):
-            chunk = ChatCompletionChunk(
-                id=chunk_id,
-                model=model,
-                choices=[StreamChoice(delta=delta, finish_reason=reason)],
-            )
-            yield f"data: {chunk.model_dump_json()}\n\n"
+            yield _chunk_frame(chunk_id, model, delta, reason)
         yield "data: [DONE]\n\n"
 
     return StreamingResponse(
