@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle, ChevronDown, ChevronUp, Clock, XCircle } from 'lucide-react';
 import { approveAction, denyAction } from '../../lib/api';
 import type { PendingApproval } from '../../lib/api';
@@ -28,6 +28,28 @@ export const APPROVALS_EMPTY = 'A tool call that needs sign-off puts a row here.
 export function usePendingApprovals(): PendingApproval[] {
   const status = useSource('approvals');
   return Array.isArray(status.data) ? (status.data as PendingApproval[]) : [];
+}
+
+/**
+ * A chat run that asks for an approval waits on the card, and the dock may be
+ * collapsed or on another tab: while a chat streams, poll the queue every 2s
+ * (the shared probe runs every 10s) and open the approvals tab when a new row
+ * shows up, so the staff member sees what the run is waiting for.
+ */
+export function useApprovalCardDuringChat(streaming: boolean): void {
+  const pending = usePendingApprovals();
+  const openDock = useAppStore((s) => s.openDock);
+  const seen = useRef(new Set<string>());
+  useEffect(() => {
+    if (!streaming) return;
+    const id = setInterval(() => void registry.refresh('approvals'), 2000);
+    return () => clearInterval(id);
+  }, [streaming]);
+  useEffect(() => {
+    const fresh = pending.filter((a) => !seen.current.has(a.id));
+    fresh.forEach((a) => seen.current.add(a.id));
+    if (streaming && fresh.length) openDock('approvals');
+  }, [pending, streaming, openDock]);
 }
 
 function ApprovalRow({ action, last }: { action: PendingApproval; last: boolean }) {
@@ -68,7 +90,7 @@ function ApprovalRow({ action, last }: { action: PendingApproval; last: boolean 
           </span>
         </div>
       </div>
-      <p className="text-[13px] mb-2.5 leading-snug" style={{ color: 'var(--color-text)' }}>
+      <p className="text-[13px] mb-2.5 leading-snug break-words" style={{ color: 'var(--color-text)' }}>
         {action.description}
       </p>
       {hasPayload && (

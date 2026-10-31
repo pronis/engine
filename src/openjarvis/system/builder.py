@@ -82,15 +82,22 @@ def chat_confirm_kwargs(config: JarvisConfig, bus: EventBus) -> dict:
 
     That agent had no callback, so every ``requires_confirmation`` tool failed
     closed there, and an always-ask tool such as ``research_private`` could never
-    reach the owner's approval card. It now asks for ALWAYS_ASK tools only; every
-    other gated tool is refused exactly as before, so no rule or dial bar can run
-    one from chat. Confirmation off keeps the old refusal for all of them.
+    reach the owner's approval card. It asks for ALWAYS_ASK tools, and for the
+    executor's taint asks (EXTERNAL gate, risky target, ``sink_policy_asks``),
+    which a chat otherwise refuses with no card; every other gated tool is
+    refused exactly as before, so no rule or dial bar can run one from chat.
+    Confirmation off keeps the old refusal for all of them.
     """
     from openjarvis.security.approval_gate import make_confirm_callback
     from openjarvis.security.approval_policy import ALWAYS_ASK, INTERACTIVE
 
     callback = make_confirm_callback(
-        config.security, bus=bus, when_off=None, context=INTERACTIVE, only=ALWAYS_ASK
+        config.security,
+        bus=bus,
+        when_off=None,
+        context=INTERACTIVE,
+        only=ALWAYS_ASK,
+        taint_asks=True,
     )
     if callback is None:
         return {}
