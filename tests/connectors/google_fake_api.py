@@ -38,7 +38,9 @@ class FakeGoogle:
         self._n = 0
 
     # -- seeding ---------------------------------------------------------
-    def add_file(self, name: str, mime: str = DOC, parents=("root",), text="") -> str:
+    def add_file(
+        self, name: str, mime: str = DOC, parents=("root",), text="", owned=True
+    ) -> str:
         self._n += 1
         fid = f"file{self._n:012d}"
         self.files[fid] = {
@@ -46,6 +48,7 @@ class FakeGoogle:
             "name": name,
             "mimeType": mime,
             "parents": list(parents),
+            "ownedByMe": owned,
             "modifiedTime": "2026-10-30T10:00:00Z",
             "webViewLink": f"https://docs.example/{fid}",
         }
