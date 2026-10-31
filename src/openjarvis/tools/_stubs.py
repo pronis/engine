@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from openjarvis.core.events import EventBus, EventType
-from openjarvis.core.types import Message, ToolCall, ToolResult
+from openjarvis.core.types import Message, Role, ToolCall, ToolResult
 from openjarvis.security.taint import (
     EXTERNAL_SINKS,
     INJECTION_KEY,
@@ -146,6 +146,15 @@ class ToolSpec:
     metadata: Dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class SinkContext:
+    """What a tool may know about the conversation when it judges its target."""
+
+    # Everything the user typed in this conversation (user-role messages only):
+    # a URL or address found here came from the person, not from outside content.
+    user_text: str = ""
+
+
 # ---------------------------------------------------------------------------
 # BaseTool ABC
 # ---------------------------------------------------------------------------
@@ -178,6 +187,17 @@ class BaseTool(ABC):
         connecting an account takes effect on the next one.
         """
         return True
+
+    def sink_target(self, params: Dict[str, Any], context: SinkContext) -> str | None:
+        """Where this call would carry content, when that target is risky.
+
+        Under EXTERNAL taint the executor asks for approval when this returns a
+        short human description of the target, and runs the call unasked on
+        ``None``. The default is ``None``: a tool that cannot carry content out
+        is never asked about. An exception counts as risky (the executor fails
+        closed), so a tool that cannot decide may simply raise.
+        """
+        return None
 
     def to_openai_function(self) -> Dict[str, Any]:
         """Convert to OpenAI function-calling format."""
@@ -248,6 +268,10 @@ class ToolExecutor:
         self._preloaded: List[str] = []
         self.loaded: List[str] = []
         self._query = ""
+        # Latest conversation's user-typed text, set by ``get_openai_tools``
+        # (every agent calls it before each model turn); read by ``sink_target``.
+        # Shared like the lane's taint: one conversation at a time per executor.
+        self._user_text = ""
         if self._core:
             # Built here and kept among the tools so a call to it takes the same
             # ``execute`` path (gate, capability policy, taint) as any tool.
@@ -328,6 +352,14 @@ class ToolExecutor:
                     "agent": self._agent_id,
                 },
             )
+
+    def _risky_target(self, tool: BaseTool, params: Dict[str, Any]) -> str | None:
+        """The tool's own answer, failing closed: an error is a risky target."""
+        try:
+            return tool.sink_target(params, SinkContext(self._user_text)) or None
+        except Exception as exc:  # noqa: BLE001 - any failure to decide means ask
+            logger.debug("sink_target of %s failed", tool.tool_id, exc_info=True)
+            return f"unknown, could not check where it goes ({type(exc).__name__})"
 
     def execute(
         self, tool_call: ToolCall, *, taint: Optional[TaintSet] = None
@@ -486,16 +518,23 @@ class ToolExecutor:
             gated = EXTERNAL_SINKS
             if self.lane_trust == TrustTier.UNKNOWN.value:
                 gated = gated | UNTRUSTED_SINKS
+            # A tool outside the sink lists may still name a risky target per
+            # call (a foreign Doc, an unknown recipient, a URL from outside).
+            target = None
+            if self.taint_tracking and effective.has(TaintLabel.EXTERNAL):
+                target = self._risky_target(tool, params)
             if (
                 self.taint_tracking
                 and effective.has(TaintLabel.EXTERNAL)
-                and tool_call.name in gated
+                and (tool_call.name in gated or target)
             ):
                 # Same prompt shape as the confirmation below so the
                 # ApprovalGate can parse the tool name out of it.
                 prompt = (
                     f"Allow execution of tool '{tool_call.name}' with args {params}?"
                 )
+                if target:
+                    prompt += f" [target: {target}]"
                 confirmed = bool(
                     self._interactive
                     and self._confirm_callback is not None
@@ -758,6 +797,10 @@ class ToolExecutor:
         ``tool_search`` loaded, then ``tool_search`` itself. *messages* is the
         conversation so far; without it nothing is pre-loaded.
         """
+        if messages is not None:
+            self._user_text = "\n".join(
+                m.text for m in messages if m.role == Role.USER and m.text
+            )
         if not self._core:
             return [
                 t.to_openai_function() for t in self._tools.values() if t.available()

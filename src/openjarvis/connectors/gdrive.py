@@ -161,7 +161,7 @@ def _gdrive_api_get_file(token: str, file_id: str) -> Dict[str, Any]:
     resp = httpx.get(
         f"{_GDRIVE_API_BASE}/files/{file_id}",
         headers={"Authorization": f"Bearer {token}"},
-        params={"fields": "id,name,mimeType,parents,ownedByMe"},
+        params={"fields": "id,name,mimeType,parents,ownedByMe,shared"},
         timeout=30.0,
     )
     resp.raise_for_status()
@@ -750,6 +750,46 @@ class GDriveConnector(BaseConnector):
                 "cannot be edited."
             )
         return meta
+
+    @staticmethod
+    def _exposure(meta: Dict[str, Any]) -> str | None:
+        """Why content written to this file or folder could reach others, or None.
+
+        Private means owned by the user and shared with no one; a missing field
+        is not private.
+        """
+        if meta.get("ownedByMe") is not True:
+            return "owned by someone else"
+        if meta.get("shared") is not False:
+            return "shared with others"
+        return None
+
+    def edit_target_risk(self, file_id: str) -> str | None:
+        """A description of the Doc when an edit could leak, else None.
+
+        Raises when the Doc cannot be looked up; the executor treats that as risky.
+        """
+        self._check_edit_input(file_id)
+        self._read_guard()
+        meta = self._file_meta(file_id)
+        why = self._exposure(meta)
+        return f"Google Doc {_fold(meta.get('name', ''))!r}, {why}" if why else None
+
+    def save_target_risk(self, folder: str) -> str | None:
+        """A description of the folder a new Doc would land in when it is exposed.
+
+        No folder means the user's own Drive root: private. A folder that does not
+        resolve to exactly one makes ``save`` refuse before any write: not a sink.
+        """
+        folder = " ".join(folder.split()) if isinstance(folder, str) else ""
+        if not folder:
+            return None
+        self._read_guard()
+        found = self._folders_named(folder, at_root=False)
+        if len(found) != 1:
+            return None
+        why = self._exposure(self._file_meta(found[0]["id"]))
+        return f"Drive folder {_fold(folder)!r}, {why}" if why else None
 
     def _batch_update(self, file_id: str, request: Dict[str, Any]) -> Dict[str, Any]:
         try:
