@@ -8,7 +8,7 @@ to make them trivially mockable in tests.
 from __future__ import annotations
 
 import re
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Dict, Iterator, List, Optional
 
 import httpx
@@ -47,6 +47,9 @@ _READ_EVENT_CAP = 1_000
 _SEARCH_DAYS_BACK = 30
 _SEARCH_DAYS_AHEAD = 365
 _NEXT_MEETING_DAYS = 30
+_ADD_MAX_TITLE = 300
+_ADD_MAX_DESCRIPTION = 5_000
+_ADD_MAX_LOCATION = 300
 
 # ---------------------------------------------------------------------------
 # Module-level API functions (easy to patch in tests)
@@ -88,6 +91,19 @@ def _gcal_api_event_patch(
     resp = httpx.patch(
         f"{_GCAL_API_BASE}/calendars/{calendar_id}/events/{event_id}",
         headers={"Authorization": f"Bearer {token}"},
+        json=body,
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _gcal_api_event_insert(token: str, body: Dict[str, Any]) -> Dict[str, Any]:
+    """Insert one event into the primary calendar; never emails anyone."""
+    resp = httpx.post(
+        f"{_GCAL_API_BASE}/calendars/primary/events",
+        headers={"Authorization": f"Bearer {token}"},
+        params={"sendUpdates": "none"},
         json=body,
         timeout=30.0,
     )
@@ -603,8 +619,93 @@ class GCalendarConnector(BaseConnector):
     # MCP tools
     # ------------------------------------------------------------------
 
+    # ------------------------------------------------------------------
+    # Write tool: add one event to the primary calendar. No attendees, no
+    # invitations, no edit and no delete: the only request is one insert.
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _when(value: Any, field: str) -> "tuple[str, datetime | date]":
+        """``("date", d)`` for YYYY-MM-DD, else ``("dateTime", aware datetime)``."""
+        text = value.strip() if isinstance(value, str) else ""
+        try:
+            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+                return "date", date.fromisoformat(text)
+            if text:
+                # shortcut: a time with no UTC offset is read in this machine's
+                # zone (the staff machine's); upgrade when events need another zone.
+                return "dateTime", datetime.fromisoformat(text).astimezone()
+        except ValueError:
+            pass
+        raise GoogleRefused(
+            f"{field} must be a date-time like 2026-11-03T14:00:00+01:00 or a "
+            "day like 2026-11-03."
+        )
+
+    def add_event(
+        self,
+        *,
+        title: str,
+        start: str,
+        end: str,
+        description: str = "",
+        location: str = "",
+    ) -> str:
+        """Add one event to the primary calendar, with no guests and no emails."""
+        if not isinstance(title, str) or not title.strip():
+            raise GoogleRefused("Give the event a title.")
+        fields = {"description": description or "", "location": location or ""}
+        if not all(isinstance(v, str) for v in fields.values()):
+            raise GoogleRefused("description and location must be text.")
+        if (
+            len(title) > _ADD_MAX_TITLE
+            or len(fields["description"]) > _ADD_MAX_DESCRIPTION
+            or len(fields["location"]) > _ADD_MAX_LOCATION
+        ):
+            raise GoogleRefused(
+                f"Limits: title {_ADD_MAX_TITLE}, description "
+                f"{_ADD_MAX_DESCRIPTION}, location {_ADD_MAX_LOCATION} characters."
+            )
+        kind_s, begin = self._when(start, "start")
+        kind_e, finish = self._when(end, "end")
+        if kind_s != kind_e:
+            raise GoogleRefused(
+                "start and end must both be a day or both be a date-time."
+            )
+        if finish < begin:
+            raise GoogleRefused("The event cannot end before it starts.")
+        if kind_s == "date" and finish == begin:
+            # shortcut: Google's all-day end is exclusive, so one day is
+            # start == end here; upgrade if multi-day semantics must be exposed.
+            finish = begin + timedelta(days=1)
+        # Calendar writes need the full calendar scope, the one is_connected checks.
+        self._read_guard("primary")
+        body: Dict[str, Any] = {
+            "summary": " ".join(title.split()),
+            "start": {kind_s: begin.isoformat()},
+            "end": {kind_e: finish.isoformat()},
+        }
+        for key, value in fields.items():
+            if value.strip():
+                body[key] = value.strip()
+        try:
+            event = call_with_refresh(
+                _gcal_api_event_insert, self._credentials_path, body
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 403:
+                raise GoogleRefused(
+                    "Google refused: reconnect Google Calendar to allow adding events."
+                ) from exc
+            raise
+        return (
+            f"Added {body['summary']!r} on {begin.isoformat()}.\n"
+            f"id: {str(event.get('id', ''))[:100]}\n"
+            f"Link: {str(event.get('htmlLink', ''))[:300]}"
+        )
+
     def mcp_tools(self) -> List[ToolSpec]:
-        """Expose three MCP tool specs for real-time Google Calendar queries."""
+        """Expose the MCP tool specs: three reads and one bounded write."""
         return [
             ToolSpec(
                 name="calendar_get_events_today",
@@ -676,6 +777,34 @@ class GCalendarConnector(BaseConnector):
                         },
                     },
                     "required": [],
+                },
+                category="productivity",
+            ),
+            ToolSpec(
+                name="calendar_add_event",
+                description=(
+                    "Add one event to the user's primary Google Calendar. It has "
+                    "no guests and sends no invitations; it never changes or "
+                    "deletes an event. Times are RFC3339 like "
+                    "2026-11-03T14:00:00+01:00, or a day like 2026-11-03 for an "
+                    "all-day event."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string", "description": "Event title"},
+                        "start": {
+                            "type": "string",
+                            "description": "Start: date-time or YYYY-MM-DD",
+                        },
+                        "end": {
+                            "type": "string",
+                            "description": "End: date-time or YYYY-MM-DD",
+                        },
+                        "description": {"type": "string", "default": ""},
+                        "location": {"type": "string", "default": ""},
+                    },
+                    "required": ["title", "start", "end"],
                 },
                 category="productivity",
             ),

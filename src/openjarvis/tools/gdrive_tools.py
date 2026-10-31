@@ -52,3 +52,29 @@ class GDriveListRecentTool(_Drive, GoogleReadTool):
                 max_results=params.get("max_results", 20),
             )
         )
+
+
+@ToolRegistry.register("gdrive_save")
+class GDriveSaveTool(_Drive):
+    """Save text as a NEW Google Doc; never edits a file (GDriveConnector.save)."""
+
+    tool_id = "gdrive_save"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(
+            lambda c: c.save(
+                name=params.get("name"),
+                text=params.get("text"),
+                folder=params.get("folder") or "",
+            )
+        )
+
+
+@ToolRegistry.register("gdrive_bin")
+class GDriveBinTool(_Drive):
+    """Move one file to the bin folder; never deletes (GDriveConnector.bin)."""
+
+    tool_id = "gdrive_bin"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(lambda c: c.bin(file_id=params.get("file_id")))
