@@ -285,6 +285,7 @@ export function InputArea() {
           content,
           selectedModel,
           controller.signal,
+          apiMessages.find((m) => m.role === 'user')?.content,
         )) {
           if (ev.type === 'search_call') {
             const trace: ResearchSearchTrace = {

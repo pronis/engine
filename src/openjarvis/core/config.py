@@ -633,6 +633,10 @@ class DeepResearchConfig:
 
     engine: str = ""  # Empty means use the active chat engine.
     model: str = ""  # Empty means use the active chat model.
+    # An MCP tool that researches a question (e.g. a guest door's ``research``).
+    # Set, Deep Research calls it with depth ``extended`` instead of running the
+    # local ResearchAgent over the knowledge store. Empty means the agent.
+    tool: str = ""
 
 
 @dataclass(slots=True)
@@ -2489,6 +2493,7 @@ max_tokens = 1024
 # [deep_research]
 # engine = ""                  # empty = use [engine].default
 # model = ""                   # empty = use [intelligence].default_model
+# tool = ""                    # an MCP tool name; empty = the local ResearchAgent
 
 [agent]
 default_agent = "simple"
