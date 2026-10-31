@@ -3228,18 +3228,6 @@ const GUEST_TOOLS: &[&str] = &[
     "pages_read",
 ];
 
-/// The `GUEST_TOOLS` sent to the model in full on every turn: those that need
-/// no account. The account tools are listed by name and loaded through
-/// `tool_search` (or pre-loaded when the message matches them), so a small
-/// model is not handed every Google schema at once.
-const GUEST_CORE_TOOLS: &[&str] = &[
-    "think",
-    "calculator",
-    "web_search",
-    "pages_search",
-    "pages_read",
-];
-
 /// Name of the guest build's MCP server in `[tools.mcp] servers`.
 const OWNER_PAGES_SERVER: &str = "owner-pages";
 
@@ -3294,9 +3282,6 @@ fn guest_inference_config(profile: &GuestProfile) -> InferenceConfig {
 fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, String> {
     let tools: toml_edit::Array = GUEST_TOOLS.iter().copied().collect();
     let out = upsert_toml_value(existing, &["tools", "enabled"], tools.into(), false)?;
-    let core: toml_edit::Array = GUEST_CORE_TOOLS.iter().copied().collect();
-    let out = upsert_toml_value(&out, &["tools", "core"], core.into(), false)?;
-    let out = upsert_toml_value(&out, &["tools", "preload"], 4i64.into(), false)?;
     let out = upsert_toml_value(
         &out,
         &["tools", "web_search", "engine"],
@@ -5085,20 +5070,8 @@ mod tests {
             .map(|v| v.as_str().unwrap())
             .collect();
         assert_eq!(enabled, super::GUEST_TOOLS);
-        let core: Vec<&str> = doc["tools"]["core"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_str().unwrap())
-            .collect();
-        assert_eq!(core, super::GUEST_CORE_TOOLS);
-        assert!(!core.is_empty());
-        assert!(core.iter().all(|n| super::GUEST_TOOLS.contains(n)));
-        let account = ["gmail_", "gdrive_", "calendar_", "contacts_"];
-        assert!(!core
-            .iter()
-            .any(|n| account.iter().any(|p| n.starts_with(p))));
-        assert_eq!(doc["tools"]["preload"].as_integer(), Some(4));
+        // No [tools] core: every tool goes in full (9j eval, deferral picked worse).
+        assert!(doc["tools"].get("core").is_none());
         for name in [
             "think",
             "calculator",
