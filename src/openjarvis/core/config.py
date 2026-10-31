@@ -1137,6 +1137,15 @@ class WebSearchToolConfig:
 
 
 @dataclass(slots=True)
+class GDriveToolConfig:
+    """Drive tool settings."""
+
+    # Folder (at the Drive root) the assistant moves a file into instead of
+    # deleting it; found by name, created when absent.
+    bin_folder: str = "Assistant bin"
+
+
+@dataclass(slots=True)
 class ToolsConfig:
     """Tools primitive settings — wraps storage and MCP configuration."""
 
@@ -1145,6 +1154,7 @@ class ToolsConfig:
     browser: BrowserConfig = field(default_factory=BrowserConfig)
     weather: WeatherToolConfig = field(default_factory=WeatherToolConfig)
     web_search: WebSearchToolConfig = field(default_factory=WebSearchToolConfig)
+    gdrive: GDriveToolConfig = field(default_factory=GDriveToolConfig)
     enabled: str = ""  # comma-separated default tools
 
 
@@ -2519,6 +2529,10 @@ enabled = true
 # page_chars = 3000
 # quiet_pages = 2
 
+# The assistant never deletes a Drive file: gdrive_bin moves it into this folder.
+# [tools.gdrive]
+# bin_folder = "Assistant bin"
+
 [server]
 # Loopback is safe for local use and works without API authentication.
 host = "127.0.0.1"
@@ -2671,6 +2685,7 @@ __all__ = [
     "EmailChannelConfig",
     "EngineConfig",
     "FeishuChannelConfig",
+    "GDriveToolConfig",
     "GoogleChatChannelConfig",
     "GpuInfo",
     "HardwareInfo",

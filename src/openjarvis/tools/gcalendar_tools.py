@@ -52,3 +52,21 @@ class CalendarNextMeetingTool(_Calendar, GoogleReadTool):
         return self._call(
             lambda c: c.next_meeting(calendar_id=params.get("calendar_id") or "primary")
         )
+
+
+@ToolRegistry.register("calendar_add_event")
+class CalendarAddEventTool(_Calendar):
+    """Add one event, no guests, no emails (GCalendarConnector.add_event)."""
+
+    tool_id = "calendar_add_event"
+
+    def execute(self, **params: Any) -> ToolResult:
+        return self._call(
+            lambda c: c.add_event(
+                title=params.get("title"),
+                start=params.get("start"),
+                end=params.get("end"),
+                description=params.get("description") or "",
+                location=params.get("location") or "",
+            )
+        )

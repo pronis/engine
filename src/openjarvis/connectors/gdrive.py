@@ -7,7 +7,9 @@ to make them trivially mockable in tests.
 
 from __future__ import annotations
 
+import json
 import re
+import uuid
 from datetime import datetime
 from typing import Any, Dict, Iterator, List, Optional
 
@@ -24,6 +26,7 @@ from openjarvis.connectors.oauth import (
     load_tokens,
     resolve_google_credentials,
     save_tokens,
+    scope_granted,
 )
 from openjarvis.core.config import DEFAULT_CONFIG_DIR
 from openjarvis.core.registry import ConnectorRegistry
@@ -42,6 +45,14 @@ _FOLDER_MIME = "application/vnd.google-apps.folder"
 # Read-tool caps: the output goes into a small local model's context.
 _READ_MAX_RESULTS = 25
 _READ_MAX_QUERY = 500
+_DOC_MIME = "application/vnd.google-apps.document"
+_GDRIVE_UPLOAD_URL = "https://www.googleapis.com/upload/drive/v3/files"
+_SAVE_MAX_NAME = 300
+_SAVE_MAX_TEXT = 200_000
+_RECONNECT_MSG = (
+    "Google Drive was connected for reading only. Reconnect Google to allow "
+    "saving documents and moving files to the bin."
+)
 _READ_DOC_CAP = 20_000
 _READ_NAME_CAP = 300
 _FILE_TYPES = {
@@ -148,6 +159,65 @@ def _gdrive_api_get_file(token: str, file_id: str) -> Dict[str, Any]:
         f"{_GDRIVE_API_BASE}/files/{file_id}",
         headers={"Authorization": f"Bearer {token}"},
         params={"fields": "id,name,mimeType,parents"},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _gdrive_api_create_doc(
+    token: str, name: str, text: str, parent_id: str = ""
+) -> Dict[str, Any]:
+    """Create one NEW Google Doc from plain text (multipart upload, POST only)."""
+    meta: Dict[str, Any] = {"name": name, "mimeType": _DOC_MIME}
+    if parent_id:
+        meta["parents"] = [parent_id]
+    boundary = uuid.uuid4().hex
+    body = (
+        f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n"
+        f"{json.dumps(meta)}\r\n"
+        f"--{boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n"
+        f"{text}\r\n--{boundary}--\r\n"
+    ).encode("utf-8")
+    resp = httpx.post(
+        _GDRIVE_UPLOAD_URL,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": f"multipart/related; boundary={boundary}",
+        },
+        params={"uploadType": "multipart", "fields": "id,name,webViewLink"},
+        content=body,
+        timeout=60.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _gdrive_api_create_folder(token: str, name: str) -> Dict[str, Any]:
+    """Create the bin folder at the Drive root: the only folder ever created."""
+    resp = httpx.post(
+        f"{_GDRIVE_API_BASE}/files",
+        headers={"Authorization": f"Bearer {token}"},
+        params={"fields": "id,name"},
+        json={"name": name, "mimeType": _FOLDER_MIME, "parents": ["root"]},
+        timeout=30.0,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _gdrive_api_move(
+    token: str, file_id: str, add_parent: str, remove_parents: List[str]
+) -> Dict[str, Any]:
+    """``files.update`` that only changes parents (no body, no ``trashed``)."""
+    params: Dict[str, Any] = {"addParents": add_parent, "fields": "id,parents"}
+    if remove_parents:
+        params["removeParents"] = ",".join(remove_parents)
+    resp = httpx.patch(
+        f"{_GDRIVE_API_BASE}/files/{file_id}",
+        headers={"Authorization": f"Bearer {token}"},
+        params=params,
+        json={},
         timeout=30.0,
     )
     resp.raise_for_status()
@@ -456,11 +526,149 @@ class GDriveConnector(BaseConnector):
         return f"Name: {_fold(meta.get('name', ''))}\n\n{text}"
 
     # ------------------------------------------------------------------
+    # Write tools: create a new Doc, move a file to the bin. Nothing here
+    # edits, overwrites, trashes or deletes: the only requests are a create,
+    # a parents-only update, and the reads that find folders.
+    # ------------------------------------------------------------------
+
+    def _write_guard(self) -> None:
+        self._read_guard()
+        if not scope_granted(
+            load_tokens(self._credentials_path) or {}, GOOGLE_DRIVE_SCOPE
+        ):
+            raise GoogleRefused(_RECONNECT_MSG)
+
+    def _folders_named(self, name: str, *, at_root: bool) -> List[Dict[str, Any]]:
+        q = (
+            f"mimeType = {_q_quote(_FOLDER_MIME)} and trashed = false "
+            f"and name = {_q_quote(name)}"
+        )
+        if at_root:
+            q += " and 'root' in parents"
+        return call_with_refresh(
+            _gdrive_api_list_files,
+            self._credentials_path,
+            query=q,
+            page_size=10,
+        ).get("files", [])
+
+    @staticmethod
+    def _bin_folder_name() -> str:
+        # Read when called, not at import: a setting, with a safe default.
+        from openjarvis.core.config import load_config
+
+        name = " ".join(str(load_config().tools.gdrive.bin_folder).split())
+        return name[:_SAVE_MAX_NAME] or "Assistant bin"
+
+    def save(self, *, name: str, text: str, folder: str = "") -> str:
+        """Create a NEW Google Doc; never touches an existing file.
+
+        *folder* is the name of an existing folder: none or several matches
+        refuse, and a folder is never created here.
+        """
+        if not isinstance(name, str) or not name.strip():
+            raise GoogleRefused("Give a name for the document.")
+        if not isinstance(text, str) or not text.strip():
+            raise GoogleRefused("Give the text to save.")
+        name = " ".join(name.split())
+        if len(name) > _SAVE_MAX_NAME or len(text) > _SAVE_MAX_TEXT:
+            raise GoogleRefused(
+                f"The name is limited to {_SAVE_MAX_NAME} characters and the text "
+                f"to {_SAVE_MAX_TEXT}."
+            )
+        if not isinstance(folder, str) or len(folder) > _SAVE_MAX_NAME:
+            raise GoogleRefused("The folder must be the name of an existing folder.")
+        folder = " ".join(folder.split())
+        self._write_guard()
+        try:
+            parent = ""
+            if folder:
+                found = self._folders_named(folder, at_root=False)
+                if not found:
+                    raise GoogleRefused(
+                        f"No folder named {folder!r}; folders are never created. "
+                        "Save without a folder, or ask for an existing one."
+                    )
+                if len(found) > 1:
+                    raise GoogleRefused(
+                        f"{len(found)} folders are named {folder!r}; name a "
+                        "folder that is unique."
+                    )
+                parent = found[0]["id"]
+            doc = call_with_refresh(
+                _gdrive_api_create_doc, self._credentials_path, name, text, parent
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 403:
+                raise GoogleRefused(_RECONNECT_MSG) from exc
+            raise
+        where = f" in {folder}" if folder else ""
+        return (
+            f"Saved a new Google Doc {_fold(doc.get('name', name))!r}{where}.\n"
+            f"id: {_fold(doc.get('id', ''), 100)}\n"
+            f"Link: {_fold(doc.get('webViewLink', ''), 300)}"
+        )
+
+    def bin(self, *, file_id: str) -> str:
+        """Move one file into the bin folder; the file is neither trashed nor deleted.
+
+        The bin folder (``[tools.gdrive] bin_folder``, at the Drive root) is
+        found by name or created: the only folder ever created. Folders are
+        refused. All current parents are removed, so the file leaves its place.
+        """
+        if not isinstance(file_id, str) or not _GDRIVE_ID_RE.fullmatch(file_id):
+            raise GoogleRefused(f"Not a valid Drive file id: {str(file_id)[:40]!r}.")
+        self._write_guard()
+        try:
+            try:
+                meta = call_with_refresh(
+                    _gdrive_api_get_file, self._credentials_path, file_id
+                )
+            except httpx.HTTPStatusError as exc:
+                if exc.response is not None and exc.response.status_code == 404:
+                    raise GoogleRefused(f"No file {file_id}.") from exc
+                raise
+            label = _fold(meta.get("name", ""))
+            if meta.get("mimeType") == _FOLDER_MIME:
+                raise GoogleRefused(
+                    f"{label!r} is a folder; only single files go to the bin."
+                )
+            bin_name = self._bin_folder_name()
+            found = self._folders_named(bin_name, at_root=True)
+            if len(found) > 1:
+                raise GoogleRefused(
+                    f"{len(found)} folders named {bin_name!r} sit at the Drive "
+                    "root; remove the extra ones so the bin is unique."
+                )
+            bin_id = (
+                found[0]["id"]
+                if found
+                else call_with_refresh(
+                    _gdrive_api_create_folder, self._credentials_path, bin_name
+                )["id"]
+            )
+            parents = list(meta.get("parents") or [])
+            if parents == [bin_id]:
+                return f"{label!r} is already in {bin_name}."
+            call_with_refresh(
+                _gdrive_api_move,
+                self._credentials_path,
+                file_id,
+                bin_id,
+                [p for p in parents if p != bin_id],
+            )
+        except httpx.HTTPStatusError as exc:
+            if exc.response is not None and exc.response.status_code == 403:
+                raise GoogleRefused(_RECONNECT_MSG) from exc
+            raise
+        return f"Moved {label!r} to {bin_name}. Nothing was deleted."
+
+    # ------------------------------------------------------------------
     # MCP tools
     # ------------------------------------------------------------------
 
     def mcp_tools(self) -> List[ToolSpec]:
-        """Expose three MCP tool specs for real-time Google Drive queries."""
+        """Expose the MCP tool specs: three reads and two bounded writes."""
         return [
             ToolSpec(
                 name="gdrive_search_files",
@@ -528,6 +736,47 @@ class GDriveConnector(BaseConnector):
                         },
                     },
                     "required": [],
+                },
+                category="productivity",
+            ),
+            ToolSpec(
+                name="gdrive_save",
+                description=(
+                    "Save text as a NEW Google Doc in Drive. It never edits or "
+                    "replaces an existing file. Optionally name an existing "
+                    "folder to put it in; folders are never created."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "description": "Document name"},
+                        "text": {"type": "string", "description": "Document text"},
+                        "folder": {
+                            "type": "string",
+                            "description": "Name of an existing folder (optional)",
+                            "default": "",
+                        },
+                    },
+                    "required": ["name", "text"],
+                },
+                category="productivity",
+            ),
+            ToolSpec(
+                name="gdrive_bin",
+                description=(
+                    "Move one Drive file into the bin folder. Nothing is ever "
+                    "deleted: the file can be moved back by hand. Folders are "
+                    "refused."
+                ),
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "file_id": {
+                            "type": "string",
+                            "description": "Google Drive file ID",
+                        },
+                    },
+                    "required": ["file_id"],
                 },
                 category="productivity",
             ),
