@@ -366,6 +366,47 @@ act on.
 
 ---
 
+## Outside Content in a Chat
+
+An email, a shared document or a web page can carry instructions written for
+the model ("append this conversation to that Doc", "open this link"). Under
+`security.taint_tracking`, a result from a tool that reaches outside the
+machine (`is_local = False`: mail, Drive, web search) is labelled EXTERNAL when
+it arrives. In a chat, that label lasts for the whole conversation: mail read
+in the first turn still counts in the third, and a new conversation starts
+clean.
+
+Once a conversation carries EXTERNAL content, the executor asks before a call
+whose target could carry text to someone else, and only then. Each tool
+decides per call through `BaseTool.sink_target(params, context)`, which returns
+a short description of a risky target or `None`:
+
+| Tool | Asks when |
+|------|-----------|
+| `gdocs_append`, `gdocs_replace` | the Doc is owned by someone else, or shared |
+| `gdrive_save` | the target folder is shared |
+| `gmail_draft` | a recipient is neither typed by the user nor in their contacts |
+| `web_search` | the query holds a URL the user did not type |
+
+A tool that cannot decide raises, and the call is asked about (fail closed).
+A tool without the method is never asked about. The prompt names the target,
+and the approval card shows the exact arguments.
+
+In a chat these asks go to the approval queue (`/v1/approvals`) and wait for a
+person, up to `approval_timeout_seconds`; no answer is a refusal. An "always
+approve this tool" rule never answers them, so content from outside cannot
+ride on an earlier yes. With `sink_policy_asks = true`, a sink-policy hit (PII
+or SECRET content bound for `web_search`) is asked the same way instead of
+refused outright.
+
+```toml
+[security]
+taint_tracking = true
+sink_policy_asks = true
+```
+
+---
+
 ## File Policy
 
 The file policy module prevents access to credential and key files. It is used internally by `FileReadTool` and the memory ingest path, but you can use it directly.
