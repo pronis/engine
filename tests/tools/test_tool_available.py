@@ -86,7 +86,13 @@ def test_the_same_executor_offers_drive_once_the_scope_is_granted(token):
     assert not [n for n in _offered(executor) if n.startswith("gdrive_")]
     token(oauth.GOOGLE_GMAIL_SCOPE, oauth.GOOGLE_DRIVE_SCOPE)
     offered = _offered(executor)
-    assert {"gdrive_search_files", "gdrive_save", "gdrive_bin"} <= set(offered)
+    assert {
+        "gdrive_search_files",
+        "gdrive_save",
+        "gdrive_bin",
+        "gdocs_append",
+        "gdocs_replace",
+    } <= set(offered)
     assert not [n for n in offered if n.startswith(("calendar_", "contacts_"))]
 
 

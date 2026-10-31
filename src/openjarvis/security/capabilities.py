@@ -253,6 +253,8 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     "contacts_get_info": [Capability.NETWORK_FETCH],
     "gdrive_bin": [Capability.NETWORK_FETCH],
     "gdrive_save": [Capability.NETWORK_FETCH],
+    "gdocs_append": [Capability.NETWORK_FETCH],
+    "gdocs_replace": [Capability.NETWORK_FETCH],
     "gmail_draft": [Capability.NETWORK_FETCH],
     "gmail_get_thread": [Capability.NETWORK_FETCH],
     "gmail_list_unread": [Capability.NETWORK_FETCH],

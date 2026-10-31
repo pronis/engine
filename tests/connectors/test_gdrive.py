@@ -156,15 +156,17 @@ def test_disconnect(connector, tmp_path: Path) -> None:
 
 
 def test_mcp_tools(connector) -> None:
-    """mcp_tools() returns exactly 5 tools with the required names."""
+    """mcp_tools() returns exactly 7 tools with the required names."""
     tools = connector.mcp_tools()
     names = {t.name for t in tools}
-    assert len(tools) == 5
+    assert len(tools) == 7
     assert "gdrive_search_files" in names
     assert "gdrive_get_document" in names
     assert "gdrive_list_recent" in names
     assert "gdrive_save" in names
     assert "gdrive_bin" in names
+    assert "gdocs_append" in names
+    assert "gdocs_replace" in names
 
 
 # ---------------------------------------------------------------------------

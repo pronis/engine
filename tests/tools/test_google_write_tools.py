@@ -1,4 +1,5 @@
-"""gdrive_save, gdrive_bin, calendar_add_event: bounded writes. Fake Google."""
+"""gdrive_save, gdrive_bin, gdocs_append, gdocs_replace, calendar_add_event:
+bounded writes. Fake Google."""
 
 from __future__ import annotations
 
@@ -17,6 +18,8 @@ google = google_fake_api.google  # fixture re-exported by name
 WRITE_TOOLS = {
     "gdrive_save": gdrive_tools.GDriveSaveTool,
     "gdrive_bin": gdrive_tools.GDriveBinTool,
+    "gdocs_append": gdrive_tools.GDocsAppendTool,
+    "gdocs_replace": gdrive_tools.GDocsReplaceTool,
     "calendar_add_event": gcalendar_tools.CalendarAddEventTool,
 }
 DRIVE_READONLY = "openid https://www.googleapis.com/auth/drive.readonly"
@@ -73,6 +76,8 @@ def test_no_tool_can_name_guests_or_an_existing_target_to_overwrite() -> None:
     }
     assert props["gdrive_save"] == {"name", "text", "folder"}
     assert props["gdrive_bin"] == {"file_id"}
+    assert props["gdocs_append"] == {"file_id", "text"}
+    assert props["gdocs_replace"] == {"file_id", "find", "replace"}
 
 
 # -- the property: no write tool can delete or trash ----------------------
@@ -81,7 +86,10 @@ def test_no_tool_can_name_guests_or_an_existing_target_to_overwrite() -> None:
 def _happy(google, bin_name) -> dict:
     """Every write tool's happy path, so the property sees all of them."""
     fid = google.add_file("Old notes")
+    doc = google.add_file("Minutes", DOC, text="Hello world")
     return {
+        "gdocs_append": {"file_id": doc, "text": "More"},
+        "gdocs_replace": {"file_id": doc, "find": "world", "replace": "team"},
         "gdrive_save": {"name": "Notes", "text": "hello"},
         "gdrive_bin": {"file_id": fid},
         "calendar_add_event": {
@@ -111,6 +119,10 @@ def test_no_write_tool_deletes_trashes_or_edits(google, bin_name) -> None:
         if method == "PATCH":
             assert set(query) <= {"addParents", "removeParents", "fields"}
             assert payload == {}
+        if url.endswith(":batchUpdate"):
+            sent = {k for r in payload["requests"] for k in r}
+            assert sent and sent <= {"insertText", "replaceAllText"}, sent
+    assert any(c[1].endswith(":batchUpdate") for c in google.calls)
 
 
 # -- gdrive_save ------------------------------------------------------------
@@ -286,6 +298,172 @@ def test_bin_403_is_the_reconnect_message(google) -> None:
     google.fail_status = 403
     res = _run("gdrive_bin", file_id="abcdefghij1234")
     assert res.success is False and "Reconnect Google" in res.content
+
+
+# -- gdocs_append / gdocs_replace --------------------------------------------
+
+
+def _batches(fake):
+    return [c for c in fake.calls if c[1].endswith(":batchUpdate")]
+
+
+def test_append_adds_a_new_paragraph_at_the_end(google) -> None:
+    fid = google.add_file("Minutes", DOC, text="Line one\nLine two")
+    res = _run("gdocs_append", file_id=fid, text="Line three")
+    assert res.success and "Added 10 characters to the end of 'Minutes'" in res.content
+    assert "version history" in res.content
+    assert google.texts[fid] == "Line one\nLine two\nLine three"
+    ((method, url, _, body),) = _batches(google)
+    assert method == "POST" and url.endswith(f"/v1/documents/{fid}:batchUpdate")
+    assert body == {
+        "requests": [
+            {
+                "insertText": {
+                    "text": "\nLine three",
+                    "endOfSegmentLocation": {},
+                }
+            }
+        ]
+    }
+
+
+def test_append_to_an_empty_doc_adds_no_blank_first_line(google) -> None:
+    fid = google.add_file("Blank", DOC, text="")
+    assert _run("gdocs_append", file_id=fid, text="First").success
+    assert google.texts[fid] == "First"
+
+
+def test_replace_one_passage_matching_case(google) -> None:
+    fid = google.add_file("Minutes", DOC, text="Hello world, hello again")
+    res = _run("gdocs_replace", file_id=fid, find="world", replace="team")
+    assert res.success and "Replaced one passage in 'Minutes'" in res.content
+    assert "version history" in res.content
+    assert google.texts[fid] == "Hello team, hello again"
+    ((_, _, _, body),) = _batches(google)
+    assert body == {
+        "requests": [
+            {
+                "replaceAllText": {
+                    "containsText": {"text": "world", "matchCase": True},
+                    "replaceText": "team",
+                }
+            }
+        ]
+    }
+
+
+def test_replace_refuses_no_match_and_wrong_case_and_changes_nothing(google) -> None:
+    fid = google.add_file("Minutes", DOC, text="Hello world")
+    for find in ("absent", "hello"):
+        res = _run("gdocs_replace", file_id=fid, find=find, replace="x")
+        assert res.success is False and "was not found" in res.content, find
+    assert google.texts[fid] == "Hello world"
+    assert _batches(google) == []
+
+
+def test_replace_refuses_a_passage_that_occurs_twice(google) -> None:
+    fid = google.add_file("Minutes", DOC, text="the cat and the dog")
+    res = _run("gdocs_replace", file_id=fid, find="the", replace="a")
+    assert res.success is False and "found 2 times" in res.content
+    assert "longer passage" in res.content
+    assert google.texts[fid] == "the cat and the dog" and _batches(google) == []
+    assert _run("gdocs_replace", file_id=fid, find="the cat", replace="a cat").success
+
+
+def test_replace_counts_tabs_headers_and_tables_not_only_the_body(google) -> None:
+    fid = google.add_file("Policy", DOC, text="Contact Dana")
+
+    def para(text):
+        return {"paragraph": {"elements": [{"textRun": {"content": text}}]}}
+
+    cell = {"table": {"tableRows": [{"tableCells": [{"content": [para("Dana\n")]}]}]}}
+    base = {"body": {"content": [para("Contact Dana\n")]}}
+    for other in (
+        {"headers": {"h1": {"content": [para("Dana\n")]}}},
+        {"footnotes": {"f1": {"content": [para("Dana\n")]}}},
+        {"body": {"content": [cell]}},
+    ):
+        tabs = [
+            {
+                "documentTab": base,
+                "childTabs": [{"documentTab": {**{"body": {"content": []}}, **other}}],
+            }
+        ]
+        google.doc_override[fid] = {"tabs": tabs}
+        res = _run("gdocs_replace", file_id=fid, find="Dana", replace="Sam")
+        assert res.success is False and "found 2 times" in res.content, other
+    assert _batches(google) == []
+
+
+def test_replace_reports_when_google_changed_more_than_one_place(google) -> None:
+    fid = google.add_file("Odd", DOC, text="a b a")
+    google.doc_override[fid] = {  # what the read showed: one match
+        "body": {
+            "content": [
+                {"paragraph": {"elements": [{"textRun": {"content": "a b\n"}}]}}
+            ]
+        }
+    }
+    res = _run("gdocs_replace", file_id=fid, find="a", replace="z")
+    assert res.success is False and "changed 2 places" in res.content
+
+
+@pytest.mark.parametrize("tool", ["gdocs_append", "gdocs_replace"])
+def test_edit_refuses_anything_that_is_not_a_google_doc(google, tool) -> None:
+    extra = {"text": "x"} if tool == "gdocs_append" else {"find": "a", "replace": "b"}
+    for mime in (FOLDER, "application/vnd.google-apps.spreadsheet", "text/plain"):
+        fid = google.add_file("Not a doc", mime, text="a")
+        res = _run(tool, file_id=fid, **extra)
+        assert res.success is False and "not a Google Doc" in res.content, mime
+    assert _batches(google) == []
+    assert "No file" in _run(tool, file_id="nofilenofile1", **extra).content
+
+
+def test_edit_refuses_bad_input_without_any_call(google) -> None:
+    fid = "abcdefghij1234"
+    big = "x" * 20_001
+    for tool, params in (
+        ("gdocs_append", {"file_id": fid, "text": ""}),
+        ("gdocs_append", {"file_id": fid, "text": "  \n"}),
+        ("gdocs_append", {"file_id": fid, "text": big}),
+        ("gdocs_append", {"file_id": fid, "text": None}),
+        ("gdocs_append", {"file_id": "../etc/passwd", "text": "t"}),
+        ("gdocs_append", {"file_id": None, "text": "t"}),
+        ("gdocs_replace", {"file_id": fid, "find": "", "replace": "x"}),
+        ("gdocs_replace", {"file_id": fid, "find": big, "replace": "x"}),
+        ("gdocs_replace", {"file_id": fid, "find": "a", "replace": big}),
+        ("gdocs_replace", {"file_id": fid, "find": "a", "replace": None}),
+        ("gdocs_replace", {"file_id": fid, "find": 5, "replace": "x"}),
+        ("gdocs_replace", {"file_id": "short", "find": "a", "replace": "x"}),
+    ):
+        assert _run(tool, **params).success is False, (tool, params)
+    assert google.calls == []
+    ok = google.add_file("Edge", DOC, text="a")
+    assert _run("gdocs_append", file_id=ok, text="x" * 20_000).success
+
+
+@pytest.mark.parametrize("tool", ["gdocs_append", "gdocs_replace"])
+def test_edit_on_a_view_only_doc_says_so(google, tool) -> None:
+    fid = google.add_file("Shared", DOC, text="a b", owned=False)
+    google.fail_docs_write = 403
+    extra = {"text": "x"} if tool == "gdocs_append" else {"find": "a", "replace": "b"}
+    res = _run(tool, file_id=fid, **extra)
+    assert res.success is False
+    assert res.content == "You can view this Doc but not edit it."
+    assert google.texts[fid] == "a b"
+
+
+@pytest.mark.parametrize("tool", ["gdocs_append", "gdocs_replace"])
+def test_edit_on_a_readonly_token_says_reconnect_and_calls_nothing(
+    google, tool
+) -> None:
+    fid = google.add_file("Doc", DOC, text="a")
+    google.calls.clear()
+    set_scope(google, DRIVE_READONLY)
+    extra = {"text": "x"} if tool == "gdocs_append" else {"find": "a", "replace": "b"}
+    res = _run(tool, file_id=fid, **extra)
+    assert res.success is False and "Reconnect Google" in res.content
+    assert google.calls == []
 
 
 # -- calendar_add_event -----------------------------------------------------
