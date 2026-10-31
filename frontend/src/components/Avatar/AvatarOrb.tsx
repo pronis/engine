@@ -31,6 +31,68 @@ const PERIOD: Record<AvatarState, number> = {
 };
 const SIZE = { small: 24, large: 64 };
 
+/** the reference body caps its idle animation at 20 frames a second (`IDLE_TICK_MS`): a canvas frame is costly under WebKitGTK */
+const FRAME_MS = 50;
+/** below this orb radius (device px) the faint inner circles and eye halos are noise */
+const DETAIL_MIN_R = 16;
+const BLINK_PERIOD = 5500;
+
+/** 1 open, down to ~0.06 at the pinch of a blink, the reference body's own cycle */
+function blinkScale(t: number): number {
+  const p = (t % BLINK_PERIOD) / BLINK_PERIOD;
+  if (p < 0.72 || p > 0.92) return 1;
+  return 1 - 0.94 * (1 - Math.abs(p - 0.82) / 0.1);
+}
+
+function ellipse(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, fill: string) {
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, Math.max(ry, 0.4), 0, 0, Math.PI * 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+/** One mouth per state, in the ring colour; geometry in units of `s` (orb radius / 31). */
+function drawMouth(ctx: CanvasRenderingContext2D, state: AvatarState, rgb: string, c: number, s: number, t: number, thick: number) {
+  const y = c + 14.5 * s;
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = rgb;
+  ctx.fillStyle = rgb;
+  if (state === 'listening') {
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 1.8 * s * thick;
+    ctx.beginPath();
+    ctx.moveTo(c - 9 * s, y - 0.5 * s);
+    ctx.quadraticCurveTo(c, y + 6.5 * s, c + 9 * s, y - 0.5 * s);
+    ctx.stroke();
+  } else if (state === 'thinking') {
+    for (let i = 0; i < 3; i++) {
+      const ph = ((t / 1000 + i * 0.2) % 1.2) / 1.2;
+      const hop = ph < 0.5 ? -4 * s * Math.sin(ph * 2 * Math.PI) : 0;
+      ellipse(ctx, c + (i - 1) * 7 * s, y + hop, 2 * s * thick, 2 * s * thick, rgb);
+    }
+  } else if (state === 'speaking') {
+    for (let i = 0; i < 5; i++) {
+      const wob = 0.65 + 0.35 * Math.sin((t / 1000) * 7 + i * 1.7);
+      const h = Math.max(2.5 * s, 12 * s * [0.55, 0.85, 1, 0.8, 0.5][i] * wob);
+      const w = 3 * s * thick;
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.roundRect(c + (i - 2) * 5.5 * s - w / 2, y + s - h / 2, w, h, w / 2);
+      ctx.fill();
+    }
+  } else {
+    // idle, warning, offline: a flat line, brighter when it warns
+    ctx.globalAlpha = state === 'warning' ? 0.8 : state === 'offline' ? 0.25 : 0.4;
+    ctx.lineWidth = 1.5 * s * thick;
+    ctx.beginPath();
+    ctx.moveTo(c - 6 * s, y);
+    ctx.lineTo(c + 6 * s, y);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 function drawOrb(canvas: HTMLCanvasElement, state: AvatarState, t: number) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -38,24 +100,66 @@ function drawOrb(canvas: HTMLCanvasElement, state: AvatarState, t: number) {
   const r = px / 2;
   const period = PERIOD[state];
   const breathe = period ? 0.5 + 0.5 * Math.sin((t / period) * Math.PI * 2) : 0;
+  const color = COLOR[state];
   ctx.clearRect(0, 0, px, px);
   ctx.save();
   ctx.beginPath();
   ctx.arc(r, r, r * 0.78, 0, Math.PI * 2);
   ctx.lineWidth = r * 0.12;
-  ctx.strokeStyle = COLOR[state];
-  ctx.shadowColor = COLOR[state];
+  ctx.strokeStyle = color;
+  ctx.shadowColor = color;
   ctx.shadowBlur = r * (0.35 + 0.35 * breathe);
   ctx.globalAlpha = 0.65 + 0.35 * breathe;
   ctx.stroke();
   ctx.restore();
-  const orb = ctx.createRadialGradient(r * 0.72, r * 0.72, r * 0.05, r, r, r * 0.66);
-  orb.addColorStop(0, '#2c3038');
-  orb.addColorStop(1, '#0a0b0e');
+
+  // sphere: dark body with the reference body's off-centre sheen
+  const orbR = r * 0.62;
+  const body = ctx.createRadialGradient(r - orbR * 0.23, r - orbR * 0.35, orbR * 0.07, r, r, orbR);
+  body.addColorStop(0, '#141c24');
+  body.addColorStop(1, '#05070a');
   ctx.beginPath();
-  ctx.arc(r, r, r * 0.62, 0, Math.PI * 2);
-  ctx.fillStyle = orb;
+  ctx.arc(r, r, orbR, 0, Math.PI * 2);
+  ctx.fillStyle = body;
   ctx.fill();
+  ctx.save();
+  ctx.clip();
+  const sheen = ctx.createRadialGradient(r - orbR * 0.3, r - orbR * 0.4, 0, r - orbR * 0.3, r - orbR * 0.4, orbR * 0.8);
+  sheen.addColorStop(0, 'rgba(120,170,200,0.26)');
+  sheen.addColorStop(1, 'rgba(120,170,200,0)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, px, px);
+  ctx.restore();
+
+  // face: geometry from the reference body, 31 units to the orb radius
+  const s = orbR / 31;
+  const detail = orbR >= DETAIL_MIN_R;
+  const thick = detail ? 1 : 1.5; // a few device pixels across: thicken so it still reads
+  if (detail) {
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.14;
+    ctx.lineWidth = 0.8 * s;
+    for (const ring of [23 * s, 15 * s]) {
+      ctx.beginPath();
+      ctx.arc(r, r, ring, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  const lid = state === 'offline' ? 0.3 : 0.55 + 0.45 * breathe;
+  const blink = blinkScale(t);
+  for (const side of [-1, 1]) {
+    const ex = r + side * 11.5 * s;
+    const ey = r - s;
+    ctx.globalAlpha = 1;
+    if (detail) {
+      ctx.globalAlpha = 0.1;
+      ellipse(ctx, ex, ey, 7.5 * s, 5.5 * s * blink, color);
+    }
+    ctx.globalAlpha = lid;
+    ellipse(ctx, ex, ey, 6 * s * thick, 4 * s * thick * blink, color);
+  }
+  ctx.globalAlpha = 1;
+  drawMouth(ctx, state, color, r, s, t, thick);
 }
 
 interface AvatarOrbProps {
@@ -63,8 +167,8 @@ interface AvatarOrbProps {
 }
 
 /**
- * A dark orb inside a state-coloured glowing ring: CSS for the halo, one
- * canvas for the ring and orb. Clicking it opens the cockpit.
+ * The HAI OS face: a dark sphere with glowing eyes and a mouth inside a
+ * state-coloured glowing ring: CSS for the halo, one canvas for the rest. Clicking it opens the cockpit.
  */
 export function AvatarOrb({ size }: AvatarOrbProps) {
   const state = useAvatarState();
@@ -80,9 +184,13 @@ export function AvatarOrb({ size }: AvatarOrbProps) {
     canvas.width = px * dpr;
     canvas.height = px * dpr;
     let frame = 0;
+    let last = -Infinity;
     const start = performance.now();
     const tick = (now: number) => {
-      drawOrb(canvas, state, now - start);
+      if (now - last >= FRAME_MS) {
+        last = now;
+        drawOrb(canvas, state, now - start);
+      }
       if (PERIOD[state]) frame = requestAnimationFrame(tick);
     };
     tick(start);
