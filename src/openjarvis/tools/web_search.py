@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from typing import Any
 from urllib.parse import urljoin
 
@@ -50,6 +51,20 @@ SERPLY_LOCATION_ENV = "SERPLY_PROXY_LOCATION"
 ENGINE_ENV = "OPENJARVIS_WEB_SEARCH_ENGINE"
 SEARXNG_URL_ENV = "OPENJARVIS_SEARXNG_URL"
 ENGINES = ("auto", "youcom", "tavily", "duckduckgo", "serply", "searxng")
+READINGS = ("snippets", "pages")
+
+# ``pages`` reading keeps a page only when this share of its content words was
+# not in the pages already kept, so a mirror of a kept page adds nothing.
+PAGE_NEW_WORDS_SHARE = 0.3
+# Kept text stops growing at this many ``page_chars``, however many pages remain.
+PAGE_BUDGET_PAGES = 4
+_WORD = re.compile(r"[^\W\d_]{3,}")
+_STOP_WORDS = frozenset(
+    "the and for are was were who what when where which how why with from this "
+    "that these those has have had not but can will you your our out about into "
+    "les des une que qui quoi quand comment pourquoi avec dans pour par sur sous "
+    "est sont ont pas mais vous nous elle ils elles leur son ses cette ces".split()
+)
 
 # Identifies OpenJarvis to You.com. The keyless tier carries no API key, so the
 # User-Agent is the only attribution signal; sent to You.com hosts only.
@@ -95,6 +110,9 @@ class WebSearchTool(BaseTool):
         serply_api_key: str | None = None,
         serply_location: str | None = None,
         searxng_url: str | None = None,
+        reading: str | None = None,
+        page_chars: int | None = None,
+        quiet_pages: int | None = None,
     ):
         """Configure the search engine.
 
@@ -103,6 +121,10 @@ class WebSearchTool(BaseTool):
         comes from ``OPENJARVIS_WEB_SEARCH_ENGINE`` and defaults to ``"auto"``.
         An unknown engine name falls back to ``"auto"`` with a warning rather
         than raising, so a typo in the environment cannot break tool loading.
+        ``reading`` is ``"snippets"`` (the default) or ``"pages"``, which also
+        opens the result pages (``page_chars`` each, stopping after
+        ``quiet_pages`` in a row that add nothing); both come from
+        ``[tools.web_search]`` when not passed, and an unknown value falls back.
         """
         self._api_key = api_key or os.environ.get("TAVILY_API_KEY")
         self._youcom_api_key = youcom_api_key or os.environ.get(YOUCOM_API_KEY_ENV)
@@ -116,7 +138,7 @@ class WebSearchTool(BaseTool):
         engine = engine or os.environ.get(ENGINE_ENV)
         searxng_url = searxng_url or os.environ.get(SEARXNG_URL_ENV)
         configured = None
-        if not (engine and searxng_url):
+        if not (engine and searxng_url and reading and page_chars and quiet_pages):
             try:
                 from openjarvis.core.config import load_config
 
@@ -138,6 +160,23 @@ class WebSearchTool(BaseTool):
             )
             requested = "auto"
         self._engine = requested
+
+        mode = (reading or getattr(configured, "reading", "") or "snippets").strip()
+        mode = mode.lower()
+        if mode not in READINGS:
+            logger.warning(
+                "Unknown web search reading %r (expected one of %s); using 'snippets'",
+                mode,
+                ", ".join(READINGS),
+            )
+            mode = "snippets"
+        self._reading = mode
+        self._page_chars = int(
+            page_chars or getattr(configured, "page_chars", 0) or 3000
+        )
+        self._quiet_pages = int(
+            quiet_pages or getattr(configured, "quiet_pages", 0) or 2
+        )
 
     def _resolve_engine(self) -> str:
         """Resolve ``auto`` to a concrete engine from what the env can serve.
@@ -340,6 +379,13 @@ class WebSearchTool(BaseTool):
             raise _WebSearchEngineError(f"You.com search failed: {exc}") from exc
 
         formatted, count = self._format_youcom_results(payload)
+        results = payload.get("results") or {}
+        urls = [
+            i.get("url")
+            for k in ("web", "news")
+            for i in results.get(k) or []
+            if i.get("url")
+        ]
         return ToolResult(
             tool_name="web_search",
             content=formatted or "No results found.",
@@ -348,6 +394,7 @@ class WebSearchTool(BaseTool):
                 "num_results": count,
                 "engine": "youcom",
                 "youcom_tier": "keyed" if keyed else "keyless",
+                "urls": urls,
             },
         )
 
@@ -450,7 +497,12 @@ class WebSearchTool(BaseTool):
             raise _WebSearchEngineError(f"Serply search failed: {exc}") from exc
 
         formatted, count = self._format_serply_results(payload)
-        metadata: dict[str, Any] = {"num_results": count, "engine": "serply"}
+        urls = [i["link"] for i in payload.get("results") or [] if i.get("link")]
+        metadata: dict[str, Any] = {
+            "num_results": count,
+            "engine": "serply",
+            "urls": urls,
+        }
         if self._serply_location:
             metadata["serply_location"] = self._serply_location
         return ToolResult(
@@ -497,14 +549,19 @@ class WebSearchTool(BaseTool):
             raise _WebSearchEngineError(f"SearXNG search failed: {exc}") from exc
 
         formatted, count = self._format_searxng_results(payload, max_results)
+        urls = [
+            i["url"]
+            for i in (payload.get("results") or [])[:max_results]
+            if i.get("url")
+        ]
         return ToolResult(
             tool_name="web_search",
             content=formatted or "No results found.",
             success=True,
-            metadata={"num_results": count, "engine": "searxng"},
+            metadata={"num_results": count, "engine": "searxng", "urls": urls},
         )
 
-    def _duckduckgo_search(self, query: str, max_results: int) -> str:
+    def _duckduckgo_search(self, query: str, max_results: int) -> tuple[str, list[str]]:
         """Search using DuckDuckGo as fallback."""
         from ddgs import DDGS
 
@@ -518,7 +575,7 @@ class WebSearchTool(BaseTool):
             results.append(f"### {title}\nSource: {url}\nSummary: {snippet}")
 
         formatted = "\n\n---\n\n".join(results)
-        return formatted
+        return formatted, [r["href"] for r in raw_results if r.get("href")]
 
     def execute(self, **params: Any) -> ToolResult:
         query = params.get("query", "")
@@ -571,7 +628,9 @@ class WebSearchTool(BaseTool):
         engine = self._resolve_engine()
 
         if engine == "duckduckgo":
-            return self._duckduckgo_result(query, max_results)
+            return self._with_pages(
+                query, self._duckduckgo_result(query, max_results), max_results
+            )
 
         if engine == "searxng" and not self._searxng_url:
             # Not an outage to degrade around: falling back would send queries
@@ -588,12 +647,14 @@ class WebSearchTool(BaseTool):
 
         try:
             if engine == "searxng":
-                return self._searxng_search(query, max_results)
-            if engine == "youcom":
-                return self._youcom_search(query, max_results)
-            if engine == "serply":
-                return self._serply_search(query, max_results)
-            return self._tavily_search(query, max_results)
+                found = self._searxng_search(query, max_results)
+            elif engine == "youcom":
+                found = self._youcom_search(query, max_results)
+            elif engine == "serply":
+                found = self._serply_search(query, max_results)
+            else:
+                found = self._tavily_search(query, max_results)
+            return self._with_pages(query, found, max_results)
         except _WebSearchEngineError as exc:
             reason = str(exc)
         except Exception as exc:  # engine SDKs raise their own error types
@@ -607,9 +668,71 @@ class WebSearchTool(BaseTool):
             engine,
             reason,
         )
-        return self._duckduckgo_result(
-            query, max_results, fallback_from=engine, reason=reason
+        return self._with_pages(
+            query,
+            self._duckduckgo_result(
+                query, max_results, fallback_from=engine, reason=reason
+            ),
+            max_results,
         )
+
+    @staticmethod
+    def _words(text: str) -> set[str]:
+        return set(_WORD.findall(text.lower())) - _STOP_WORDS
+
+    def _with_pages(
+        self, query: str, result: ToolResult, max_results: int
+    ) -> ToolResult:
+        """Drop the engines' ``urls``; under ``pages``, read them and append.
+
+        Pages are opened in search order with :meth:`_fetch_url`. A page is
+        kept when it names a query word and at least
+        :data:`PAGE_NEW_WORDS_SHARE` of its words are new; one that is not is
+        quiet. A fetch error, PDF placeholder or SSRF refusal is skipped, not
+        quiet. Reading stops after ``quiet_pages`` quiet pages in a row, at
+        ``max_results`` pages or at the :data:`PAGE_BUDGET_PAGES` budget.
+        """
+        urls = result.metadata.pop("urls", None) or []
+        if self._reading != "pages" or not result.success or not urls:
+            return result
+        wanted = self._words(query)
+        seen: set[str] = set()
+        read: list[str] = []
+        kept: list[tuple[str, str]] = []
+        skipped: list[dict[str, str]] = []
+        quiet = total = 0
+        for url in urls[:max_results]:
+            if (
+                quiet >= self._quiet_pages
+                or total >= PAGE_BUDGET_PAGES * self._page_chars
+            ):
+                break
+            read.append(url)
+            try:
+                text = self._fetch_url(url, max_chars=self._page_chars)
+            except Exception as exc:
+                skipped.append({"url": url, "reason": f"{type(exc).__name__}: {exc}"})
+                continue
+            if text.startswith("[This URL points to a PDF"):
+                skipped.append({"url": url, "reason": "PDF, not readable"})
+                continue
+            words = self._words(text.removesuffix("\n\n[Content truncated]"))
+            if words & wanted and len(words - seen) >= PAGE_NEW_WORDS_SHARE * len(
+                words
+            ):
+                kept.append((url, text))
+                seen |= words
+                total += len(text)
+                quiet = 0
+            else:
+                quiet += 1
+        result.metadata.update(
+            reading="pages", read=read, kept=[u for u, _ in kept], skipped=skipped
+        )
+        if kept:
+            sections = [f"### Page text\nSource: {u}\n{t}" for u, t in kept]
+            result.content = "\n\n---\n\n".join([result.content, *sections])
+        return result
 
     def _tavily_search(self, query: str, max_results: int) -> ToolResult:
         """Search via the Tavily API."""
@@ -638,6 +761,7 @@ class WebSearchTool(BaseTool):
             metadata={
                 "num_results": len(results),
                 "engine": "tavily",
+                "urls": [r["url"] for r in results if r.get("url")],
                 "credits": (response.get("usage") or {}).get("credits"),
             },
         )
@@ -659,7 +783,7 @@ class WebSearchTool(BaseTool):
                 metadata["fallback_reason"] = reason
 
         try:
-            formatted = self._duckduckgo_search(query, max_results)
+            formatted, metadata["urls"] = self._duckduckgo_search(query, max_results)
             return ToolResult(
                 tool_name="web_search",
                 content=formatted or "No results found.",

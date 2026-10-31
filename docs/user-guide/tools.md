@@ -384,6 +384,28 @@ Searches the web and returns a result summary. Useful for queries that need curr
 |-----------|--------|----------|------------------------------------------|
 | `query`   | string | Yes      | Search query string                      |
 
+**Reading.** By default the tool returns the engine's result summaries only
+(`reading = "snippets"`). With `reading = "pages"` it also opens the result
+pages, in search order, and appends the text of the ones worth keeping, each
+under its URL. A page is kept when it contains a word of the query and most of
+its words are new compared with the pages already kept. Reading stops after
+`quiet_pages` pages in a row that add nothing, after `max_results` pages, or
+once the kept text reaches four times `page_chars`. A page that cannot be
+fetched (network error, blocked address, PDF) is skipped, with its reason, and
+does not count as quiet. No model is involved. The result metadata lists the
+pages `read`, `kept` and `skipped`.
+
+```toml
+[tools.web_search]
+reading = "pages"      # "snippets" (default) or "pages"
+page_chars = 3000      # characters kept of each page
+quiet_pages = 2        # stop after this many unhelpful pages in a row
+```
+
+To go back, set `reading = "snippets"` or remove the line. An unknown value is
+logged and treated as `"snippets"`. The HAI OS guest build writes
+`reading = "pages"` when the key is absent.
+
 ### Weather
 
 **Registry key:** `get_weather` | **Category:** `weather`
