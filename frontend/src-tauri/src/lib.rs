@@ -3344,13 +3344,23 @@ const GUEST_TOOLS: &[&str] = &[
     "calendar_add_event",
     "contacts_find",
     "contacts_get_info",
-    // The owner's read-only pages, served by the door's MCP endpoint.
+    // The owner's read-only pages and his research method, served by the
+    // door's MCP endpoint.
     "pages_search",
     "pages_read",
+    "research",
 ];
 
 /// Name of the guest build's MCP server in `[tools.mcp] servers`.
 const OWNER_PAGES_SERVER: &str = "owner-pages";
+
+/// The tools taken from that server. The engine drops any other it offers.
+const OWNER_PAGES_TOOLS: &[&str] = &["pages_search", "pages_read", "research"];
+
+/// Seconds the engine waits on one call to that server. An extended research
+/// runs up to 1500 s at the door, which then answers with its own message; a
+/// minute more lets that message arrive instead of a transport timeout.
+const OWNER_PAGES_TIMEOUT_S: u64 = 1560;
 
 /// What a build made for staff of one owner is preconfigured with: the owner's
 /// "guest door" (an OpenAI-compatible server on his tailnet) and the model he
@@ -3426,11 +3436,12 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     )?;
     // `servers` is one JSON string (the engine's format). Written only when
     // absent, so a user's own MCP servers are never replaced; `include_tools`
-    // keeps the guest side to the two read-only tools whatever the door adds.
+    // keeps the guest side to the named tools whatever the door adds.
     let servers = serde_json::json!([{
         "name": OWNER_PAGES_SERVER,
         "url": format!("{}/mcp", profile.door),
-        "include_tools": ["pages_search", "pages_read"],
+        "include_tools": OWNER_PAGES_TOOLS,
+        "timeout": OWNER_PAGES_TIMEOUT_S,
     }])
     .to_string();
     let out = upsert_toml_value(
@@ -3461,11 +3472,61 @@ fn guest_security_config(existing: &str) -> Result<String, String> {
     upsert_toml_value(&out, &["security", "sink_policy_asks"], true.into(), false)
 }
 
+/// An install seeded before the door lent `research`: its owner-pages server
+/// takes only the page tools and times out at the transport's 60 s. Once, keyed
+/// on `research` missing from that server's `include_tools`: add it there and
+/// to `[tools] enabled`, and set the server's timeout. After that the config
+/// is the user's again, so removing `research` from `enabled` stands. A config
+/// with no owner-pages server (the user replaced it) is left alone.
+fn guest_research_config(existing: &str) -> Result<String, String> {
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    let Some(raw) = doc
+        .get("tools")
+        .and_then(|t| t.get("mcp"))
+        .and_then(|m| m.get("servers"))
+        .and_then(|s| s.as_str())
+    else {
+        return Ok(existing.to_string());
+    };
+    let Ok(mut servers) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Ok(existing.to_string());
+    };
+    let Some(server) = servers
+        .as_array_mut()
+        .and_then(|list| list.iter_mut().find(|s| s["name"] == OWNER_PAGES_SERVER))
+    else {
+        return Ok(existing.to_string());
+    };
+    let Some(include) = server["include_tools"].as_array_mut() else {
+        return Ok(existing.to_string());
+    };
+    if include.iter().any(|t| t == "research") {
+        return Ok(existing.to_string());
+    }
+    include.push("research".into());
+    if server.get("timeout").is_none() {
+        server["timeout"] = OWNER_PAGES_TIMEOUT_S.into();
+    }
+    doc["tools"]["mcp"]["servers"] = toml_edit::value(servers.to_string());
+    if let Some(enabled) = doc["tools"]
+        .get_mut("enabled")
+        .and_then(|e| e.as_array_mut())
+    {
+        if !enabled.iter().any(|t| t.as_str() == Some("research")) {
+            enabled.push("research");
+        }
+    }
+    Ok(doc.to_string())
+}
+
 /// Every launch of a guest build: add the `[security]` keys an older
-/// `config.toml` lacks. Nothing is written when they are all there.
+/// `config.toml` lacks, and lend `research` to an install seeded before it.
+/// Nothing is written when there is nothing to add.
 fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String> {
     let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
-    let updated = guest_security_config(&existing)?;
+    let updated = guest_research_config(&guest_security_config(&existing)?)?;
     if updated == existing {
         return Ok(());
     }
@@ -5395,10 +5456,48 @@ mod tests {
         assert_eq!(list[0]["url"], format!("{DOOR}/mcp"));
         assert_eq!(
             list[0]["include_tools"],
-            serde_json::json!(["pages_search", "pages_read"])
+            serde_json::json!(["pages_search", "pages_read", "research"])
         );
+        // An extended research runs for minutes: longer than the 60 s default.
+        assert_eq!(list[0]["timeout"], 1560);
+        assert!(enabled.contains(&"research"));
         // The MCP tools are not secrets-bearing: no token in the entry.
         assert!(list[0].get("token").is_none());
+    }
+
+    #[test]
+    fn an_install_seeded_before_research_gets_it_once_on_launch() {
+        let old = "[tools]\nenabled = [\"think\", \"pages_search\", \"pages_read\"]\n\n[tools.mcp]\nservers = '[{\"name\": \"owner-pages\", \"url\": \"http://door/mcp\", \"include_tools\": [\"pages_search\", \"pages_read\"]}, {\"name\": \"mine\", \"url\": \"http://x\"}]'\n";
+        let out = super::guest_research_config(old).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, ["think", "pages_search", "pages_read", "research"]);
+        let servers: serde_json::Value =
+            serde_json::from_str(doc["tools"]["mcp"]["servers"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            servers[0]["include_tools"],
+            serde_json::json!(["pages_search", "pages_read", "research"])
+        );
+        assert_eq!(servers[0]["timeout"], 1560);
+        assert_eq!(
+            servers[1],
+            serde_json::json!({"name": "mine", "url": "http://x"})
+        );
+        // Once only: research taken out of `enabled` afterwards stays out.
+        let removed = out.replace(", \"research\"]", "]");
+        let doc: toml_edit::DocumentMut = removed.parse().unwrap();
+        assert_eq!(doc["tools"]["enabled"].as_array().unwrap().len(), 3);
+        assert_eq!(super::guest_research_config(&removed).unwrap(), removed);
+        // A fresh seed and a config without the owner's server are left alone.
+        let fresh = guest_tools_config("", &profile()).unwrap();
+        assert_eq!(super::guest_research_config(&fresh).unwrap(), fresh);
+        let mine = "[tools.mcp]\nservers = '[{\"name\": \"mine\", \"url\": \"http://x\"}]'\n";
+        assert_eq!(super::guest_research_config(mine).unwrap(), mine);
     }
 
     #[test]
