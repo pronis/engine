@@ -550,7 +550,7 @@ enforce_tool_confirmation = true
 | `enabled` | `bool` | `true` | Enable the security subsystem |
 | `scan_input` | `bool` | `true` | Scan user input messages |
 | `scan_output` | `bool` | `true` | Scan model output content |
-| `mode` | `str` | `"warn"` | Action on findings: `warn`, `redact`, or `block` |
+| `mode` | `str` | `"redact"` | Action on findings: `warn`, `redact`, or `block` |
 | `secret_scanner` | `bool` | `true` | Run `SecretScanner` on all text |
 | `pii_scanner` | `bool` | `true` | Run `PIIScanner` on all text |
 | `audit_log_path` | `str` | `~/.openjarvis/audit.db` | Path to the SQLite audit log |

@@ -3329,11 +3329,14 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
 /// a shared Doc, a page) is stamped, and a risky action after it, or a
 /// sink-policy hit, is put to the staff member as an approval card. No
 /// `[security] always_ask_approvers`: this engine runs without auth and only
-/// always-ask tools check it, which staff do not have. Written only when absent
-/// so a user's edit stands; run on every launch so an install that predates the
-/// keys gets them.
+/// always-ask tools check it, which staff do not have. The PII scanner is off:
+/// the model is the host's, it already reads whole mails, and masking addresses
+/// and phone numbers only broke replies and drafts to contacts; the secret
+/// scanner stays on. Written only when absent so a user's edit stands; run on
+/// every launch so an install that predates the keys gets them.
 fn guest_security_config(existing: &str) -> Result<String, String> {
     let out = upsert_toml_value(existing, &["security", "taint_tracking"], true.into(), false)?;
+    let out = upsert_toml_value(&out, &["security", "pii_scanner"], false.into(), false)?;
     upsert_toml_value(&out, &["security", "sink_policy_asks"], true.into(), false)
 }
 
@@ -5154,11 +5157,15 @@ mod tests {
         let doc: toml_edit::DocumentMut = out.parse().unwrap();
         assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
         assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
+        // Addresses and phone numbers reach the model; secrets stay redacted.
+        assert_eq!(doc["security"]["pii_scanner"].as_bool(), Some(false));
+        assert!(doc["security"].get("secret_scanner").is_none());
         // A user's own choice stands.
-        let off = "[security]\ntaint_tracking = false\n";
+        let off = "[security]\ntaint_tracking = false\npii_scanner = true\n";
         let kept: toml_edit::DocumentMut =
             guest_tools_config(off, &profile()).unwrap().parse().unwrap();
         assert_eq!(kept["security"]["taint_tracking"].as_bool(), Some(false));
+        assert_eq!(kept["security"]["pii_scanner"].as_bool(), Some(true));
         assert_eq!(kept["security"]["sink_policy_asks"].as_bool(), Some(true));
     }
 
@@ -5180,6 +5187,7 @@ mod tests {
             std::fs::read_to_string(&path).unwrap().parse().unwrap();
         assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
         assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
+        assert_eq!(doc["security"]["pii_scanner"].as_bool(), Some(false));
         assert_eq!(doc["tools"]["enabled"].as_array().unwrap().len(), 1);
     }
 
