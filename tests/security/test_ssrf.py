@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from openjarvis.security.ssrf import _check_ssrf_python, check_ssrf, is_private_ip
 
 
@@ -29,6 +31,21 @@ class TestIsPrivateIp:
 
     def test_link_local(self):
         assert is_private_ip("169.254.0.1") is True
+
+    def test_tailnet_cgnat_range(self):
+        # 100.64.0.0/10 is Tailscale's IPv4 range; the edges are public.
+        for ip in ("100.64.0.1", "100.64.0.1", "100.100.50.1", "100.127.255.254"):
+            assert is_private_ip(ip) is True, ip
+        assert is_private_ip("100.63.255.255") is False
+        assert is_private_ip("100.128.0.1") is False
+
+    def test_tailnet_ipv4_mapped(self):
+        assert is_private_ip("::ffff:100.64.0.1") is True
+
+    def test_tailnet_ipv6_ula(self):
+        # Tailscale's fd7a:115c:a1e0::/48 is already inside fc00::/7.
+        assert is_private_ip("fd7a:115c:a1e0::1") is True
+        assert is_private_ip("fd7a:115c:a1e0:ab12:4843:cd96:6247:9402") is True
 
     def test_public_ips(self):
         assert is_private_ip("8.8.8.8") is False
@@ -268,4 +285,44 @@ class TestCheckSsrfPythonFallback:
         assert result is None
 
 
-__all__ = ["TestCheckSsrf", "TestCheckSsrfPythonFallback", "TestIsPrivateIp"]
+class TestTailnetBlocked:
+    """A prompt-injected fetch must not reach the owner's tailnet. Each case
+    runs on both backends: ``_check_ssrf_python`` directly, and ``check_ssrf``
+    with the Rust flag off, so the answer cannot depend on the wheel."""
+
+    @pytest.mark.parametrize("url", [
+        "http://100.64.0.1/x",
+        "http://[::ffff:100.64.0.1]/x",
+        "http://[fd7a:115c:a1e0:ab12::1]/x",
+        "http://1682412571/x",  # 100.64.0.1 as one decimal integer
+    ])
+    def test_literal_tailnet_ip_blocked(self, url):
+        assert _check_ssrf_python(url) is not None, url
+        with patch("openjarvis._rust_bridge.RUST_AVAILABLE", False):
+            assert check_ssrf(url) is not None, url
+
+    def test_hostname_resolving_to_tailnet_ip_blocked(self):
+        with patch("openjarvis.security.ssrf.socket.getaddrinfo") as mock_dns:
+            mock_dns.return_value = [(2, 1, 6, "", ("100.64.0.1", 0))]
+            result = _check_ssrf_python("https://nas.example.com/x")
+        assert result is not None
+        assert "private IP: 100.64.0.1" in result
+
+    def test_hostname_resolving_to_tailnet_ipv6_blocked(self):
+        with patch("openjarvis.security.ssrf.socket.getaddrinfo") as mock_dns:
+            mock_dns.return_value = [(10, 1, 6, "", ("fd7a:115c:a1e0::1", 0, 0, 0))]
+            result = _check_ssrf_python("https://nas.example.com/x")
+        assert result is not None
+
+    def test_neighbouring_public_range_still_allowed(self):
+        with patch("openjarvis.security.ssrf.socket.getaddrinfo") as mock_dns:
+            mock_dns.return_value = [(2, 1, 6, "", ("100.128.0.1", 0))]
+            assert _check_ssrf_python("https://example.com/") is None
+
+
+__all__ = [
+    "TestCheckSsrf",
+    "TestCheckSsrfPythonFallback",
+    "TestIsPrivateIp",
+    "TestTailnetBlocked",
+]

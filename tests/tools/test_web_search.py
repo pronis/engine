@@ -486,6 +486,36 @@ class TestUrlFetching:
         assert "cannot be read" in content
 
 
+class TestFetchRedirectToTailnet:
+    """The real guard, not a stub: a public page that redirects to a tailnet
+    node must stop before the second request is sent."""
+
+    def test_redirect_to_tailnet_ip_is_never_requested(self, monkeypatch):
+        import socket
+
+        import httpx
+
+        monkeypatch.setattr("openjarvis._rust_bridge.RUST_AVAILABLE", False)
+        monkeypatch.setattr(
+            socket,
+            "getaddrinfo",
+            lambda *a, **k: [(2, 1, 6, "", ("93.184.216.34", 0))],
+        )
+        requests = []
+
+        def handler(transport, request):
+            requests.append(request)
+            return httpx.Response(
+                302, headers={"location": "http://100.64.0.1/secret"}
+            )
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handler)
+
+        with pytest.raises(ValueError, match="private IP: 100.64.0.1"):
+            WebSearchTool._fetch_url("https://public.example/start")
+        assert [str(r.url) for r in requests] == ["https://public.example/start"]
+
+
 class TestFetchRedirectSession:
     @pytest.fixture(autouse=True)
     def _guard(self, monkeypatch):
