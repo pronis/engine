@@ -13,7 +13,12 @@ import httpx
 
 from openjarvis.connectors._stubs import BaseConnector, Document, SyncStatus
 from openjarvis.connectors.google_auth import call_with_refresh
-from openjarvis.connectors.oauth import load_tokens, resolve_google_credentials
+from openjarvis.connectors.oauth import (
+    GOOGLE_TASKS_SCOPE,
+    google_connected,
+    load_tokens,
+    resolve_google_credentials,
+)
 from openjarvis.core.config import DEFAULT_CONFIG_DIR
 from openjarvis.core.registry import ConnectorRegistry
 
@@ -59,10 +64,7 @@ class GoogleTasksConnector(BaseConnector):
         File existence alone is not enough — the shared ``google.json``
         may contain only client_id/client_secret without OAuth tokens.
         """
-        tokens = load_tokens(str(self._credentials_path))
-        if tokens is None:
-            return False
-        return bool(tokens.get("access_token") or tokens.get("token"))
+        return google_connected(str(self._credentials_path), GOOGLE_TASKS_SCOPE)
 
     def disconnect(self) -> None:
         if self._credentials_path.exists():

@@ -27,12 +27,15 @@ from openjarvis.connectors.google_auth import (
 )
 from openjarvis.connectors.oauth import (
     GOOGLE_ALL_SCOPES,
+    GOOGLE_GMAIL_SCOPE,
     build_google_auth_url,
     delete_tokens,
+    google_connected,
     load_tokens,
     refresh_google_token,
     resolve_google_credentials,
     save_tokens,
+    scope_granted,
 )
 from openjarvis.core.config import DEFAULT_CONFIG_DIR
 from openjarvis.core.registry import ConnectorRegistry
@@ -46,7 +49,6 @@ logger = logging.getLogger(__name__)
 
 _GMAIL_API_BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 _GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
-_GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 # Gmail ids are hex; anything else never reaches a URL.
 _GMAIL_ID_RE = re.compile(r"[0-9a-f]{8,32}")
 _RECONNECT_MSG = (
@@ -460,10 +462,12 @@ class GmailConnector(BaseConnector):
         token), which made `jarvis connect gmail` short-circuit with
         "already connected" before any OAuth flow ran.
         """
-        tokens = load_tokens(self._credentials_path)
-        if tokens is None:
-            return False
-        return bool(tokens.get("access_token") or tokens.get("token"))
+        # A token granted only gmail.readonly (connected before gmail.modify
+        # was asked) still reads; drafts and moves say to reconnect.
+        return any(
+            google_connected(self._credentials_path, s)
+            for s in (GOOGLE_GMAIL_SCOPE, _GMAIL_SCOPE)
+        )
 
     def disconnect(self) -> None:
         """Delete the stored credentials file."""
@@ -681,8 +685,7 @@ class GmailConnector(BaseConnector):
         if not _GMAIL_ID_RE.fullmatch(target):
             raise GmailMoveRefused(f"Not a valid Gmail id: {target[:40]!r}.")
         tokens = load_tokens(self._credentials_path) or {}
-        granted = tokens.get("scope")
-        if granted and _GMAIL_MODIFY_SCOPE not in granted.split():
+        if not scope_granted(tokens, GOOGLE_GMAIL_SCOPE):
             raise GmailMoveRefused(_RECONNECT_MSG)
         try:
             labels = _call_with_refresh(
@@ -777,8 +780,7 @@ class GmailConnector(BaseConnector):
         if not subject and not reply_to_message_id:
             raise GmailDraftRefused("A new mail needs a subject.")
         tokens = load_tokens(self._credentials_path) or {}
-        granted = tokens.get("scope")
-        if granted and _GMAIL_MODIFY_SCOPE not in granted.split():
+        if not scope_granted(tokens, GOOGLE_GMAIL_SCOPE):
             raise GmailDraftRefused(_RECONNECT_DRAFT_MSG)
         try:
             thread_id = ""
