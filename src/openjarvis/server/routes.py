@@ -210,6 +210,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                     top_k=config.memory.context_top_k,
                     min_score=config.memory.context_min_score,
                     max_context_tokens=config.memory.context_max_tokens,
+                    in_turn=config.memory.context_in_turn,
                 )
                 enriched = inject_context(
                     query_text,
@@ -244,6 +245,11 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                             tool_call_id=getattr(msg, "tool_call_id", None),
                         )
                     )
+                # Marked out of band, so a caller cannot claim the mark; chat
+                # taint keys a conversation on its first user message, never this.
+                for msg, chat_msg in zip(enriched, new_msgs):
+                    if msg.role == Role.USER and msg.metadata.get("memory_context"):
+                        chat_msg._memory_context = True
                 request_body.messages = new_msgs
         except Exception:
             logging.getLogger("openjarvis.server").debug(

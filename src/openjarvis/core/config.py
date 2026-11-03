@@ -977,6 +977,10 @@ class StorageConfig:
     context_top_k: int = 5
     context_min_score: float = 0.0
     context_max_tokens: int = 2048
+    # Server chats: put retrieved context in a user message before the newest
+    # turn rather than the system prompt, so the prompt prefix a model server
+    # caches holds still from turn to turn (off = upstream).
+    context_in_turn: bool = False
     chunk_size: int = 512
     chunk_overlap: int = 64
 

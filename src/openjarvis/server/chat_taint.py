@@ -54,7 +54,12 @@ def conversation_taint(agent: Any, messages: Sequence[Any]) -> Iterator[None]:
     if executor is None or getattr(executor, "taint_tracking", False) is not True:
         yield
         return
-    turns = [m for m in messages if getattr(m, "role", "") != "system"]
+    turns = [
+        m
+        for m in messages
+        if getattr(m, "role", "") != "system"
+        and getattr(m, "_memory_context", False) is not True
+    ]
     first_user = next((m for m in turns if getattr(m, "role", "") == "user"), None)
     key = _key(getattr(first_user, "content", "") or "")
     # A single turn opens a conversation: it starts clean.
