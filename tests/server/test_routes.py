@@ -1380,6 +1380,84 @@ class TestIdentityPromptInjection:
         assert system_messages[0].content.count("You are OpenJarvis.") == 1
         assert "favorite color is blue" in system_messages[0].content
 
+    def test_context_in_turn_keeps_the_agent_system_prompt_still(self, monkeypatch):
+        from contextlib import nullcontext
+
+        from openjarvis.agents.simple import SimpleAgent
+        from openjarvis.memory.store import Fact
+        from openjarvis.prompt.builder import SystemPromptBuilder
+        from openjarvis.server import chat_taint
+
+        facts = [Fact(text="The user's favorite color is blue")]
+
+        class _MemoryService:
+            def list_facts(self):
+                return list(facts)
+
+        captured: list = []
+        engine = _make_capturing_engine(captured)
+        cfg = _identity_config()
+        cfg.agent.context_from_memory = True
+        cfg.memory.context_in_turn = True
+        agent = SimpleAgent(
+            engine,
+            "test-model",
+            prompt_builder=SystemPromptBuilder(
+                agent_template=cfg.agent.default_system_prompt,
+                memory_files_config=cfg.memory_files,
+                system_prompt_config=cfg.system_prompt,
+            ),
+        )
+        client = TestClient(
+            create_app(
+                engine,
+                "test-model",
+                agent=agent,
+                config=cfg,
+                memory_service=_MemoryService(),
+            )
+        )
+
+        marked: list = []
+
+        def _taint(agent, messages):
+            marked.append([m.content for m in messages if m._memory_context])
+            return nullcontext()
+
+        monkeypatch.setattr(chat_taint, "conversation_taint", _taint)
+
+        def ask(messages):
+            resp = client.post(
+                "/v1/chat/completions",
+                json={"model": "test-model", "messages": messages},
+            )
+            assert resp.status_code == 200
+            return engine.generate.call_args.args[0]
+
+        first = ask([{"role": "user", "content": "What is my color?"}])
+        facts.append(Fact(text="The user drinks tea"))
+        second = ask(
+            [
+                {"role": "user", "content": "What is my color?"},
+                {"role": "assistant", "content": "Blue."},
+                {"role": "user", "content": "And my drink?"},
+            ]
+        )
+
+        assert first[0].role == second[0].role == Role.SYSTEM
+        assert first[0].content == second[0].content
+        assert "favorite color" not in second[0].content
+        assert [m.role for m in second[1:]] == [
+            Role.USER,
+            Role.ASSISTANT,
+            Role.USER,
+            Role.USER,
+        ]
+        assert "drinks tea" in second[3].content
+        assert second[4].content == "And my drink?"
+        assert [len(m) for m in marked] == [1, 1]
+        assert "drinks tea" in marked[1][0]
+
     def test_direct_injects_soul_persona_when_present(self, tmp_path):
         """Regression: /v1/chat/completions previously injected only the bare
         ``default_system_prompt`` blurb via a hand-rolled lookup, bypassing

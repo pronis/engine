@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 # ---------------------------------------------------------------------------
 # Request models
@@ -19,6 +19,9 @@ class ChatMessage(BaseModel):
     name: Optional[str] = None
     tool_calls: Optional[List[Dict[str, Any]]] = None
     tool_call_id: Optional[str] = None
+    # Retrieved context the server placed in the turn (memory.context_in_turn);
+    # private, so no request body can set it.
+    _memory_context: bool = PrivateAttr(default=False)
 
 
 class ChatCompletionRequest(BaseModel):

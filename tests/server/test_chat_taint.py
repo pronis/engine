@@ -187,3 +187,22 @@ def test_stream_events_path_keeps_the_same_conversation_taint(rig) -> None:
     assert rig.remember.calls == []
     stream([("user", "something else")], ["remember"])
     assert rig.remember.calls == [{}]
+
+
+def test_f_context_placed_in_the_turn_keeps_the_conversation_key(rig) -> None:
+    def turn(pairs, context_at, tools):
+        rig.engine._run_script = tools
+        msgs = [ChatMessage(role=r, content=c) for r, c in pairs]
+        ctx = ChatMessage(role="user", content=f"retrieved context {len(pairs)}")
+        ctx._memory_context = True
+        msgs.insert(context_at, ctx)
+        _handle_agent(rig.agent, "m", ChatCompletionRequest(model="m", messages=msgs))
+
+    turn([("user", "read my mail")], 0, ["web_fetch"])
+    turn(
+        [("user", "read my mail"), ("assistant", "done"), ("user", "remember it")],
+        2,
+        ["remember"],
+    )
+    assert rig.remember.calls == []
+    assert _external(rig)

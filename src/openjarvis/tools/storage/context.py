@@ -23,6 +23,11 @@ class ContextConfig:
     top_k: int = 5
     min_score: float = 0.0
     max_context_tokens: int = 2048
+    # Place context in a user message just before the newest user turn instead
+    # of the system prompt, so the prompt prefix stays the same across turns
+    # and a server's prompt cache survives the retrieval changing. Only for
+    # callers whose messages already end with the current user turn.
+    in_turn: bool = False
 
 
 def _count_tokens(text: str) -> int:
@@ -115,8 +120,21 @@ def build_context_message(
 def _merge_context_message(
     messages: List[Message],
     context_message: Message,
+    *,
+    in_turn: bool = False,
 ) -> List[Message]:
-    """Return a copy with context folded into the existing system prompt."""
+    """Return a copy with context folded into the existing system prompt.
+
+    With *in_turn*, the context becomes a user message placed before the last
+    user message instead, and the system prompt is left as it was.
+    """
+    if in_turn:
+        last_user = max(
+            (i for i, message in enumerate(messages) if message.role == Role.USER),
+            default=len(messages),
+        )
+        turn_message = replace(context_message, role=Role.USER)
+        return [*messages[:last_user], turn_message, *messages[last_user:]]
     system_messages = [message for message in messages if message.role == Role.SYSTEM]
     if not system_messages:
         return [context_message, *messages]
@@ -234,7 +252,7 @@ def inject_context(
 
     # Build context message and prepend
     ctx_msg = build_context_message(truncated, selected_facts)
-    return _merge_context_message(messages, ctx_msg)
+    return _merge_context_message(messages, ctx_msg, in_turn=cfg.in_turn)
 
 
 __all__ = [

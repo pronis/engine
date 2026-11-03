@@ -498,3 +498,40 @@ def test_build_context_message_filters_untrusted_documents():
     # Defensive filtering protects direct callers that skip inject_context.
     msg = build_context_message([_doc("hostile", TRUST_UNTRUSTED)])
     assert "hostile" not in msg.content
+
+
+def test_in_turn_context_goes_before_the_last_user_message():
+    messages = [
+        Message(role=Role.SYSTEM, content="Persona."),
+        Message(role=Role.USER, content="first"),
+        Message(role=Role.ASSISTANT, content="reply"),
+        Message(role=Role.USER, content="second"),
+    ]
+    result = inject_context(
+        "second",
+        messages,
+        None,
+        config=ContextConfig(in_turn=True),
+        facts=[Fact(text="User likes jazz")],
+    )
+
+    assert [m.content for m in result[:3]] == ["Persona.", "first", "reply"]
+    assert result[3].role == Role.USER
+    assert "User likes jazz" in result[3].content
+    assert result[3].metadata["memory_context"] is True
+    assert result[4] is messages[3]
+
+
+def test_in_turn_context_with_no_user_message_goes_last():
+    messages = [Message(role=Role.SYSTEM, content="Persona.")]
+    result = inject_context(
+        "q",
+        messages,
+        None,
+        config=ContextConfig(in_turn=True),
+        facts=[Fact(text="User likes jazz")],
+    )
+
+    assert result[0] is messages[0]
+    assert result[1].role == Role.USER
+    assert "User likes jazz" in result[1].content
