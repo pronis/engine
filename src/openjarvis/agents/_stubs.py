@@ -514,6 +514,10 @@ class ToolUsingAgent(BaseAgent):
         executor = getattr(self, "_executor", None)
         if executor is not None:
             executor.begin_session([input])
+        # A loop is one run repeating itself; counts kept across requests would
+        # refuse an honest repeat, every call of a no-argument tool after the third.
+        if self._loop_guard is not None:
+            self._loop_guard.reset()
         super()._emit_turn_start(input)
 
     def _build_messages(

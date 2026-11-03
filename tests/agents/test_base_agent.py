@@ -437,6 +437,18 @@ class TestToolUsingAgent:
         events = [e for e in bus.history if e.event_type == EventType.AGENT_TURN_START]
         assert len(events) == 1
 
+    def test_each_run_starts_with_a_fresh_loop_guard(self):
+        # The server serves every chat with one agent instance, so a count kept
+        # across runs blocks the fourth honest call of a no-argument tool.
+        agent = _ConcreteToolAgent(MagicMock(), "m")
+        assert agent._loop_guard is not None
+        # The Rust and Python guards block at different counts; both within 10.
+        guard = agent._loop_guard
+        verdicts = [guard.check_call("status", "{}").blocked for _ in range(10)]
+        assert not verdicts[0] and verdicts[-1]
+        agent._emit_turn_start("are there updates?")
+        assert not agent._loop_guard.check_call("status", "{}").blocked
+
     def test_propagates_confirmation_settings_to_executor(self):
         engine = MagicMock()
         confirm = MagicMock(return_value=True)
