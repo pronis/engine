@@ -580,8 +580,18 @@ class OrchestratorAgent(ToolUsingAgent):
                     },
                 )
 
-        # Max turns exceeded
+        # Max turns exceeded: one last call with no tools, so the owner gets the
+        # best answer from what the tools returned instead of a bare notice.
+        if turn_stop.stopped():
+            return self._stopped_result(turns, all_tool_results)
         final_content = self._strip_think_tags(content) if content else ""
+        wrap_up = self._wrap_up_answer(messages)
+        if turn_stop.stopped():
+            return self._stopped_result(turns, all_tool_results)
+        if wrap_up is not None:
+            final_content, extra = wrap_up
+            total_prompt_tokens += extra.get("prompt_tokens", 0)
+            total_completion_tokens += extra.get("completion_tokens", 0)
         self._emit_turn_end(turns=turns, max_turns_exceeded=True)
         return AgentResult(
             content=final_content or "Maximum turns reached without a final answer.",
@@ -594,6 +604,33 @@ class OrchestratorAgent(ToolUsingAgent):
                 "total_tokens": total_prompt_tokens + total_completion_tokens,
             },
         )
+
+    def _wrap_up_answer(
+        self, messages: list[Message]
+    ) -> Optional[tuple[str, dict]]:
+        """Ask once, offering no tools, for the best answer so far.
+
+        Goes through ``_generate`` like every loop call, so the caps, the ledger
+        and the bus see it. Any failure returns None and the caller keeps the
+        bare notice.
+        """
+        ask = Message(
+            role=Role.USER,
+            content=(
+                "You are out of steps and cannot call any more tools. Answer the "
+                "request now from what the tools returned above. Say plainly what "
+                "you could not find or confirm. Do not ask to continue."
+            ),
+        )
+        try:
+            result = self._generate([*messages, ask])
+        except Exception:
+            logger.exception("Wrap-up call after max turns failed")
+            return None
+        text = self._strip_think_tags(result.get("content", "") or "")
+        if not text.strip() or result.get("tool_calls"):
+            return None
+        return text, result.get("usage", {})
 
 
 __all__ = ["OrchestratorAgent"]
