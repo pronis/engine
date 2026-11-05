@@ -49,6 +49,7 @@ class LiteLLMEngine(InferenceEngine):
     ) -> Dict[str, Any]:
         import litellm
 
+        kwargs.pop("think", None)  # providers refuse a word they lack
         call_kwargs: Dict[str, Any] = {
             "model": model,
             "messages": messages_to_dicts(messages),

@@ -1269,6 +1269,7 @@ class CloudEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        kwargs.pop("think", None)  # the OpenAI SDK raises on a word it lacks
         kw = dict(
             model=model,
             temperature=temperature,

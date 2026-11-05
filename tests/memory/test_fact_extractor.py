@@ -15,6 +15,7 @@ class FakeEngine:
 
     def generate(self, messages, *, model, temperature=0.7, max_tokens=1024, **kwargs):
         self.calls.append((messages, model, temperature, max_tokens))
+        self.kwargs = kwargs
         if self._raises is not None:
             raise self._raises
         return {"content": self._content}
@@ -103,3 +104,11 @@ def test_filters_non_fact_tokens():
     engine = FakeEngine('["none", "N/A", "Real fact"]')
     extractor = FactExtractor(engine, "m")
     assert extractor.extract("x", "y") == ["Real fact"]
+
+
+def test_asks_for_no_thinking():
+    # A thinking model spends 15 s more on a reply of bare JSON (measured: 20 s
+    # against 3 s), so extraction says no to it the way the other JSON lanes do.
+    engine = FakeEngine("[]")
+    FactExtractor(engine, "m").extract("hi", "hello")
+    assert engine.kwargs == {"think": False}
