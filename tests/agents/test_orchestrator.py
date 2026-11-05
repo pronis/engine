@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import contextvars
 import threading
 import time
 from unittest.mock import MagicMock
 
+import pytest
+
+from openjarvis.agents import turn_stop
 from openjarvis.agents._stubs import AgentContext
 from openjarvis.agents.orchestrator import OrchestratorAgent
 from openjarvis.core.events import EventBus, EventType
@@ -975,3 +979,157 @@ class TestOrchestratorGovernanceHook:
         assert calls == []
         assert result.tool_results[0].success is False
         assert "not an object" in result.tool_results[0].content
+
+
+class _SlowStub(BaseTool):
+    tool_id = "slow"
+
+    def __init__(self, during=lambda: None) -> None:
+        self.calls = 0
+        self.seen_turn = None
+        self._during = during
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="slow",
+            description="Runs and is stopped.",
+            parameters={"type": "object", "properties": {}},
+        )
+
+    def execute(self, **params) -> ToolResult:
+        self.calls += 1
+        self.seen_turn = turn_stop.TURN.get()
+        self._during()
+        return ToolResult(tool_name="slow", content="ran", success=True)
+
+
+def _tool_step(*names: str) -> dict:
+    return {
+        "content": "",
+        "usage": {},
+        "tool_calls": [
+            {"id": f"call_{i}", "name": name, "arguments": "{}"}
+            for i, name in enumerate(names)
+        ],
+    }
+
+
+class TestStoppedTurn:
+    """Stop is meant to stop everything the turn started, and the agent runs in a
+    worker thread a hang-up never reaches."""
+
+    def _run(self, agent) -> tuple:
+        ctx = contextvars.copy_context()
+        ctx.run(turn_stop.begin, "turn")
+        return ctx.run(agent.run, "Go.")
+
+    def test_no_model_call_after_a_stop(self):
+        ctx = contextvars.copy_context()
+        ctx.run(turn_stop.begin, "turn")
+        turn_stop.stop("turn")
+        engine = _make_engine_with_tool_call(final_content="Done.")
+        result = ctx.run(
+            OrchestratorAgent(engine, "test-model", tools=[_CalculatorStub()]).run,
+            "Go.",
+        )
+        assert result.metadata["stopped"] is True
+        assert result.content == ""
+        assert engine.generate.call_count == 0
+
+    def test_a_tool_the_stopped_model_asked_for_never_runs(self):
+        tool = _SlowStub()
+        engine = MagicMock()
+        engine.engine_id = "mock"
+
+        def generate(*args, **kwargs):
+            turn_stop.stop("turn")
+            return _tool_step("slow")
+
+        engine.generate.side_effect = generate
+        result = self._run(OrchestratorAgent(engine, "test-model", tools=[tool]))
+        assert tool.calls == 0
+        assert result.metadata["stopped"] is True
+
+    def test_the_rest_of_a_round_is_dropped(self):
+        tool = _SlowStub(during=lambda: turn_stop.stop("turn"))
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.return_value = _tool_step("slow", "slow")
+        result = self._run(
+            OrchestratorAgent(engine, "test-model", tools=[tool], parallel_tools=False)
+        )
+        assert tool.calls == 1
+        assert result.metadata["stopped"] is True
+        assert engine.generate.call_count == 1
+
+    def test_a_stopped_round_of_ending_tools_is_not_the_reply(self):
+        tool = _BackgroundStub()
+        real = tool.execute
+
+        def execute(**params):
+            turn_stop.stop("turn")
+            return real(**params)
+
+        tool.execute = execute
+        engine = _make_engine_with_tool_call(tool_name="background", arguments="{}")
+        result = self._run(OrchestratorAgent(engine, "test-model", tools=[tool]))
+        assert result.content == ""
+        assert result.metadata["stopped"] is True
+
+    def test_a_call_cut_by_the_stop_is_not_a_failure(self):
+        engine = MagicMock()
+        engine.engine_id = "mock"
+
+        def generate(*args, **kwargs):
+            turn_stop.stop("turn")
+            raise RuntimeError("499 stopped")
+
+        engine.generate.side_effect = generate
+        result = self._run(OrchestratorAgent(engine, "test-model"))
+        assert result.metadata["stopped"] is True
+
+    def test_another_failure_still_raises(self):
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.side_effect = RuntimeError("down")
+        with pytest.raises(RuntimeError):
+            self._run(OrchestratorAgent(engine, "test-model"))
+
+    def test_tools_in_a_parallel_round_see_the_turn(self):
+        tool = _SlowStub()
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        engine.generate.side_effect = [
+            _tool_step("slow", "slow"),
+            {"content": "Done.", "usage": {}},
+        ]
+        self._run(OrchestratorAgent(engine, "test-model", tools=[tool]))
+        assert tool.calls == 2
+        assert tool.seen_turn is not None
+
+
+def test_a_cut_registered_after_the_stop_runs_at_once():
+    cuts = []
+
+    def after() -> None:
+        turn_stop.begin("late")
+        turn_stop.stop("late")
+        turn_stop.on_stop(lambda: cuts.append("cut"))
+
+    contextvars.copy_context().run(after)
+    assert cuts == ["cut"]
+
+
+def test_stop_cuts_what_the_turn_registered_once():
+    cuts = []
+
+    def before() -> None:
+        turn_stop.begin("early")
+        turn_stop.on_stop(lambda: cuts.append("cut"))
+
+    contextvars.copy_context().run(before)
+    assert turn_stop.stop("early") is True
+    assert turn_stop.stop("early") is True
+    assert cuts == ["cut"]
+    assert turn_stop.stop("unknown") is False
