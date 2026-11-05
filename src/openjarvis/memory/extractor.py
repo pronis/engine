@@ -73,6 +73,7 @@ class FactExtractor:
                 model=self._model,
                 temperature=self._temperature,
                 max_tokens=self._max_tokens,
+                think=False,
             )
         except BrokenPipeError:
             # The classic failure mode: the model call's transport died.

@@ -88,6 +88,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        think = kwargs.pop("think", None)
         payload: Dict[str, Any] = {
             "model": self._resolve_model_id(model),
             "messages": messages_to_dicts(messages),
@@ -96,6 +97,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             "stream": False,
             **kwargs,
         }
+        if think is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": think}
         # Default to tool_choice=auto when tools are provided
         if "tools" in payload and "tool_choice" not in payload:
             payload["tool_choice"] = "auto"

@@ -69,6 +69,7 @@ class NIMEngine(InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
+        kwargs.pop("think", None)  # an Ollama and template word, not NIM's
         payload: Dict[str, Any] = {
             "model": model,
             "messages": messages_to_dicts(messages),
