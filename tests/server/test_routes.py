@@ -248,6 +248,57 @@ class TestMemoryServiceWiring:
         chat("owner-secret", "my bike is teal")
         assert [user for user, _ in spy.submissions] == ["my bike is teal"]
 
+    def test_a_stopped_turn_feeds_no_memory(self):
+        from openjarvis.agents import turn_stop
+
+        engine = _make_engine(content="reply")
+        engine.generate.side_effect = lambda *a, **k: (
+            turn_stop.stop("t1"),
+            {"content": "reply", "usage": {}},
+        )[1]
+        spy = _SpyMemoryService()
+        app = create_app(
+            engine, "test-model", memory_service=spy, config=_test_config()
+        )
+        resp = TestClient(app).post(
+            "/v1/chat/completions",
+            headers={turn_stop.HEADER: "t1"},
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "stopped question"}],
+            },
+        )
+        assert resp.status_code == 200
+        assert spy.submissions == []
+
+    def test_only_memory_writers_may_stop_a_turn(self):
+        import contextvars
+
+        from openjarvis.agents import turn_stop
+
+        turn = contextvars.copy_context()
+        turn.run(turn_stop.begin, "t2")
+        config = _test_config()
+        config.security.memory_write_principals = ["surface"]
+        app = create_app(
+            _make_engine(),
+            "test-model",
+            config=config,
+            tokens={"surface": "owner-secret", "evals": "test-secret"},
+        )
+        client = TestClient(app)
+
+        def stop(headers: dict) -> object:
+            return client.post("/v1/chat/stop", headers=headers, json={"turn": "t2"})
+
+        assert stop({}).status_code == 401
+        evals = stop({"Authorization": "Bearer test-secret"})
+        assert evals.status_code == 403
+        assert turn.run(turn_stop.stopped) is False
+        owner = stop({"Authorization": "Bearer owner-secret"})
+        assert owner.json() == {"stopped": True}
+        assert turn.run(turn_stop.stopped) is True
+
     def test_no_memory_service_is_noop(self):
         engine = _make_engine()
         app = create_app(
