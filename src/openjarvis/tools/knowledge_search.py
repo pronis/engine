@@ -139,6 +139,13 @@ class KnowledgeSearchTool(BaseTool):
             filters[name] = value.strip() or None if value else None
 
         source = filters["source"]
+        if source and self._store is not None:
+            # Models shorten names ("docs" or "hai-os" for "hai-os-docs"); whole
+            # words of exactly one source are that source.
+            known = self._store.distinct_sources()
+            guesses = [k for k in known if f"-{source}-" in f"-{k}-"]
+            if source not in known and len(guesses) == 1:
+                source = guesses[0]
         doc_type = filters["doc_type"]
         author = filters["author"]
         since = filters["since"]
