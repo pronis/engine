@@ -14,6 +14,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from openjarvis.agents import turn_stop
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
 from openjarvis.server.model_capabilities import is_embed_only_model
@@ -156,6 +157,16 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
     return [combined_system, *non_system_messages]
 
 
+@router.post("/v1/chat/stop")
+async def chat_stop(request_body: dict, request: Request):
+    """Stop a running turn; only a principal that writes memory holds a real turn."""
+    security = getattr(getattr(request.app.state, "config", None), "security", None)
+    writers = getattr(security, "memory_write_principals", None)
+    if writers and getattr(request.state, "principal", None) not in writers:
+        raise HTTPException(status_code=403, detail="not yours to stop")
+    return {"stopped": turn_stop.stop(str(request_body.get("turn", "")))}
+
+
 @router.post("/v1/chat/completions")
 async def chat_completions(request_body: ChatCompletionRequest, request: Request):
     """Handle chat completion requests (streaming and non-streaming)."""
@@ -177,6 +188,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         from openjarvis.memory.service import MEMORY_WRITES
 
         MEMORY_WRITES.set(getattr(request.state, "principal", None) in writers)
+    turn_id = request.headers.get(turn_stop.HEADER)
+    if turn_id:
+        turn_stop.begin(turn_id)
 
     # Inject memory context into messages before dispatching
     memory_backend = getattr(request.app.state, "memory_backend", None)
@@ -627,7 +641,7 @@ def _record_completed_exchange(
         return
     from openjarvis.memory.service import MEMORY_WRITES
 
-    if not MEMORY_WRITES.get():
+    if not MEMORY_WRITES.get() or turn_stop.stopped():
         return
     try:
         if bus is not None:

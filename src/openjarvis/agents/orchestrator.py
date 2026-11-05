@@ -13,11 +13,13 @@ Supports two modes:
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import json
 import logging
 import re
 from typing import Any, Callable, List, Optional
 
+from openjarvis.agents import turn_stop
 from openjarvis.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
 from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
@@ -89,6 +91,17 @@ class OrchestratorAgent(ToolUsingAgent):
         self._system_prompt = system_prompt
         self._parallel_tools = parallel_tools
         self._before_tool_call = before_tool_call
+
+    def _stopped_result(
+        self, turns: int, tool_results: list[ToolResult]
+    ) -> AgentResult:
+        self._emit_turn_end(turns=turns, stopped=True)
+        return AgentResult(
+            content="",
+            tool_results=tool_results,
+            turns=turns,
+            metadata={"stopped": True},
+        )
 
     def run(
         self,
@@ -169,6 +182,8 @@ class OrchestratorAgent(ToolUsingAgent):
         turns = 0
 
         for _turn in range(self._max_turns):
+            if turn_stop.stopped():
+                return self._stopped_result(turns, all_tool_results)
             turns += 1
 
             if self._loop_guard:
@@ -363,6 +378,8 @@ class OrchestratorAgent(ToolUsingAgent):
         total_completion_tokens = 0
 
         for _turn in range(self._max_turns):
+            if turn_stop.stopped():
+                return self._stopped_result(turns, all_tool_results)
             turns += 1
 
             if self._loop_guard:
@@ -378,7 +395,14 @@ class OrchestratorAgent(ToolUsingAgent):
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
 
-            result = self._generate(messages, **gen_kwargs)
+            try:
+                result = self._generate(messages, **gen_kwargs)
+            except Exception:
+                if turn_stop.stopped():
+                    return self._stopped_result(turns, all_tool_results)
+                raise
+            if turn_stop.stopped():
+                return self._stopped_result(turns, all_tool_results)
 
             # Accumulate token usage
             usage = result.get("usage", {})
@@ -455,8 +479,13 @@ class OrchestratorAgent(ToolUsingAgent):
                     with concurrent.futures.ThreadPoolExecutor(
                         max_workers=len(approved_calls),
                     ) as pool:
+                        # A pool thread starts with an empty context: without a
+                        # copy each, a tool loses the turn and MEMORY_WRITES.
                         futures = {
-                            pool.submit(_exec_tool, tc): tc for tc in approved_calls
+                            pool.submit(
+                                contextvars.copy_context().run, _exec_tool, tc
+                            ): tc
+                            for tc in approved_calls
                         }
                         for future in concurrent.futures.as_completed(futures):
                             tc_orig = futures[future]
@@ -477,6 +506,8 @@ class OrchestratorAgent(ToolUsingAgent):
             else:
                 # Sequential execution
                 for tc in tool_calls:
+                    if turn_stop.stopped():
+                        break
                     # Governance hook check before execution
                     denial = self._check_tool_allowed(tc)
                     if denial is not None:
@@ -526,6 +557,9 @@ class OrchestratorAgent(ToolUsingAgent):
                             name=tc.name,
                         )
                     )
+
+            if turn_stop.stopped():
+                return self._stopped_result(turns, all_tool_results)
 
             # A tool that only starts background work (research) has nothing more
             # for the model to say; given another turn, a small model narrated
