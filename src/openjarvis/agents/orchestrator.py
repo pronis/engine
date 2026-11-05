@@ -617,9 +617,9 @@ class OrchestratorAgent(ToolUsingAgent):
         ask = Message(
             role=Role.USER,
             content=(
-                "You are out of steps and cannot call any more tools. Answer the "
-                "request now from what the tools returned above. Say plainly what "
-                "you could not find or confirm. Do not ask to continue."
+                "No more tools are available. Answer the request now with the "
+                "facts the tools returned above. If something is missing, name "
+                "it after the answer."
             ),
         )
         try:
