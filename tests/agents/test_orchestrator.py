@@ -1133,3 +1133,95 @@ def test_stop_cuts_what_the_turn_registered_once():
     assert turn_stop.stop("early") is True
     assert cuts == ["cut"]
     assert turn_stop.stop("unknown") is False
+
+
+class _LoopingEngine:
+    """Asks for a tool on every call that offers tools; answers when none offered."""
+
+    engine_id = "mock"
+
+    def __init__(self, wrap_up=None, fail_wrap_up=False):
+        self.calls: list[dict] = []
+        self._wrap_up = wrap_up
+        self._fail = fail_wrap_up
+
+    def generate(self, messages, **kw):
+        self.calls.append({"messages": list(messages), "tools": kw.get("tools")})
+        if not kw.get("tools"):
+            if self._fail:
+                raise RuntimeError("engine down")
+            return {
+                "content": self._wrap_up,
+                "usage": {"prompt_tokens": 7, "completion_tokens": 2},
+                "finish_reason": "stop",
+            }
+        return {
+            "content": "",
+            "tool_calls": [
+                {"id": "c", "name": "calculator", "arguments": '{"expression":"1"}'}
+            ],
+            "usage": {"prompt_tokens": 5, "completion_tokens": 3},
+            "finish_reason": "tool_calls",
+        }
+
+
+class TestMaxTurnsStillAnswers:
+    def _agent(self, engine):
+        return OrchestratorAgent(
+            engine, "m", tools=[_CalculatorStub()], max_turns=2
+        )
+
+    def test_last_call_offers_no_tools_and_its_text_is_the_answer(self):
+        engine = _LoopingEngine(wrap_up="Nothing found for today; one event at 9.")
+        result = self._agent(engine).run("planning today?")
+        assert result.content == "Nothing found for today; one event at 9."
+        assert result.metadata["max_turns_exceeded"] is True
+        assert result.turns == 2
+        assert len(engine.calls) == 3
+        assert not engine.calls[-1]["tools"]
+        assert result.metadata["completion_tokens"] == 3 + 3 + 2
+        # the tool results reach the wrap-up call
+        assert any(m.role == Role.TOOL for m in engine.calls[-1]["messages"])
+
+    def test_failed_wrap_up_keeps_the_bare_notice(self):
+        engine = _LoopingEngine(fail_wrap_up=True)
+        result = self._agent(engine).run("x")
+        assert result.content == "Maximum turns reached without a final answer."
+        assert result.metadata["max_turns_exceeded"] is True
+
+    def test_a_stop_during_the_wrap_up_discards_its_answer(self):
+        engine = _LoopingEngine(wrap_up="late answer")
+        agent = self._agent(engine)
+        ctx = contextvars.copy_context()
+        ctx.run(turn_stop.begin, "turn")
+        orig = engine.generate
+
+        def stop_in_wrap_up(messages, **kw):
+            out = orig(messages, **kw)
+            if not kw.get("tools"):
+                turn_stop.stop("turn")
+            return out
+
+        engine.generate = stop_in_wrap_up
+        result = ctx.run(agent.run, "x")
+        assert result.metadata["stopped"] is True
+        assert result.content == ""
+
+
+def test_chat_request_reaches_the_model_with_todays_date(monkeypatch):
+    """Real path: builder -> BaseAgent._build_messages -> engine.generate."""
+    from datetime import datetime, timezone
+
+    from openjarvis.prompt import builder as mod
+
+    monkeypatch.setattr(
+        mod, "_now", lambda: datetime(2026, 11, 5, 8, 0, tzinfo=timezone.utc)
+    )
+    engine = _make_engine_no_tools("ok")
+    agent = OrchestratorAgent(
+        engine, "m", prompt_builder=mod.SystemPromptBuilder(agent_template="Hi.")
+    )
+    agent.run("what is my planning today?")
+    system = engine.generate.call_args[0][0][0]
+    assert system.role == Role.SYSTEM
+    assert "Today is Thursday 2026-11-05" in system.text

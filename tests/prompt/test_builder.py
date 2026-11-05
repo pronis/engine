@@ -180,6 +180,7 @@ def test_sections_expose_prompt_metadata(memory_dir: Path):
         "user",
         "session_context",
         "previous_state",
+        "today",
     ]
     assert sections[1].source == str(memory_dir / "SOUL.md")
     assert sections[1].cache_segment == "frozen_prefix"
@@ -221,3 +222,26 @@ def test_missing_files_handled(tmp_path: Path):
     )
     prompt = builder.build()
     assert "Jarvis" in prompt
+
+
+def test_prompt_names_today_read_at_each_build(monkeypatch):
+    """A builder lives as long as the gateway: the date is read per build."""
+    from datetime import datetime, timedelta, timezone
+
+    from openjarvis.prompt import builder as mod
+
+    tz = timezone(timedelta(hours=1), "CET")
+    day = {"now": datetime(2026, 11, 5, 9, 30, tzinfo=tz)}
+    monkeypatch.setattr(mod, "_now", lambda: day["now"])
+    b = mod.SystemPromptBuilder(agent_template="You are Jarvis.")
+
+    first = b.build()
+    assert "Today is Thursday 2026-11-05 (timezone CET, UTC+01:00)." in first
+    day["now"] = datetime(2026, 11, 6, 23, 59, tzinfo=tz)
+    second = b.build()
+    assert "Today is Friday 2026-11-06" in second
+    assert "2026-11-05" not in second
+    # Same prefix before the date line, so a prefix cache survives the day change.
+    assert first.split("Today is")[0] == second.split("Today is")[0]
+    # No clock time in the line.
+    assert "09:30" not in first and "23:59" not in second

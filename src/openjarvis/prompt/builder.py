@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import List, Literal, Optional, Tuple
 
@@ -18,6 +19,23 @@ class PromptSection:
     content: str
     source: str
     cache_segment: PromptCacheSegment
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def today_line() -> str:
+    """One line naming today, read at call time: a gateway lives for days.
+
+    No time of day, so the prompt only changes once a day.
+    """
+    now = _now()
+    offset = now.strftime("%z")
+    return (
+        f"Today is {now:%A} {now:%Y-%m-%d} "
+        f"(timezone {now.tzname()}, UTC{offset[:3]}:{offset[3:]})."
+    )
 
 
 class SystemPromptBuilder:
@@ -79,6 +97,8 @@ class SystemPromptBuilder:
             parts.append(f"\n\n## Session Context\n\n{self._session_context}")
         if self._previous_state:
             parts.append(f"\n\n## Previous State\n\n{self._previous_state}")
+        # Last, after the cached prefix, so a new day costs one short tail.
+        parts.append(f"\n\n{today_line()}")
         return "".join(parts)
 
     def sections(self) -> list[PromptSection]:
@@ -102,6 +122,14 @@ class SystemPromptBuilder:
                     cache_segment="dynamic_suffix",
                 )
             )
+        sections.append(
+            PromptSection(
+                name="today",
+                content=today_line(),
+                source="clock",
+                cache_segment="dynamic_suffix",
+            )
+        )
         return sections
 
     def _get_frozen_sections(self) -> list[PromptSection]:
