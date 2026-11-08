@@ -430,6 +430,54 @@ fn spawn_owned_child(cmd: &mut tokio::process::Command) -> std::io::Result<tokio
     cmd.spawn()
 }
 
+/// Windows: `child` and every process it starts die when the app does, however
+/// it ends (quit, crash, an installer closing it). Killing `uv.exe` alone left
+/// its grandchild `jarvis serve` on the port, and the next start attached to
+/// that old engine (staff feedback 2026-11-08). One job for the app's lifetime;
+/// its handle is never closed, so Windows closes it, and kills the tree, on exit.
+/// shortcut: assigned just after spawn, so a process uv started in that instant
+/// would escape; uv resolves the environment first. Spawn suspended if seen.
+#[cfg(windows)]
+fn kill_with_app(child: &tokio::process::Child) {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    };
+    static JOB: OnceLock<usize> = OnceLock::new();
+    let job = *JOB.get_or_init(|| unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return 0;
+        }
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let set = SetInformationJobObject(
+            job,
+            JobObjectExtendedLimitInformation,
+            &info as *const _ as *const std::ffi::c_void,
+            std::mem::size_of_val(&info) as u32,
+        );
+        if set == 0 {
+            return 0;
+        }
+        job as usize
+    });
+    let assigned = match child.raw_handle() {
+        Some(handle) if job != 0 => unsafe {
+            AssignProcessToJobObject(job as _, handle as _) != 0
+        },
+        _ => false,
+    };
+    if !assigned {
+        eprintln!(
+            "Warning: the engine is not tied to the app ({}); it may outlive it",
+            std::io::Error::last_os_error()
+        );
+    }
+}
+
 /// Rolling buffer holding the most recent ~16 KB of jarvis stderr.
 ///
 /// Populated by a background drainer task spawned at boot so the pipe
@@ -1801,6 +1849,8 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 
     match jarvis_child {
         Ok(mut child) => {
+            #[cfg(windows)]
+            kill_with_app(&child);
             // Start draining stderr immediately. If we wait until the
             // health check returns we risk filling the 4 KB Windows pipe
             // buffer during startup logging and hanging the child before
