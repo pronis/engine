@@ -60,6 +60,11 @@ export function agentNoticesHidden(guestMode: boolean | null, showAdvanced: bool
   return guestMode === true && !showAdvanced;
 }
 
+/** A guest build has no TTS backend unless the owner lends one; the controls follow the health answer. */
+export function speechControlsShown(guestMode: boolean | null, ttsAvailable: boolean | null): boolean {
+  return guestMode !== true || ttsAvailable === true;
+}
+
 export function hiddenInGuestMode<T extends { id: string }>(
   items: readonly T[],
   guestMode: boolean | null,

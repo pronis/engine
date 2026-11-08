@@ -12,6 +12,7 @@ vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.f
 import {
   GUEST_HIDDEN_PAGES,
   agentNoticesHidden,
+  speechControlsShown,
   sourceNoticesReady,
   GUEST_HIDDEN_SOURCES,
   getGuestMode,
@@ -97,6 +98,15 @@ describe('notices on a fresh guest install', () => {
     expect(agentNoticesHidden(true, true)).toBe(false);
     expect(agentNoticesHidden(false, false)).toBe(false);
     expect(agentNoticesHidden(null, false)).toBe(false);
+  });
+});
+
+describe('settings controls a guest install cannot use', () => {
+  it('shows the speech rows to a guest only once the TTS backend answers available', () => {
+    expect(speechControlsShown(true, null)).toBe(false);
+    expect(speechControlsShown(true, false)).toBe(false);
+    expect(speechControlsShown(true, true)).toBe(true);
+    for (const g of [false, null]) for (const a of [null, false, true]) expect(speechControlsShown(g, a)).toBe(true);
   });
 });
 
