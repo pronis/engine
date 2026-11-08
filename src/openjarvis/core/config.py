@@ -1855,6 +1855,10 @@ class SpeechConfig:
     tts_backend: str = "kokoro"  # "kokoro", "openai_tts", "cartesia"
     voice_id: str = "bm_george"
     voice_speed: float = 1.0
+    # Base URL (ending in /v1) of an OpenAI-compatible speech server, used by the
+    # "openai" STT and "openai_tts" TTS backends; it needs no API key. Empty =
+    # OpenAI's own API.
+    api_base: str = ""
 
 
 @dataclass(slots=True)

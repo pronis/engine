@@ -102,3 +102,36 @@ def test_explicit_unhealthy_backend_is_unavailable() -> None:
         return_value=backend,
     ):
         assert get_speech_backend(config) is None
+
+
+def test_api_base_reaches_both_openai_backends(monkeypatch):
+    """A lent speech server needs no key: ``speech.api_base`` is the carrier."""
+    import openjarvis.speech  # noqa: F401
+    from openjarvis.core.registry import SpeechRegistry, TTSRegistry
+    from openjarvis.speech._discovery import get_speech_backend
+    from openjarvis.speech._tts_discovery import get_tts_backend
+    from openjarvis.speech.openai_tts import OpenAITTSBackend
+    from openjarvis.speech.openai_whisper import OpenAIWhisperBackend
+
+    # Other tests clear the registries; register the two under test.
+    SpeechRegistry.register_value("openai", OpenAIWhisperBackend)
+    TTSRegistry.register_value("openai_tts", OpenAITTSBackend)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    base = "https://door.example.invalid:18710/v1"
+    config = JarvisConfig()
+    config.speech.backend = "openai"
+    config.speech.api_base = base
+
+    stt = get_speech_backend(config)
+    assert stt is not None and stt.backend_id == "openai"
+
+    tts = get_tts_backend("openai_tts", api_base=base)
+    assert tts is not None and tts.backend_id == "openai_tts"
+
+
+def test_api_base_loads_from_toml(tmp_path):
+    from openjarvis.core.config import load_config
+
+    path = tmp_path / "config.toml"
+    path.write_text('[speech]\napi_base = "https://door.example.invalid/v1"\n')
+    assert load_config(path).speech.api_base == "https://door.example.invalid/v1"

@@ -3456,20 +3456,57 @@ fn guest_inference_config(profile: &GuestProfile) -> InferenceConfig {
     }
 }
 
+/// Whether the saved source still points at the build's door.
+fn on_guest_door(cfg: &InferenceConfig, profile: &GuestProfile) -> bool {
+    cfg.kind == SourceKind::Custom
+        && cfg.host.as_deref().map(normalize_host).as_deref() == Some(profile.door.as_str())
+}
+
 /// The saved source moved onto the build's model, when it is still the build's
 /// door with another model: a newer installer for the same door changes what an
 /// existing install runs (the seed only runs on a first start). A source the
 /// user moved elsewhere is left alone.
 fn guest_model_update(cfg: &InferenceConfig, profile: &GuestProfile) -> Option<InferenceConfig> {
-    let on_door = cfg.kind == SourceKind::Custom
-        && cfg.host.as_deref().map(normalize_host).as_deref() == Some(profile.door.as_str());
-    if !on_door || cfg.model.as_deref() == Some(profile.model.as_str()) {
+    if !on_guest_door(cfg, profile) || cfg.model.as_deref() == Some(profile.model.as_str()) {
         return None;
     }
     Some(InferenceConfig {
         model: Some(profile.model.clone()),
         ..cfg.clone()
     })
+}
+
+/// Speech through the door's `/v1/audio/speech` and `/v1/audio/transcriptions`,
+/// so no speech model is downloaded on the laptop; the door picks its own
+/// voice. The backends are written only when absent, so a user's own pick
+/// stands; `api_base` follows the build's door.
+fn guest_speech_config(existing: &str, profile: &GuestProfile) -> Result<String, String> {
+    let out = upsert_toml_value(existing, &["speech", "backend"], "openai".into(), false)?;
+    let out = upsert_toml_value(&out, &["speech", "tts_backend"], "openai_tts".into(), false)?;
+    let out = upsert_toml_value(&out, &["speech", "voice_id"], "".into(), false)?;
+    let base = format!("{}/v1", profile.door);
+    upsert_toml_value(&out, &["speech", "api_base"], base.as_str().into(), true)
+}
+
+/// An install that still runs on the build's door gets the speech keys on every
+/// launch, like its model; a source the user moved elsewhere is left alone.
+fn ensure_guest_speech_at(
+    config_toml: &std::path::Path,
+    profile: &GuestProfile,
+    cfg: &InferenceConfig,
+) -> Result<(), String> {
+    if !on_guest_door(cfg, profile) {
+        return Ok(());
+    }
+    let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
+    let updated = guest_speech_config(&existing, profile)?;
+    if updated == existing {
+        return Ok(());
+    }
+    if let Some(parent) = config_toml.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(config_toml, updated).map_err(|e| format!("Failed to write config.toml: {}", e))
 }
 
 /// Add the guest tool tables to a config.toml string. Each key is written
@@ -3526,6 +3563,7 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     // base/float16 default is for a GPU.
     let out = upsert_toml_value(&out, &["speech", "model"], "small".into(), false)?;
     let out = upsert_toml_value(&out, &["speech", "compute_type"], "int8".into(), false)?;
+    let out = guest_speech_config(&out, profile)?;
     guest_security_config(&out)
 }
 
@@ -4143,9 +4181,13 @@ pub fn run() {
             .map_err(|e| eprintln!("Warning: could not set up the guest profile: {e}"))
             .ok()
     });
-    if build_guest_profile().is_some() {
+    if let Some(profile) = build_guest_profile() {
         let _ = ensure_guest_security_at(&config_toml_path())
             .map_err(|e| eprintln!("Warning: could not enable the staff safety checks: {e}"));
+        if let Some(cfg) = &configured_at_launch {
+            let _ = ensure_guest_speech_at(&config_toml_path(), &profile, cfg)
+                .map_err(|e| eprintln!("Warning: could not lend the door's speech: {e}"));
+        }
     }
     let initial_status = configured_at_launch
         .as_ref()
@@ -5518,6 +5560,37 @@ mod tests {
         let mut slashed = old.clone();
         slashed.host = Some(format!("{DOOR}/v1/"));
         assert!(super::guest_model_update(&slashed, &profile()).is_some(), "same door, other spelling");
+    }
+
+    #[test]
+    fn an_install_on_the_door_gets_the_door_speech() {
+        let dir = std::env::temp_dir().join(format!("ej-speech-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml = dir.join("config.toml");
+        std::fs::write(&toml, "[speech]\nmodel = \"small\"\n").unwrap();
+
+        let on_door = super::guest_inference_config(&profile());
+        super::ensure_guest_speech_at(&toml, &profile(), &on_door).unwrap();
+        let text = std::fs::read_to_string(&toml).unwrap();
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        assert_eq!(doc["speech"]["backend"].as_str(), Some("openai"));
+        assert_eq!(doc["speech"]["tts_backend"].as_str(), Some("openai_tts"));
+        assert_eq!(doc["speech"]["api_base"].as_str(), Some(&*format!("{DOOR}/v1")));
+        assert_eq!(doc["speech"]["voice_id"].as_str(), Some(""));
+        assert_eq!(doc["speech"]["model"].as_str(), Some("small"), "existing keys stay");
+
+        // A fresh seed carries the same keys.
+        let seeded = super::guest_tools_config("", &profile()).unwrap();
+        assert!(seeded.contains("tts_backend = \"openai_tts\""));
+
+        // A source the user moved elsewhere keeps its speech.
+        let mut elsewhere = on_door.clone();
+        elsewhere.host = Some("http://localhost:1234".into());
+        std::fs::write(&toml, "").unwrap();
+        super::ensure_guest_speech_at(&toml, &profile(), &elsewhere).unwrap();
+        assert_eq!(std::fs::read_to_string(&toml).unwrap(), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

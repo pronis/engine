@@ -37,11 +37,13 @@ def get_tts_backend(
     preferred: str = "",
     *,
     attempted: Optional[set[str]] = None,
+    api_base: str = "",
 ) -> Optional[Any]:
     """Return the first healthy TTS backend, preferring *preferred*.
 
     ``attempted`` lets a caller carry state across calls so a backend that
-    already failed is not retried; it is mutated in place.
+    already failed is not retried; it is mutated in place. ``api_base`` is
+    ``speech.api_base``, which only ``openai_tts`` takes.
     """
     # Import triggers built-in backend registration only when voice output is
     # actually requested.
@@ -57,7 +59,12 @@ def get_tts_backend(
         if not TTSRegistry.contains(key):
             continue
         try:
-            candidate = TTSRegistry.get(key)()
+            backend_cls = TTSRegistry.get(key)
+            candidate = (
+                backend_cls(base_url=api_base)
+                if key == "openai_tts" and api_base
+                else backend_cls()
+            )
             if candidate.health():
                 return candidate
         except Exception:

@@ -314,7 +314,7 @@ def test_tts_health_retries_after_unavailable(mock_tts_backend):
 async def test_concurrent_tts_health_requests_share_resolution(mock_tts_backend):
     app = _unresolved_tts_app()
 
-    def discover(_preferred):
+    def discover(_preferred, **_kw):
         time.sleep(0.05)
         return mock_tts_backend
 
@@ -329,7 +329,7 @@ async def test_concurrent_tts_health_requests_share_resolution(mock_tts_backend)
             )
 
     assert all(response.json()["available"] is True for response in responses)
-    mock_discover.assert_called_once_with("kokoro")
+    mock_discover.assert_called_once_with("kokoro", api_base="")
 
 
 @pytest.mark.asyncio
@@ -337,7 +337,7 @@ async def test_concurrent_unavailable_probes_share_attempt_then_retry(mock_tts_b
     app = _unresolved_tts_app()
     attempts = 0
 
-    def discover(_preferred):
+    def discover(_preferred, **_kw):
         nonlocal attempts
         attempts += 1
         time.sleep(0.05)
@@ -456,3 +456,20 @@ def test_a_failed_retry_waits_before_the_next(monkeypatch):
 
     assert len(calls) == 1
     assert response.status_code == 503
+
+
+def test_tts_health_available_on_a_lent_speech_server(monkeypatch):
+    from openjarvis.core.registry import TTSRegistry
+    from openjarvis.speech.openai_tts import OpenAITTSBackend
+
+    # Other tests clear the registries; register the backend under test.
+    TTSRegistry.register_value("openai_tts", OpenAITTSBackend)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    app = _unresolved_tts_app()
+    app.state.config.speech.tts_backend = "openai_tts"
+    app.state.config.speech.api_base = "https://door.example.invalid:18710/v1"
+
+    response = TestClient(app).get("/v1/speech/tts/health")
+
+    assert response.json()["available"] is True
+    assert response.json()["backend"] == "openai_tts"

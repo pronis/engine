@@ -426,3 +426,36 @@ def test_openai_tts_synthesize():
 
     assert result.audio == b"fake-openai-audio"
     assert result.voice_id == "nova"
+
+
+def test_openai_tts_lent_server_posts_to_base_without_authorization():
+    import httpx
+
+    from openjarvis.speech.openai_tts import OpenAITTSBackend
+
+    seen = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization")
+        return httpx.Response(200, content=b"lent-mp3")
+
+    real_post = httpx.post
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    base = "https://door.example.invalid:18710/v1/"
+    backend = OpenAITTSBackend(base_url=base)
+    with patch("openjarvis.speech.openai_tts.httpx.post", client.post):
+        result = backend.synthesize("Hello", voice_id="onyx")
+
+    assert httpx.post is real_post
+    assert seen["url"] == "https://door.example.invalid:18710/v1/audio/speech"
+    assert seen["auth"] is None
+    assert result.audio == b"lent-mp3"
+    assert backend.health() is True
+
+
+def test_openai_tts_without_key_or_base_is_unhealthy(monkeypatch):
+    from openjarvis.speech.openai_tts import OpenAITTSBackend
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    assert OpenAITTSBackend().health() is False

@@ -21,10 +21,17 @@ class OpenAIWhisperBackend(SpeechBackend):
 
     backend_id = "openai"
 
-    def __init__(self, api_key: Optional[str] = None) -> None:
+    def __init__(self, api_key: Optional[str] = None, base_url: str = "") -> None:
         self._api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
+        self._base_url = base_url
         self._client: Optional[OpenAI] = None
-        if self._api_key and OpenAI is not None:
+        if self._base_url and OpenAI is not None:
+            # A lent server authenticates by network identity; the SDK still
+            # insists on some key.
+            self._client = OpenAI(
+                api_key=self._api_key or "unused", base_url=self._base_url
+            )
+        elif self._api_key and OpenAI is not None:
             self._client = OpenAI(api_key=self._api_key)
 
     def transcribe(
@@ -45,7 +52,8 @@ class OpenAIWhisperBackend(SpeechBackend):
         kwargs: dict = {"model": "whisper-1", "file": audio_file}
         if language:
             kwargs["language"] = language
-        kwargs["response_format"] = "verbose_json"
+        # A lent server may answer only {"text"}, not verbose_json.
+        kwargs["response_format"] = "json" if self._base_url else "verbose_json"
 
         response = self._client.audio.transcriptions.create(**kwargs)
 
@@ -58,7 +66,7 @@ class OpenAIWhisperBackend(SpeechBackend):
         )
 
     def health(self) -> bool:
-        return self._client is not None and bool(self._api_key)
+        return self._client is not None and bool(self._api_key or self._base_url)
 
     def supported_formats(self) -> List[str]:
         return ["mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"]
