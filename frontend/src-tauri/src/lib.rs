@@ -134,8 +134,11 @@ const CUSTOM_FALLBACK_ENGINE: &str = "lmstudio";
 
 /// Decide what to launch/pull/serve from the inference config + system RAM.
 /// Pure: no I/O, no spawning.
-fn boot_plan(cfg: &InferenceConfig, ram_gb: f64) -> BootPlan {
-    match cfg.kind {
+/// A guest build leaves the agent to `[server] agent` (the orchestrator by
+/// default): `--agent simple` would override it, and SimpleAgent offers the
+/// model no tools, so staff would get no web search, mail or calendar.
+fn boot_plan(cfg: &InferenceConfig, ram_gb: f64, guest: bool) -> BootPlan {
+    let mut plan = match cfg.kind {
         SourceKind::Ollama => {
             let model = cfg
                 .model
@@ -145,14 +148,7 @@ fn boot_plan(cfg: &InferenceConfig, ram_gb: f64) -> BootPlan {
                 launch_ollama: true,
                 model_to_pull: Some(model.clone()),
                 engine_host: None,
-                serve_args: vec![
-                    "--engine".into(),
-                    "ollama".into(),
-                    "--model".into(),
-                    model,
-                    "--agent".into(),
-                    "simple".into(),
-                ],
+                serve_args: vec!["--engine".into(), "ollama".into(), "--model".into(), model],
             }
         }
         SourceKind::Custom => {
@@ -176,17 +172,14 @@ fn boot_plan(cfg: &InferenceConfig, ram_gb: f64) -> BootPlan {
                 launch_ollama: false,
                 model_to_pull: None,
                 engine_host,
-                serve_args: vec![
-                    "--engine".into(),
-                    engine,
-                    "--model".into(),
-                    model,
-                    "--agent".into(),
-                    "simple".into(),
-                ],
+                serve_args: vec!["--engine".into(), engine, "--model".into(), model],
             }
         }
+    };
+    if !guest {
+        plan.serve_args.extend(["--agent".into(), "simple".into()]);
     }
+    plan
 }
 
 /// Get the user home directory, handling both Unix (HOME) and Windows (USERPROFILE).
@@ -1156,7 +1149,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     };
     let mut pending_rollback = PendingInferenceRollback::new(&cfg);
-    let plan = boot_plan(&cfg, total_ram_gb());
+    let plan = boot_plan(&cfg, total_ram_gb(), build_guest_profile().is_some());
     {
         let mut s = status.lock().await;
         *s = SetupStatus::starting(&cfg);
@@ -4805,7 +4798,7 @@ mod tests {
             kind: SourceKind::Ollama,
             ..Default::default()
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, false);
         assert!(plan.launch_ollama);
         assert_eq!(plan.model_to_pull.as_deref(), Some("qwen3.5:4b"));
         assert!(plan.engine_host.is_none());
@@ -4826,7 +4819,7 @@ mod tests {
             model: Some("qwen3.5:9b".into()),
             ..Default::default()
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, false);
         assert_eq!(plan.model_to_pull.as_deref(), Some("qwen3.5:9b"));
     }
 
@@ -4839,7 +4832,7 @@ mod tests {
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, false);
         assert!(!plan.launch_ollama);
         assert!(plan.model_to_pull.is_none());
         assert_eq!(
@@ -4865,12 +4858,32 @@ mod tests {
             host: Some("http://h:1".into()),
             engine: None,
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, false);
         assert_eq!(plan.engine_host.as_ref().unwrap().0, "lmstudio");
         assert!(plan
             .serve_args
             .windows(2)
             .any(|w| w == ["--engine", "lmstudio"]));
+    }
+
+    #[test]
+    fn boot_plan_guest_leaves_the_agent_to_config() {
+        // `--agent simple` overrides `[server] agent`, and SimpleAgent sends the
+        // model no tools: a staff chat had no web search, mail or calendar.
+        let cfg = InferenceConfig {
+            kind: SourceKind::Custom,
+            confirmed: true,
+            model: Some("m".into()),
+            host: Some("http://h:1".into()),
+            engine: None,
+        };
+        assert!(!boot_plan(&cfg, 16.0, true)
+            .serve_args
+            .contains(&"--agent".to_string()));
+        assert!(boot_plan(&cfg, 16.0, false)
+            .serve_args
+            .windows(2)
+            .any(|w| w == ["--agent", "simple"]));
     }
 
     #[test]
@@ -4883,7 +4896,7 @@ mod tests {
             host: None,
             engine: Some("lmstudio".into()),
         };
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, false);
         assert!(plan.engine_host.is_none());
     }
 
@@ -5260,7 +5273,7 @@ mod tests {
             kind: SourceKind::Ollama,
             ..Default::default()
         };
-        let plan = boot_plan(&cfg, 1.0);
+        let plan = boot_plan(&cfg, 1.0, false);
         assert_eq!(plan.model_to_pull.as_deref(), Some(super::FALLBACK_MODEL));
     }
 
@@ -5339,7 +5352,7 @@ mod tests {
     fn guest_inference_is_the_custom_engine_at_the_door_with_no_download() {
         let cfg = guest_inference_config(&profile());
         assert!(cfg.confirmed);
-        let plan = boot_plan(&cfg, 16.0);
+        let plan = boot_plan(&cfg, 16.0, false);
         assert!(!plan.launch_ollama);
         assert!(plan.model_to_pull.is_none());
         assert_eq!(
