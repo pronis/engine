@@ -1417,6 +1417,11 @@ async def list_models(request: Request) -> ModelListResponse:
     # memory/retrieval via the embedder path; putting them in /v1/models made
     # the UI auto-select nomic-embed-text and fail every generation with 400.
     model_ids = [m for m in model_ids if not is_embed_only_model(m)]
+    # The served model first: the chat picker defaults to the first entry.
+    served = getattr(request.app.state, "model", "")
+    if served in model_ids:
+        model_ids.remove(served)
+        model_ids.insert(0, served)
 
     return ModelListResponse(
         data=[
