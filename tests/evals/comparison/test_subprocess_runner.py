@@ -165,3 +165,14 @@ class TestEnergySampler:
         sampler = m._start_sampler()
         assert sampler.method == "unavailable"
         assert sampler.stop() == []
+
+    def test_an_unreadable_rapl_counter_means_no_rapl_sampler(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A counter that exists but cannot be read (root-only) is skipped."""
+        from openjarvis.evals.backends.external import _subprocess_runner as m
+
+        # A directory exists yet raises on read_text, even for root.
+        (tmp_path / "energy_uj").mkdir()
+        monkeypatch.setattr(m, "Path", lambda _p: tmp_path / "energy_uj")
+        assert m._try_start_rapl() is None
