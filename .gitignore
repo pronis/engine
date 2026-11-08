@@ -67,6 +67,8 @@ site/
 # Frontend
 frontend/node_modules/
 frontend/dist/
+# tsc -b rewrites it on every frontend build, so tracked it dirties the tree
+frontend/*.tsbuildinfo
 
 # Desktop
 desktop/node_modules/
