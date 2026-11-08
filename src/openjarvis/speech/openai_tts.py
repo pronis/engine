@@ -20,11 +20,13 @@ def _openai_tts_request(
     model: str = "tts-1",
     speed: float = 1.0,
     response_format: str = "mp3",
+    base_url: str = "",
 ) -> bytes:
     """Call the OpenAI TTS API and return raw audio bytes."""
+    url = f"{base_url.rstrip('/')}/audio/speech" if base_url else _OPENAI_TTS_URL
     resp = httpx.post(
-        _OPENAI_TTS_URL,
-        headers={"Authorization": f"Bearer {api_key}"},
+        url,
+        headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
         json={
             "model": model,
             "input": text,
@@ -44,8 +46,11 @@ class OpenAITTSBackend(TTSBackend):
 
     backend_id = "openai_tts"
 
-    def __init__(self, *, api_key: str = "", model: str = "tts-1") -> None:
+    def __init__(
+        self, *, api_key: str = "", model: str = "tts-1", base_url: str = ""
+    ) -> None:
         self._api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
+        self._base_url = base_url
         self._model = model
 
     def synthesize(
@@ -56,7 +61,7 @@ class OpenAITTSBackend(TTSBackend):
         speed: float = 1.0,
         output_format: str = "mp3",
     ) -> TTSResult:
-        if not self._api_key:
+        if not (self._api_key or self._base_url):
             raise RuntimeError("OPENAI_API_KEY not set")
 
         audio = _openai_tts_request(
@@ -66,6 +71,7 @@ class OpenAITTSBackend(TTSBackend):
             model=self._model,
             speed=speed,
             response_format=output_format,
+            base_url=self._base_url,
         )
 
         return TTSResult(
@@ -79,4 +85,4 @@ class OpenAITTSBackend(TTSBackend):
         return ["alloy", "echo", "fable", "onyx", "nova", "shimmer"]
 
     def health(self) -> bool:
-        return bool(self._api_key)
+        return bool(self._api_key or self._base_url)

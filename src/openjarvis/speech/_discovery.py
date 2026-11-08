@@ -38,9 +38,9 @@ def _create_backend(
             )
         elif key == "openai":
             api_key = os.environ.get("OPENAI_API_KEY", "")
-            if not api_key:
+            if not api_key and not config.speech.api_base:
                 return None
-            return backend_cls(api_key=api_key)
+            return backend_cls(api_key=api_key, base_url=config.speech.api_base)
         elif key == "deepgram":
             api_key = os.environ.get("DEEPGRAM_API_KEY", "")
             if not api_key:

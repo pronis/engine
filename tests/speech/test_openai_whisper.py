@@ -55,3 +55,23 @@ def test_openai_whisper_health_no_key():
         backend._client = None
         backend._api_key = ""
         assert backend.health() is False
+
+
+def test_openai_whisper_lent_server_needs_no_key_and_asks_plain_json():
+    mock_client = MagicMock()
+    mock_client.audio.transcriptions.create.return_value = MagicMock(
+        spec=["text"], text="lent words"
+    )
+    base = "https://door.example.invalid:18710/v1"
+
+    with patch(
+        "openjarvis.speech.openai_whisper.OpenAI", return_value=mock_client
+    ) as ctor:
+        backend = OpenAIWhisperBackend(base_url=base)
+        result = backend.transcribe(b"fake audio", format="webm")
+
+    ctor.assert_called_once_with(api_key="unused", base_url=base)
+    assert backend.health() is True
+    assert result.text == "lent words"
+    kwargs = mock_client.audio.transcriptions.create.call_args.kwargs
+    assert kwargs["response_format"] == "json"

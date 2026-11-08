@@ -1199,7 +1199,9 @@ async def _resolve_tts_backend(request: Request):
                 config = load_config()
 
             preferred, _, _ = voice_preferences(config)
-            return get_tts_backend(preferred)
+            return get_tts_backend(
+                preferred, api_base=getattr(config.speech, "api_base", "")
+            )
 
         task = asyncio.create_task(asyncio.to_thread(discover))
         app.state.tts_resolution_task = task
