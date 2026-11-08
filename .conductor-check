@@ -20,6 +20,13 @@ pat="$(awk '{sub(/#.*/, "")} {gsub(/^[ \t]+|[ \t]+$/, "")} $0 != "" {gsub(/[ \t]
 [ -n "$pat" ] || { echo "FAIL: .leak-words is missing or has no entries, so the leaked-name check cannot run. Write one name or phrase per line (# comments allowed) at the repo root — it is gitignored, never commit it."; exit 1; }
 leaks="$(git ls-files -z | xargs -0 grep -IEni "$pat" | cut -d: -f1,2 | head -10)"
 [ -z "$leaks" ] || { echo "FAIL: a name this fork must not carry — use alex / sam / Testing Guild — at $(printf '%s' "$leaks" | tr '\n' ' ')"; exit 1; }
+# A commit's author and committer leave with its patches too. History before
+# bbe8fc74 carries a real name until it is rewritten; once that commit is gone
+# from the branch, all of it is scanned.
+range=HEAD
+git rev-parse -q --verify 'bbe8fc74^{commit}' >/dev/null && git merge-base --is-ancestor bbe8fc74 HEAD && range=bbe8fc74..HEAD
+who="$(git log --format='%h %an %ae %cn %ce' "$range" | grep -IEi "$pat" | cut -d' ' -f1 | head -5 | tr '\n' ' ')"
+[ -z "$who" ] || { echo "FAIL: commit $who names someone this fork must not carry as author or committer — set git user.name / user.email and amend"; exit 1; }
 .venv/bin/ruff check src/ tests/
 # This venv has twice lost an install it never declares as missing. Without the
 # native extension 114 tests raise MemoryBackendUnavailable, which reads as a
