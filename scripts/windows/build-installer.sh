@@ -6,6 +6,8 @@
 #   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (required)
 #   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
+#   OPENJARVIS_APP_VERSION   installer version, above the one installed   (required)
+#                            on the laptops: the installer then replaces it as an update
 # No token is needed: the engine source rides in the installer as engine/ beside the exe
 # (git archive of the branch plus a .engine-bundle stamp holding its commit), and the app
 # copies it on first start instead of cloning, so staff need no git and no repo access.
@@ -19,6 +21,7 @@ set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
 : "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
 : "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
+: "${OPENJARVIS_APP_VERSION:?set OPENJARVIS_APP_VERSION}"
 export OPENJARVIS_ENGINE_BRANCH="${OPENJARVIS_ENGINE_BRANCH:-guest}"
 export PATH="$HOME/.cargo/bin:$PATH"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -51,8 +54,8 @@ if [ ! -f "$uv_dir/uv.exe" ]; then
 fi
 
 # Updater off: the engine-repo pin already drops the plugin; this also stops artifact signing.
-config="$(printf '{"bundle":{"createUpdaterArtifacts":false,"resources":{"%s":"wheels/%s","%s":"engine","%s":"bin/uv.exe"}},"plugins":{"updater":{"active":false}}}' \
-  "$wheel" "$(basename "$wheel")" "$engine" "$uv_dir/uv.exe")"
+config="$(printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false,"resources":{"%s":"wheels/%s","%s":"engine","%s":"bin/uv.exe"}},"plugins":{"updater":{"active":false}}}' \
+  "$OPENJARVIS_APP_VERSION" "$wheel" "$(basename "$wheel")" "$engine" "$uv_dir/uv.exe")"
 
 cd "$root/frontend"
 npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "$config"
