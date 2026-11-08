@@ -167,7 +167,7 @@ interface AvatarOrbProps {
 }
 
 /**
- * The HAI OS face: a dark sphere with glowing eyes and a mouth inside a
+ * The assistant's face: a dark sphere with glowing eyes and a mouth inside a
  * state-coloured glowing ring: CSS for the halo, one canvas for the rest. Clicking it opens the cockpit.
  */
 export function AvatarOrb({ size }: AvatarOrbProps) {
