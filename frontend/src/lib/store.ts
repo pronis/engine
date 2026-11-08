@@ -19,6 +19,7 @@ import type { ManagedAgent, PendingApproval } from './api';
 import { appendActivity, toActivityRow } from './activity';
 import type { ActivityInput, ActivityRow } from './activity';
 import { isEmbedOnlyModel } from './model-capabilities';
+import { agentNoticesHidden, getGuestMode } from './guest';
 import { appendNotification, toNotification, unreadCount } from './notifications';
 import type { Notification, NotificationInput } from './notifications';
 import { serializeToolCallArguments } from './tool-call';
@@ -657,6 +658,7 @@ export const useAppStore = create<AppState>((set, get) => {
     notifications: [],
     unreadCount: 0,
     pushNotification: (input) => set((s) => {
+      if ((input.source === 'agent-error' || input.source === 'run') && agentNoticesHidden(getGuestMode(), s.settings.showAdvancedPages)) return {};
       const n = toNotification(input);
       if (!n) return {};
       const notifications = appendNotification(s.notifications, n);
