@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { fetchErrorAgents } from './api';
 import type { ManagedAgent, PendingApproval } from './api';
-import { getGuestMode, hiddenInGuestMode } from './guest';
+import { getGuestMode, hiddenInGuestMode, sourceNoticesReady, useGuestMode } from './guest';
 import { registry } from './sources';
 import type { SourceStatus } from './sources';
 import type { AgentEvent } from './useAgentEvents';
@@ -164,8 +164,10 @@ export function reduceNotifications(inputs: readonly NotificationInput[], list: 
  * pushActivity and a gateway client respectively; none of these depends on another.
  */
 export function useNotificationInputs(push: (input: NotificationInput) => void): void {
+  const guestMode = useGuestMode();
   useEffect(() => {
     const onSources = () => {
+      if (!sourceNoticesReady(guestMode, registry.get('api').state)) return;
       for (const status of hiddenInGuestMode(registry.getAll(), getGuestMode())) {
         push({ source: 'source', status });
         if (status.id === 'approvals' && Array.isArray(status.data)) {
@@ -189,5 +191,5 @@ export function useNotificationInputs(push: (input: NotificationInput) => void):
       unsubscribe();
       clearInterval(timer);
     };
-  }, [push]);
+  }, [push, guestMode]);
 }

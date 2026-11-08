@@ -11,6 +11,8 @@ vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.f
 
 import {
   GUEST_HIDDEN_PAGES,
+  agentNoticesHidden,
+  sourceNoticesReady,
   GUEST_HIDDEN_SOURCES,
   getGuestMode,
   hiddenInGuestMode,
@@ -56,7 +58,7 @@ describe('guest mode', () => {
 
   it('hides the speech and gateway chips for a guest, and nothing else', () => {
     // The population is real: both hidden ids are sources the app registers.
-    expect([...GUEST_HIDDEN_SOURCES]).toEqual(['speech', 'gateway']);
+    expect([...GUEST_HIDDEN_SOURCES]).toEqual(['speech', 'gateway', 'agents-ws']);
     for (const id of GUEST_HIDDEN_SOURCES) expect(SOURCES.map((s) => s.id)).toContain(id);
 
     const all = SOURCES.map((s) => status(s.id));
@@ -78,6 +80,23 @@ describe('guest mode', () => {
     expect(notices(false).some((id) => id.startsWith('source:speech'))).toBe(true);
     expect(notices(true).some((id) => id.startsWith('source:speech'))).toBe(false);
     expect(notices(true).some((id) => id.startsWith('source:api'))).toBe(true);
+  });
+});
+
+describe('notices on a fresh guest install', () => {
+  it('waits for guest mode and the first backend probe before any source notice', () => {
+    expect(sourceNoticesReady(null, 'ok')).toBe(false);
+    expect(sourceNoticesReady(true, 'empty')).toBe(false);
+    expect(sourceNoticesReady(false, 'empty')).toBe(false);
+    expect(sourceNoticesReady(true, 'offline')).toBe(true);
+    expect(sourceNoticesReady(false, 'ok')).toBe(true);
+  });
+
+  it('silences agent notices for a guest until advanced pages are on', () => {
+    expect(agentNoticesHidden(true, false)).toBe(true);
+    expect(agentNoticesHidden(true, true)).toBe(false);
+    expect(agentNoticesHidden(false, false)).toBe(false);
+    expect(agentNoticesHidden(null, false)).toBe(false);
   });
 });
 

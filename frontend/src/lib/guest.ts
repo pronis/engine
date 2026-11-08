@@ -47,7 +47,18 @@ export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean): boole
 }
 
 /** Sources whose "not configured" chips and offline notices a guest is not shown. */
-export const GUEST_HIDDEN_SOURCES: readonly string[] = ['speech', 'gateway'];
+export const GUEST_HIDDEN_SOURCES: readonly string[] = ['speech', 'gateway', 'agents-ws'];
+
+/** Offline notices wait for guest mode and the first backend probe, so nothing fires while the engine boots. */
+export function sourceNoticesReady(guestMode: boolean | null, apiState: string): boolean {
+  // a source starts 'empty' and the api probe never answers 'empty'
+  return guestMode !== null && apiState !== 'empty';
+}
+
+/** A guest has no agents page, so agent errors and runs are not news until advanced pages are on. */
+export function agentNoticesHidden(guestMode: boolean | null, showAdvanced: boolean): boolean {
+  return guestMode === true && !showAdvanced;
+}
 
 export function hiddenInGuestMode<T extends { id: string }>(
   items: readonly T[],
