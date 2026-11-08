@@ -1709,6 +1709,14 @@ class TestModelsEndpoint:
         data = resp.json()
         assert len(data["data"]) == 3
 
+    def test_the_served_model_is_listed_first(self):
+        # The chat picker defaults to the first model; a guest app whose engine
+        # serves the second model the door lists still opened on the first.
+        engine = _make_engine(models=["model-a", "model-b", "model-c"])
+        app = create_app(engine, "model-b", config=_test_config())
+        ids = [m["id"] for m in TestClient(app).get("/v1/models").json()["data"]]
+        assert ids == ["model-b", "model-a", "model-c"]
+
     def test_configured_litellm_model_is_listed(self):
         """Regression for #713: LiteLLM models must reach the Web UI."""
         model = "groq/llama-3.3-70b-versatile"
