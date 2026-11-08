@@ -25,6 +25,15 @@ def _no_ambient_serply_key(monkeypatch):
     monkeypatch.delenv("SERPLY_PROXY_LOCATION", raising=False)
 
 
+def _offline_ddgs(monkeypatch):
+    """Answer the DuckDuckGo fallback locally; the real one is rate limited."""
+    ddgs = MagicMock()
+    ddgs.DDGS.return_value.text.return_value = [
+        {"title": "DDG Result", "href": "https://example.com", "body": "Content"}
+    ]
+    monkeypatch.setitem(sys.modules, "ddgs", ddgs)
+
+
 class TestWebSearchTool:
     def test_spec_name_and_category(self):
         tool = WebSearchTool(api_key="test-key")
@@ -156,6 +165,7 @@ class TestWebSearchTool:
             return original_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", _mock_import)
+        _offline_ddgs(monkeypatch)
 
         tool = WebSearchTool(api_key="test-key")
         result = tool.execute(query="test query")
@@ -241,6 +251,7 @@ class TestWebSearchTool:
             return original_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", _mock_import)
+        _offline_ddgs(monkeypatch)
 
         tool = WebSearchTool(api_key="test-key")
         result = tool.execute(query="test query")
