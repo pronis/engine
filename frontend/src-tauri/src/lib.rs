@@ -259,8 +259,12 @@ fn resolve_bin(name: &str) -> String {
     // On Windows this uses `where.exe`, on Unix `which`.
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: this runs on every boot (cargo is looked up), and each
+        // lookup otherwise flashes a console.
         if let Ok(output) = std::process::Command::new("where")
             .arg(format!("{name}.exe"))
+            .creation_flags(0x0800_0000)
             .output()
         {
             if output.status.success() {
@@ -2171,6 +2175,7 @@ async fn run_jarvis_command(args: Vec<String>) -> Result<String, String> {
 
     let mut cmd = tokio::process::Command::new(&uv_bin);
     cmd.args(&cmd_args);
+    prepare_subprocess_for_appimage(&mut cmd);
     // Run from the project root so `uv run jarvis` resolves the OpenJarvis
     // project regardless of the app's launch cwd. In a packaged install the
     // cwd isn't the checkout, so without this `jarvis` isn't found and the
@@ -4864,6 +4869,44 @@ mod tests {
             .serve_args
             .windows(2)
             .any(|w| w == ["--engine", "lmstudio"]));
+    }
+
+    /// A Windows GUI app's child console program opens a console window unless the
+    /// spawn sets CREATE_NO_WINDOW; staff saw consoles flash while the app loaded and
+    /// one stay open beside it. Every spawn that can run on Windows must set it.
+    #[test]
+    fn every_windows_spawn_hides_its_console() {
+        let src = include_str!("lib.rs");
+        let code = &src[..src.find("#[cfg(test)]\nmod tests").unwrap()];
+        let lines: Vec<&str> = code.lines().collect();
+        let mut checked = 0;
+        let mut bare = Vec::new();
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("Command::new(") {
+                continue;
+            }
+            let before = lines[i.saturating_sub(4)..i].join("\n");
+            if before.contains("cfg(target_os = \"macos\")")
+                || before.contains("cfg(not(target_os = \"windows\"))")
+            {
+                continue;
+            }
+            checked += 1;
+            let after = lines[i..(i + 30).min(lines.len())].join("\n");
+            if !after.contains("prepare_subprocess_for_appimage(")
+                && !after.contains("creation_flags(")
+            {
+                bare.push(i + 1);
+            }
+        }
+        assert!(
+            checked >= 7,
+            "found only {checked} spawns: the scan no longer sees them"
+        );
+        assert!(
+            bare.is_empty(),
+            "spawns without CREATE_NO_WINDOW at lib.rs lines {bare:?}"
+        );
     }
 
     #[test]
