@@ -65,6 +65,11 @@ export function speechControlsShown(guestMode: boolean | null, ttsAvailable: boo
   return guestMode !== true || ttsAvailable === true;
 }
 
+/** A guest build ships without Tauri's updater plugin, so its toggle would do nothing. */
+export function updaterToggleShown(guestMode: boolean | null): boolean {
+  return guestMode !== true;
+}
+
 export function hiddenInGuestMode<T extends { id: string }>(
   items: readonly T[],
   guestMode: boolean | null,

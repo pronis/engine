@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useGuestMode } from '../../lib/guest';
 
 type UpdateState = 'idle' | 'available' | 'downloading' | 'ready' | 'error';
 
@@ -30,6 +31,8 @@ export function UpdateChecker() {
   const [errorMsg, setErrorMsg] = useState('');
   const [dismissed, setDismissed] = useState(false);
   const updateRef = useRef<any>(null);
+  // Only a confirmed non-guest build has the updater plugin; null (not asked yet) waits.
+  const guestMode = useGuestMode();
 
   const checkForUpdate = useCallback(async () => {
     if (isAutoUpdateDisabled()) return;
@@ -48,6 +51,7 @@ export function UpdateChecker() {
   }, []);
 
   useEffect(() => {
+    if (guestMode !== false) return;
     if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) {
       return;
     }
@@ -66,7 +70,7 @@ export function UpdateChecker() {
     checkForUpdate();
     const interval = setInterval(checkForUpdate, CHECK_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [checkForUpdate]);
+  }, [checkForUpdate, guestMode]);
 
   const handleDownload = useCallback(async () => {
     const update = updateRef.current;

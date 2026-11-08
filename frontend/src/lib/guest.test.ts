@@ -13,6 +13,7 @@ import {
   GUEST_HIDDEN_PAGES,
   agentNoticesHidden,
   speechControlsShown,
+  updaterToggleShown,
   sourceNoticesReady,
   GUEST_HIDDEN_SOURCES,
   getGuestMode,
@@ -107,6 +108,14 @@ describe('settings controls a guest install cannot use', () => {
     expect(speechControlsShown(true, false)).toBe(false);
     expect(speechControlsShown(true, true)).toBe(true);
     for (const g of [false, null]) for (const a of [null, false, true]) expect(speechControlsShown(g, a)).toBe(true);
+  });
+});
+
+describe('auto-update in a guest build', () => {
+  it('hides the toggle for a guest only', () => {
+    expect(updaterToggleShown(true)).toBe(false);
+    expect(updaterToggleShown(false)).toBe(true);
+    expect(updaterToggleShown(null)).toBe(true);
   });
 });
 

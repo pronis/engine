@@ -19,7 +19,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
-import { speechControlsShown, useGuestMode } from '../lib/guest';
+import { speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
 import {
   checkHealth,
   fetchSpeechHealth,
@@ -1125,21 +1125,23 @@ export function SettingsPage() {
 
           {/* Updates */}
           <Section title="Updates">
-            <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes">
-              <button
-                onClick={() => handleAutoUpdateToggle(!autoUpdateEnabled)}
-                className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
-                style={{ background: autoUpdateEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
-              >
-                <span
-                  className="inline-block h-3.5 w-3.5 rounded-full transition-transform"
-                  style={{
-                    background: 'white',
-                    transform: autoUpdateEnabled ? 'translateX(18px)' : 'translateX(2px)',
-                  }}
-                />
-              </button>
-            </SettingRow>
+            {updaterToggleShown(guestMode) && (
+              <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes">
+                <button
+                  onClick={() => handleAutoUpdateToggle(!autoUpdateEnabled)}
+                  className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors"
+                  style={{ background: autoUpdateEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)' }}
+                >
+                  <span
+                    className="inline-block h-3.5 w-3.5 rounded-full transition-transform"
+                    style={{
+                      background: 'white',
+                      transform: autoUpdateEnabled ? 'translateX(18px)' : 'translateX(2px)',
+                    }}
+                  />
+                </button>
+              </SettingRow>
+            )}
             <SettingRow label="Check for updates" description="Manually check for a new version right now">
               <button
                 onClick={handleCheckNow}
