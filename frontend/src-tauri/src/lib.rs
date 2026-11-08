@@ -3456,6 +3456,22 @@ fn guest_inference_config(profile: &GuestProfile) -> InferenceConfig {
     }
 }
 
+/// The saved source moved onto the build's model, when it is still the build's
+/// door with another model: a newer installer for the same door changes what an
+/// existing install runs (the seed only runs on a first start). A source the
+/// user moved elsewhere is left alone.
+fn guest_model_update(cfg: &InferenceConfig, profile: &GuestProfile) -> Option<InferenceConfig> {
+    let on_door = cfg.kind == SourceKind::Custom
+        && cfg.host.as_deref().map(normalize_host).as_deref() == Some(profile.door.as_str());
+    if !on_door || cfg.model.as_deref() == Some(profile.model.as_str()) {
+        return None;
+    }
+    Some(InferenceConfig {
+        model: Some(profile.model.clone()),
+        ..cfg.clone()
+    })
+}
+
 /// Add the guest tool tables to a config.toml string. Each key is written
 /// only when absent, so a later edit by the user is never overwritten.
 fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, String> {
@@ -4107,6 +4123,18 @@ pub fn run() {
             None
         }
     };
+    let configured_at_launch = configured_at_launch.map(|cfg| {
+        match build_guest_profile().and_then(|p| guest_model_update(&cfg, &p)) {
+            Some(followed) => match write_inference_config(&followed) {
+                Ok(()) => followed,
+                Err(e) => {
+                    eprintln!("Warning: could not move to the build's model: {e}");
+                    cfg
+                }
+            },
+            None => cfg,
+        }
+    });
     // A guest build starts on its owner's door instead of the chooser. Only
     // when nothing confirmed exists: a source the user picked later stays.
     let configured_at_launch = configured_at_launch.or_else(|| {
@@ -5470,6 +5498,26 @@ mod tests {
         assert!(super::guest_profile(Some(""), Some("some-model")).is_none());
         assert!(super::guest_profile(Some(DOOR), Some("  ")).is_none());
         assert!(super::guest_profile(None, None).is_none());
+    }
+
+    #[test]
+    fn an_install_on_the_door_follows_the_build_model() {
+        // A newer installer that changes the door's model must reach a laptop
+        // that already ran an older one; the seed only runs on a first start.
+        let old = super::guest_inference_config(
+            &super::guest_profile(Some(DOOR), Some("old-model")).unwrap(),
+        );
+        let followed = super::guest_model_update(&old, &profile()).unwrap();
+        assert_eq!(followed.model.as_deref(), Some("some-model"));
+        assert_eq!(followed.host, old.host);
+        assert!(super::guest_model_update(&followed, &profile()).is_none(), "already on it");
+
+        let mut elsewhere = old.clone();
+        elsewhere.host = Some("http://localhost:1234".into());
+        assert!(super::guest_model_update(&elsewhere, &profile()).is_none(), "a source the user picked stays");
+        let mut slashed = old.clone();
+        slashed.host = Some(format!("{DOOR}/v1/"));
+        assert!(super::guest_model_update(&slashed, &profile()).is_some(), "same door, other spelling");
     }
 
     #[test]
