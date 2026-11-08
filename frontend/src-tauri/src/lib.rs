@@ -4010,7 +4010,32 @@ async fn hide_overlay() -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Delete the WebView2 service worker an older build registered. Builds up to
+/// 1.0.1 shipped a PWA worker that cached every interface file, so an install
+/// over them kept showing the old interface; this build ships none. The rest
+/// of the profile (local storage, cookies) is kept.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn clear_service_workers(webview_data: &std::path::Path) {
+    let worker = webview_data.join("Default").join("Service Worker");
+    match std::fs::remove_dir_all(&worker) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            eprintln!("Warning: could not clear {}: {e}", worker.display());
+        }
+        _ => {}
+    }
+}
+
 pub fn run() {
+    let context = tauri::generate_context!();
+    // Before any webview exists, so the old worker cannot hold its files open.
+    #[cfg(windows)]
+    if let Ok(local) = std::env::var("LOCALAPPDATA") {
+        clear_service_workers(
+            &std::path::Path::new(&local)
+                .join(&context.config().identifier)
+                .join("EBWebView"),
+        );
+    }
     let backend: SharedBackend = Arc::new(Mutex::new(BackendManager::default()));
     let configured_at_launch = match read_configured_inference_config() {
         Some(cfg) if cfg.confirmed => {
@@ -4178,7 +4203,7 @@ pub fn run() {
             hide_overlay,
             get_overlay_conversation,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building OpenJarvis Desktop")
         .run(move |_app, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
@@ -4196,6 +4221,25 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_service_worker_left_by_an_older_build_is_cleared_and_storage_kept() {
+        // An older build shipped a PWA service worker; installed over, it kept
+        // serving the old interface from its cache (staff feedback 2026-11-08).
+        let webview = std::env::temp_dir().join(format!("oj-ebwebview-{}", std::process::id()));
+        let worker = webview.join("Default").join("Service Worker");
+        let storage = webview.join("Default").join("Local Storage");
+        std::fs::create_dir_all(worker.join("CacheStorage")).unwrap();
+        std::fs::create_dir_all(&storage).unwrap();
+        std::fs::write(storage.join("leveldb"), "chats").unwrap();
+
+        crate::clear_service_workers(&webview);
+
+        assert!(!worker.exists(), "the stale service worker is gone");
+        assert_eq!(std::fs::read_to_string(storage.join("leveldb")).unwrap(), "chats");
+        crate::clear_service_workers(&webview); // nothing left to clear: no panic
+        std::fs::remove_dir_all(&webview).unwrap();
+    }
 
     #[test]
     fn resolve_bin_finds_a_tool_bundled_beside_the_exe() {

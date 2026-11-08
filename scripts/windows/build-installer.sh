@@ -56,4 +56,9 @@ config="$(printf '{"bundle":{"createUpdaterArtifacts":false,"resources":{"%s":"w
 
 cd "$root/frontend"
 npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "$config"
+# A service worker in the app kept the previous version's interface after an update.
+if [ -e dist/sw.js ] || grep -q registerSW dist/index.html; then
+  echo "FAIL: the app's frontend ships a service worker (vite.config.ts VitePWA disable)" >&2
+  exit 1
+fi
 ls -l "$root"/frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
