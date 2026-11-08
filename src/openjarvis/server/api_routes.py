@@ -6,6 +6,8 @@ import asyncio
 import inspect
 import json
 import logging
+import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -1051,12 +1053,54 @@ async def learning_policy(request: Request):
 
 speech_router = APIRouter(prefix="/v1/speech", tags=["speech"])
 
+#: Seconds between two discoveries after the one at serve start found nothing.
+SPEECH_RETRY_S = 60.0
+SPEECH_LOADING = "The speech model is loading; try again in a minute."
+_speech_retry_lock = threading.Lock()
+_speech_retry_at: Dict[int, float] = {}
+
+
+def _rediscover_speech(state) -> None:
+    from openjarvis.speech._discovery import get_speech_backend
+
+    try:
+        backend = get_speech_backend(state.config)
+    except Exception:
+        logger.warning("Speech backend discovery failed", exc_info=True)
+        return
+    if backend is None:
+        logger.warning("No speech backend is available yet; retrying later")
+    else:
+        logger.info("Speech backend found: %s", backend.backend_id)
+        state.speech_backend = backend
+
+
+def _speech_backend(request: Request):
+    """The speech backend; when serve's discovery found none, one more runs in a
+    thread, at most every SPEECH_RETRY_S. That discovery downloads the Whisper
+    model, and one failed download at start left speech off until a restart."""
+    state = request.app.state
+    backend = getattr(state, "speech_backend", None)
+    if backend is not None or getattr(state, "config", None) is None:
+        return backend
+    with _speech_retry_lock:
+        last = _speech_retry_at.get(id(state))
+        if last is not None and time.monotonic() - last < SPEECH_RETRY_S:
+            return None
+        _speech_retry_at[id(state)] = time.monotonic()
+    threading.Thread(
+        target=_rediscover_speech, args=(state,), name="speech-discovery", daemon=True
+    ).start()
+    return None
+
 
 @speech_router.post("/transcribe")
 async def transcribe_speech(request: Request):
     """Transcribe uploaded audio to text."""
-    backend = getattr(request.app.state, "speech_backend", None)
+    backend = _speech_backend(request)
     if backend is None:
+        if getattr(request.app.state, "config", None) is not None:
+            raise HTTPException(status_code=503, detail=SPEECH_LOADING)
         raise HTTPException(status_code=501, detail="Speech backend not configured")
 
     form = await request.form()
@@ -1096,8 +1140,10 @@ async def transcribe_speech(request: Request):
 @speech_router.get("/health")
 async def speech_health(request: Request):
     """Check if a speech backend is available."""
-    backend = getattr(request.app.state, "speech_backend", None)
+    backend = _speech_backend(request)
     if backend is None:
+        if getattr(request.app.state, "config", None) is not None:
+            return {"available": False, "reason": SPEECH_LOADING}
         return {"available": False, "reason": "No speech backend configured"}
     try:
         available = backend.health()

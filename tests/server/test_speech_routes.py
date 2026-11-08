@@ -384,3 +384,75 @@ def test_voice_id_not_reused_across_backends(mock_tts_backend):
 
     # Backend is mock_tts, not the configured kokoro, so bm_george must not leak.
     assert mock_tts_backend.synthesize.call_args.kwargs["voice_id"] != "bm_george"
+
+
+def _app_without_backend(monkeypatch, discover):
+    from fastapi import FastAPI
+
+    from openjarvis.server.api_routes import speech_router
+
+    monkeypatch.setattr("openjarvis.speech._discovery.get_speech_backend", discover)
+    app = FastAPI()
+    app.state.speech_backend = None
+    app.state.config = SimpleNamespace()
+    app.include_router(speech_router)
+    return app
+
+
+def _until(check):
+    for _ in range(100):  # discovery runs off the request, in a thread
+        if check():
+            return
+        time.sleep(0.05)
+
+
+def test_a_backend_that_failed_at_start_is_found_again_without_a_restart(
+    monkeypatch, mock_speech_backend
+):
+    # Discovery at serve start downloads the Whisper model; when that failed,
+    # speech stayed off until the engine restarted (staff feedback 2026-11-08).
+    calls = []
+
+    def discover(config):
+        calls.append(config)
+        return mock_speech_backend
+
+    app = _app_without_backend(monkeypatch, discover)
+    client = TestClient(app)
+
+    first = client.get("/v1/speech/health").json()
+    assert first["available"] is False
+    assert first["reason"] == "The speech model is loading; try again in a minute."
+    _until(lambda: app.state.speech_backend is not None)
+
+    assert client.get("/v1/speech/health").json() == {
+        "available": True,
+        "backend": "mock",
+    }
+    response = client.post(
+        "/v1/speech/transcribe", files={"file": ("a.webm", b"x", "audio/webm")}
+    )
+    assert response.json()["text"] == "Hello world"
+    assert len(calls) == 1
+
+
+def test_a_failed_retry_waits_before_the_next(monkeypatch):
+    calls = []
+
+    def discover(config):
+        calls.append(config)
+        return None
+
+    app = _app_without_backend(monkeypatch, discover)
+    client = TestClient(app)
+    client.get("/v1/speech/health")
+    _until(lambda: len(calls) == 1)
+    time.sleep(0.1)
+    client.get("/v1/speech/health")
+    response = client.post(
+        "/v1/speech/transcribe", files={"file": ("a.webm", b"x", "audio/webm")}
+    )
+    time.sleep(0.1)
+
+    assert len(calls) == 1
+    assert response.status_code == 503
