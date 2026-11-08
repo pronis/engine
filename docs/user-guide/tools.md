@@ -420,7 +420,7 @@ quiet_pages = 2        # stop after this many unhelpful pages in a row
 ```
 
 To go back, set `reading = "snippets"` or remove the line. An unknown value is
-logged and treated as `"snippets"`. The HAI OS guest build writes
+logged and treated as `"snippets"`. A guest build writes
 `reading = "pages"` when the key is absent.
 
 ### Weather

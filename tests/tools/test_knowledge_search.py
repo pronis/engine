@@ -118,12 +118,12 @@ class TestKnowledgeSearchTool:
     def test_no_store_opens_the_default_knowledge_db(self, monkeypatch, tmp_path):
         """Generic resolution builds the tool bare; it searches the default store."""
         s = KnowledgeStore(db_path=tmp_path / "knowledge.db")
-        s.store("Kubernetes migration notes.", source="hai-os-docs", title="k8s")
+        s.store("Kubernetes migration notes.", source="hr-ops-docs", title="k8s")
         s.close()
         monkeypatch.setattr("openjarvis.core.config.DEFAULT_CONFIG_DIR", tmp_path)
         result = KnowledgeSearchTool().execute(query="kubernetes")
         assert result.success is True
-        assert "[hai-os-docs] k8s" in result.content
+        assert "[hr-ops-docs] k8s" in result.content
 
     def test_unknown_source_names_the_real_ones(self, store):
         """A guessed source matches nothing; the reply names the real ones."""
@@ -134,31 +134,32 @@ class TestKnowledgeSearchTool:
         assert "gmail, obsidian, slack" in result.content
 
     def test_a_word_of_one_source_reaches_it(self, tmp_path):
-        """The model's own guess, "docs", lands on `hai-os-docs`."""
+        """The model's own guess, "docs", lands on `hr-ops-docs`."""
         s = KnowledgeStore(db_path=tmp_path / "k.db")
-        s.store("Kubernetes migration notes.", source="hai-os-docs", title="k8s")
+        s.store("Kubernetes migration notes.", source="hr-ops-docs", title="k8s")
         s.store("Kubernetes newsletter.", source="imap", title="mail")
         result = KnowledgeSearchTool(store=s).execute(query="kubernetes", source="docs")
         assert result.success is True
-        assert "[hai-os-docs] k8s" in result.content
+        assert "[hr-ops-docs] k8s" in result.content
         assert "newsletter" not in result.content
 
     def test_the_leading_words_of_one_source_reach_it(self, tmp_path):
-        """The eval of 2026-11-05: "hai-os" was asked for and refused."""
+        """The eval of 2026-11-05: a source's leading words were refused."""
         s = KnowledgeStore(db_path=tmp_path / "k.db")
-        s.store("Kubernetes migration notes.", source="hai-os-docs", title="k8s")
+        s.store("Kubernetes migration notes.", source="hr-ops-docs", title="k8s")
         s.store("Kubernetes newsletter.", source="imap", title="mail")
-        result = KnowledgeSearchTool(store=s).execute(query="kubernetes", source="hai-os")
+        tool = KnowledgeSearchTool(store=s)
+        result = tool.execute(query="kubernetes", source="hr-ops")
         assert result.success is True
-        assert "[hai-os-docs] k8s" in result.content
+        assert "[hr-ops-docs] k8s" in result.content
 
     def test_a_word_of_two_sources_stays_refused(self, tmp_path):
         s = KnowledgeStore(db_path=tmp_path / "k.db")
-        s.store("Kubernetes notes.", source="hai-os-docs", title="a")
+        s.store("Kubernetes notes.", source="hr-ops-docs", title="a")
         s.store("Kubernetes guide.", source="vendor-docs", title="b")
         result = KnowledgeSearchTool(store=s).execute(query="kubernetes", source="docs")
         assert result.success is False
-        assert "hai-os-docs, vendor-docs" in result.content
+        assert "hr-ops-docs, vendor-docs" in result.content
 
     def test_filter_empty_string_parameters_ignored(self, store):
         """Empty or whitespace strings in filter parameters are ignored."""

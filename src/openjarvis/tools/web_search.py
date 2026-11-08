@@ -176,7 +176,7 @@ class WebSearchTool(BaseTool):
         self._max_results = max_results
 
         # Environment first, then ``[tools.web_search]`` in config.toml, which
-        # is where the HAI OS setup card writes it (the gateway unit sets no
+        # is where a host's setup card writes it (the gateway unit sets no
         # tool environment). The file is read only when something is missing.
         engine = engine or os.environ.get(ENGINE_ENV)
         searxng_url = searxng_url or os.environ.get(SEARXNG_URL_ENV)

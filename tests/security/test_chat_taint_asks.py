@@ -207,7 +207,8 @@ def test_the_apps_own_approve_call_is_accepted_without_a_principal(store) -> Non
             pending = client.get("/v1/approvals/pending").json()["actions"]
             time.sleep(0.01)
         assert len(pending) == 1
-        assert client.post(f"/v1/approvals/{pending[0]['id']}/approve").status_code == 200
+        approve = client.post(f"/v1/approvals/{pending[0]['id']}/approve")
+        assert approve.status_code == 200
         thread.join(5)
         assert holder["result"].success is True
     finally:

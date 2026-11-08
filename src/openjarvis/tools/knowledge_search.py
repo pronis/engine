@@ -140,7 +140,7 @@ class KnowledgeSearchTool(BaseTool):
 
         source = filters["source"]
         if source and self._store is not None:
-            # Models shorten names ("docs" or "hai-os" for "hai-os-docs"); whole
+            # Models shorten names ("docs" or "hr-ops" for "hr-ops-docs"); whole
             # words of exactly one source are that source.
             known = self._store.distinct_sources()
             guesses = [k for k in known if f"-{source}-" in f"-{k}-"]
