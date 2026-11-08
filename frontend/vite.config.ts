@@ -23,6 +23,10 @@ export default defineConfig({
     react(),
     tailwindcss(),
     VitePWA({
+      // The desktop app ships its files in the installer: a service worker
+      // there only kept serving the previous version's cached interface after
+      // an update. Tauri sets TAURI_ENV_PLATFORM for its build command.
+      disable: Boolean(process.env.TAURI_ENV_PLATFORM),
       registerType: 'autoUpdate',
       manifest: {
         name: 'OpenJarvis',

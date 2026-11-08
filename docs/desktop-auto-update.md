@@ -173,3 +173,5 @@ speech model for meeting recordings (`[speech] model = "small"`,
 `compute_type = "int8"`, which a laptop CPU runs). Those keys are written only
 when missing, so edits survive restarts and a user's own MCP servers are kept. The "Share your savings" pop-up and
 the speech and gateway notices are hidden. The sidebar also hides Agents, Cockpit and Get Started (their URLs still work); Settings → Appearance → "Show advanced pages", shown only in a guest build, brings them back.
+
+Installing a new build over an old one shows the new interface at once: the desktop build ships no service worker (`vite.config.ts` disables `VitePWA` when Tauri sets `TAURI_ENV_PLATFORM`), and on Windows the app deletes, before its window opens, the `EBWebView\Default\Service Worker` folder that builds up to 1.0.1 left behind, which kept serving their cached interface. Chats and settings live elsewhere and are kept. `build-installer.sh` fails a build whose frontend still ships a worker.
