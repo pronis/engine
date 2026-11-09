@@ -300,6 +300,20 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         long_messages = [
             {"role": m.role, "content": m.content} for m in request_body.messages
         ]
+        # What the model holds, asked only for a message long enough to matter.
+        last_text = next(
+            (m["content"] for m in reversed(long_messages) if m["role"] == "user"), ""
+        )
+        window = (
+            await asyncio.to_thread(
+                getattr(engine, "context_length", lambda _model: None), model
+            )
+            if isinstance(last_text, str) and len(last_text) >= long_input.FENCE_MIN
+            else None
+        )
+        sizing = dict(
+            window=window, share=getattr(agent_cfg, "long_input_window_share", 0.0)
+        )
         # Before the reading replaces old documents by notes: read_document
         # gives the model their full text again.
         # Listed only when the agent has the tool, so no note points to it in vain.
@@ -389,6 +403,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                     _ask,
                     long_tokens=agent_cfg.long_input_tokens,
                     chunk_tokens=agent_cfg.long_input_chunk_tokens,
+                    **sizing,
                 )
             except Exception as exc:
                 logging.getLogger("openjarvis.server").error(
@@ -407,6 +422,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             long_messages,
             long_tokens=agent_cfg.long_input_tokens,
             chunk_tokens=agent_cfg.long_input_chunk_tokens,
+            **sizing,
         )
         if request_body.stream and (reads or stated):
             # Reading takes minutes: answer the request now with a status frame

@@ -385,7 +385,12 @@ def grounded(note: str, section: str) -> str:
 
 
 def notes(
-    instruction: str, document: str, ask: Ask, chunk_tokens: int, name: str = ""
+    instruction: str,
+    document: str,
+    ask: Ask,
+    chunk_tokens: int,
+    name: str = "",
+    note_tokens: int = NOTE_TOKENS,
 ) -> str:
     """Notes on the document for the instruction, one call per section, folded
     again while still over chunk_tokens. Cached by instruction and document."""
@@ -403,7 +408,7 @@ def notes(
             if name:
                 label = f"{name}, {label}"
             note = grounded(
-                _call(ask, system, fence(sec, label, rule=False), NOTE_TOKENS), sec
+                _call(ask, system, fence(sec, label, rule=False), note_tokens), sec
             )
             if note and not _nothing(note):
                 kept.append(note)
@@ -438,18 +443,25 @@ def fenced_message(instruction: str, document: str) -> str:
     return f"{instruction}\n\n{RULE}\n\n{blocks}"
 
 
-def condense(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
+def condense(
+    instruction: str,
+    document: str,
+    ask: Ask,
+    chunk_tokens: int,
+    note_tokens: int = NOTE_TOKENS,
+) -> str:
     """The user message that replaces a too-long one: instruction and notes.
     Several files are read one at a time, so no section mixes two of them."""
     docs = documents(document)
     if len(docs) == 1:
         name, text = docs[0]
-        found = notes(
-            instruction, text, ask, chunk_tokens, "" if name == "document" else name
-        )
+        label = "" if name == "document" else name
+        found = notes(instruction, text, ask, chunk_tokens, label, note_tokens)
     else:
         found = "\n\n".join(
-            f"Notes on {name}:\n{notes(instruction, text, ask, chunk_tokens, name)}"
+            "Notes on {}:\n{}".format(
+                name, notes(instruction, text, ask, chunk_tokens, name, note_tokens)
+            )
             for name, text in docs
         )
     # Kept under the whole message too, so a later turn's history finds it.
@@ -574,10 +586,46 @@ class Prepared:
     final: str | None = None
 
 
+@dataclass(frozen=True)
+class Sizes:
+    #: A document over this many tokens is read in sections.
+    long: int
+    #: The size of a section read for notes.
+    chunk: int
+    #: The tokens one section's note may take.
+    note: int
+
+
+def sized(
+    window: int | None, long_tokens: int, chunk_tokens: int, share: float
+) -> Sizes:
+    """The reading sizes for a model that holds `window` tokens, `share` of
+    which a document may fill (the rest is the instruction, the history, the
+    tools and the answer). A model of unknown window, or a share of 0, gets
+    the configured sizes; a window only ever raises them, so a small model is
+    read as before."""
+    if not isinstance(window, int) or window <= 0 or share <= 0:
+        return Sizes(long_tokens, chunk_tokens, NOTE_TOKENS)
+    budget = int(window * share)
+    chunk = max(chunk_tokens, budget // 2)
+    return Sizes(max(long_tokens, budget), chunk, max(NOTE_TOKENS, chunk // 8))
+
+
 def prepare(
-    messages: list[dict], ask: Ask, *, long_tokens: int, chunk_tokens: int
+    messages: list[dict],
+    ask: Ask,
+    *,
+    long_tokens: int,
+    chunk_tokens: int,
+    window: int | None = None,
+    share: float = 0.0,
 ) -> Prepared:
-    """Messages are {"role", "content", ...}. Either 0 turns the feature off."""
+    """Messages are {"role", "content", ...}. Either 0 turns the feature off.
+
+    `window` and `share` size the reading of the last message (`sized`); an
+    earlier message is still shortened past `long_tokens`, so several long
+    documents in one conversation never fill the window together, and a
+    translation keeps `chunk_tokens` sections, each one capped answer."""
     out = [dict(m) for m in messages]
     if long_tokens <= 0 or chunk_tokens <= 0:
         return Prepared(out)
@@ -589,11 +637,14 @@ def prepare(
         m["content"] = _shorten(m, long_tokens)
 
     instruction, document = split(out[last].get("content") or "")
-    mode = _mode(instruction, document, long_tokens, chunk_tokens)
+    sizes = sized(window, long_tokens, chunk_tokens, share)
+    mode = _mode(instruction, document, sizes.long, chunk_tokens)
     if mode == "transform":
         return Prepared(out, transform(instruction, document, ask, chunk_tokens))
     if mode == "condense":
-        out[last]["content"] = condense(instruction, document, ask, chunk_tokens)
+        out[last]["content"] = condense(
+            instruction, document, ask, sizes.chunk, sizes.note
+        )
     elif mode == "fence":
         out[last]["content"] = fenced_message(instruction, document)
     return Prepared(out)
@@ -610,7 +661,12 @@ def _mode(instruction: str, document: str, long_tokens: int, chunk_tokens: int) 
 
 
 def reads_in_sections(
-    messages: list[dict], *, long_tokens: int, chunk_tokens: int
+    messages: list[dict],
+    *,
+    long_tokens: int,
+    chunk_tokens: int,
+    window: int | None = None,
+    share: float = 0.0,
 ) -> bool:
     """True when prepare() will call the model: minutes of silence to a client
     that streams, so the route tells it first."""
@@ -620,7 +676,8 @@ def reads_in_sections(
     if not users:
         return False
     instruction, document = split(users[-1].get("content") or "")
-    return _mode(instruction, document, long_tokens, chunk_tokens) in (
+    long = sized(window, long_tokens, chunk_tokens, share).long
+    return _mode(instruction, document, long, chunk_tokens) in (
         "condense",
         "transform",
     )

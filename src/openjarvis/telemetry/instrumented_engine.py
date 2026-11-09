@@ -663,6 +663,9 @@ class InstrumentedEngine(InferenceEngine):
     def list_models(self) -> List[str]:
         return self._inner.list_models()
 
+    def context_length(self, model: str) -> int | None:
+        return self._inner.context_length(model)
+
     def health(self) -> bool:
         return self._inner.health()
 
