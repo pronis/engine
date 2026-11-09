@@ -120,6 +120,13 @@ class MultiEngine(InferenceEngine):
         self._refresh_map()
         return list(self._model_map.keys())
 
+    def context_length(self, model: str) -> int | None:
+        try:
+            engine = self._engine_for(model)
+        except ValueError:  # no engine lists it: its window is unknown too
+            return None
+        return engine.context_length(model)
+
     def engine_key_for(self, model: str) -> str | None:
         """Return the registry key of the engine advertising *model*."""
         key = self._model_key_map.get(model)

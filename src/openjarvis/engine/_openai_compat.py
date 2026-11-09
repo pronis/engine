@@ -347,7 +347,22 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             )
             return []
         data = resp.json()
-        return [m["id"] for m in data.get("data", [])]
+        rows = data.get("data", [])
+        self._windows = {
+            m["id"]: m["context_length"]
+            for m in rows
+            if isinstance(m.get("context_length"), int) and m["context_length"] > 0
+        }
+        return [m["id"] for m in rows]
+
+    def context_length(self, model: str) -> int | None:
+        """The model's window from the server's own list (``context_length``,
+        OpenRouter's field), listed again only for a model not seen with one."""
+        windows = getattr(self, "_windows", {})
+        if model not in windows:
+            self.list_models()
+            windows = getattr(self, "_windows", {})
+        return windows.get(model)
 
     def health(self) -> bool:
         try:

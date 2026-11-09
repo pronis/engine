@@ -145,6 +145,10 @@ class InferenceEngine(ABC):
         """
         return True
 
+    def context_length(self, model: str) -> int | None:
+        """Tokens *model* holds, when the engine's server says; None if unknown."""
+        return None
+
     def close(self) -> None:
         """Release resources (HTTP clients, connections, threads, etc.)."""
 

@@ -146,10 +146,13 @@ On later turns the chat keeps only the notes or an excerpt of an earlier long do
 A long document takes a few minutes, since each section is one model call. If a
 call fails, the chat shows the error; no partial answer is returned.
 
+How much counts as long depends on the model. When the model's server lists its window (`context_length` on `/v1/models`, as the HAI OS guest door does), a document may fill `long_input_window_share` of it and is sent whole up to there: with the default half, a model that holds 131,072 tokens reads a 60,000-token document in one call, and a model that holds 32,768 tokens reads anything over 16,384 tokens in sections of 8,192. Notes then get an eighth of a section each, never less than 800 tokens. A rewrite keeps `long_input_chunk_tokens` sections whatever the model, since each section's result is one answer of at most about 4,000 tokens, and an earlier long message is still shortened past `long_input_tokens`, so several documents in one conversation do not fill the window together. A model whose window is not listed gets the fixed sizes below.
+
 ```toml
 [agent]
 long_input_tokens = 6000        # read section by section above this (0 = off)
 long_input_chunk_tokens = 3000  # size of one section
+long_input_window_share = 0.5   # share of a listed window a document may fill (0 = fixed sizes)
 ```
 
 Sizes are estimated at 3.5 characters per token. Requests that carry their own

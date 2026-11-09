@@ -604,6 +604,11 @@ class FakeEngine:
     def list_models(self):
         return ["m"]
 
+    window = None
+
+    def context_length(self, model):
+        return self.window
+
 
 def _client(agent_cfg=None):
     from fastapi import FastAPI
@@ -829,3 +834,80 @@ def test_route_points_to_no_reread_without_the_tool(stream):
     assert r.status_code == 200
     assert engine.attached[0] == []
     assert "read_document" not in "\n".join(str(m.content) for m in engine.seen[-1])
+
+
+# ---------------------------------------------------------------- sized by the model
+
+
+def test_a_model_of_unknown_window_keeps_the_configured_sizes():
+    assert li.sized(None, 6000, 3000, 0.5) == li.Sizes(6000, 3000, li.NOTE_TOKENS)
+    assert li.sized(131072, 6000, 3000, 0) == li.Sizes(6000, 3000, li.NOTE_TOKENS)
+
+
+def test_a_window_raises_the_sizes_and_never_lowers_them():
+    big = li.sized(131072, 6000, 3000, 0.5)
+    assert big == li.Sizes(65536, 32768, 4096)
+    assert li.sized(4096, 6000, 3000, 0.5) == li.Sizes(6000, 3000, li.NOTE_TOKENS)
+
+
+def _long_doc() -> str:
+    doc = _doc(150)
+    assert 16384 < li.tokens(doc) < 65536
+    return doc
+
+
+def test_a_big_window_reads_a_long_document_whole():
+    ask = Fake()
+    doc = _long_doc()
+    msgs = _msgs(("user", f"{INSTR}\n\n{doc}"))
+    whole = li.prepare(
+        msgs, ask, long_tokens=6000, chunk_tokens=3000, window=131072, share=0.5
+    )
+    assert ask.calls == [] and doc[:200] in whole.messages[0]["content"]
+    assert not li.reads_in_sections(
+        msgs, long_tokens=6000, chunk_tokens=3000, window=131072, share=0.5
+    )
+
+
+def test_a_small_window_reads_by_sections_but_in_fewer_bigger_ones():
+    doc = _long_doc()
+    msgs = _msgs(("user", f"{INSTR}\n\n{doc}"))
+    fixed, small = Fake(), Fake()
+    li.prepare(msgs, fixed, long_tokens=6000, chunk_tokens=3000)
+    li._NOTES.clear()
+    li.prepare(
+        msgs, small, long_tokens=6000, chunk_tokens=3000, window=32768, share=0.5
+    )
+    assert len(small.calls) == len(li.sections(doc, 8192)) > 1
+    assert len(small.calls) < len(fixed.calls)
+    assert li.reads_in_sections(
+        msgs, long_tokens=6000, chunk_tokens=3000, window=32768, share=0.5
+    )
+
+
+def test_a_translation_keeps_the_configured_sections_whatever_the_window():
+    # Each section's translation is one answer, capped at ANSWER_CAP tokens.
+    ask = Fake(lambda s, u: _data(u))
+    doc = _doc(60)
+    msgs = _msgs(("user", f"Translate this letter into English:\n\n{doc}"))
+    li.prepare(msgs, ask, long_tokens=6000, chunk_tokens=1000, window=131072, share=0.5)
+    assert len(ask.calls) == len(li.sections(doc, 1000)) > 1
+
+
+def test_an_earlier_long_message_is_shortened_by_the_configured_size():
+    ask = Fake()
+    doc = _doc(60)
+    msgs = _msgs(("user", f"{INSTR}\n\n{doc}"), ("assistant", "ok"), ("user", "thanks"))
+    out = li.prepare(
+        msgs, ask, long_tokens=2000, chunk_tokens=1000, window=131072, share=0.5
+    )
+    assert doc not in out.messages[0]["content"]
+
+
+def test_route_reads_a_long_document_whole_when_the_model_holds_it():
+    client, engine, _ = _client()
+    engine.window = 131072
+    doc = _doc(60)
+    r = client.post("/v1/chat/completions", json=_body(f"{INSTR}\n\n{doc}"))
+    assert r.status_code == 200 and len(engine.seen) == 1
+    assert doc[:200] in engine.seen[0][-1].content
