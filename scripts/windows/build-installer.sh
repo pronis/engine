@@ -8,6 +8,13 @@
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_APP_VERSION   installer version, above the one installed   (required)
 #                            on the laptops: the installer then replaces it as an update
+#   OPENJARVIS_UPDATE_KEY    path of the owner's updater private key      (optional)
+#                            (`npx tauri signer generate --ci -w <path>`, no password; the
+#                            public key beside it as <path>.pub). With it the app checks
+#                            <door>/updates/latest.json and installs a newer version the owner
+#                            publishes there; the build signs the installer and puts it and
+#                            latest.json in dist/guest-updates. Without it the app never
+#                            updates itself.
 # No token is needed: the engine source rides in the installer as engine/ beside the exe
 # (git archive of the branch plus a .engine-bundle stamp holding its commit), and the app
 # copies it on first start instead of cloning, so staff need no git and no repo access.
@@ -53,9 +60,22 @@ if [ ! -f "$uv_dir/uv.exe" ]; then
   rm "$uv_dir/uv.zip"
 fi
 
-# Updater off: the engine-repo pin already drops the plugin; this also stops artifact signing.
-config="$(printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false,"resources":{"%s":"wheels/%s","%s":"engine","%s":"bin/uv.exe"}},"plugins":{"updater":{"active":false}}}' \
-  "$OPENJARVIS_APP_VERSION" "$wheel" "$(basename "$wheel")" "$engine" "$uv_dir/uv.exe")"
+# Without a key the updater is off: the engine-repo pin drops the plugin and nothing is signed.
+# With one it is on, pointed only at the door and trusting only the owner's key, never
+# upstream's endpoint or key. The key is passed by path; it never enters the environment.
+updates=""
+if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then
+  [ -f "$OPENJARVIS_UPDATE_KEY" ] && [ -f "$OPENJARVIS_UPDATE_KEY.pub" ] || {
+    echo "FAIL: OPENJARVIS_UPDATE_KEY needs the key file and its .pub beside it" >&2
+    exit 1
+  }
+  updates="$OPENJARVIS_GUEST_DOOR/updates/latest.json?current={{current_version}}"
+  export OPENJARVIS_GUEST_UPDATES=1
+  export TAURI_SIGNING_PRIVATE_KEY="$OPENJARVIS_UPDATE_KEY"
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+fi
+config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
+  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv.exe=bin/uv.exe")"
 
 cd "$root/frontend"
 npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "$config"
@@ -64,4 +84,13 @@ if [ -e dist/sw.js ] || grep -q registerSW dist/index.html; then
   echo "FAIL: the app's frontend ships a service worker (vite.config.ts VitePWA disable)" >&2
   exit 1
 fi
-ls -l "$root"/frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+nsis="$root/frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+exe="$nsis/OpenJarvis_${OPENJARVIS_APP_VERSION}_x64-setup.exe"
+if [ -n "$updates" ]; then
+  # What the app reads at <door>/updates/latest.json; publishing is copying dist/guest-updates
+  # into the door's updates folder (docs/desktop-auto-update.md).
+  python3 "$root/scripts/guest-updates.py" manifest "$OPENJARVIS_APP_VERSION" \
+    "$OPENJARVIS_GUEST_DOOR" windows-x86_64 "$exe" "$root/dist/guest-updates"
+  ls -l "$root/dist/guest-updates"
+fi
+ls -l "$exe"

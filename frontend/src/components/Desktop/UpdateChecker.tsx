@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useGuestMode } from '../../lib/guest';
+import { updateCheckReady, updaterToggleShown, useGuestMode } from '../../lib/guest';
 
 type UpdateState = 'idle' | 'available' | 'downloading' | 'ready' | 'error';
 
@@ -31,7 +31,6 @@ export function UpdateChecker() {
   const [errorMsg, setErrorMsg] = useState('');
   const [dismissed, setDismissed] = useState(false);
   const updateRef = useRef<any>(null);
-  // Only a confirmed non-guest build has the updater plugin; null (not asked yet) waits.
   const guestMode = useGuestMode();
 
   const checkForUpdate = useCallback(async () => {
@@ -51,7 +50,7 @@ export function UpdateChecker() {
   }, []);
 
   useEffect(() => {
-    if (guestMode !== false) return;
+    if (!updateCheckReady(guestMode)) return;
     if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) {
       return;
     }
@@ -129,7 +128,9 @@ export function UpdateChecker() {
           <div style={styles.actions}>
             <button style={styles.primaryBtn} onClick={handleDownload}>Download</button>
             <button style={styles.secondaryBtn} onClick={() => setDismissed(true)}>Later</button>
-            <button style={styles.muteBtn} onClick={handleDisable}>Disable auto-updates</button>
+            {updaterToggleShown(guestMode) && (
+              <button style={styles.muteBtn} onClick={handleDisable}>Disable auto-updates</button>
+            )}
           </div>
         </div>
       )}

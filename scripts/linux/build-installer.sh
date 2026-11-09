@@ -11,6 +11,9 @@
 #   OPENJARVIS_APP_VERSION   bundle version                              (required)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_UV_VERSION    uv to bundle                                (default: 0.13.1)
+#   OPENJARVIS_UPDATE_KEY    the owner's updater key, as in the Windows script (optional): the
+#                            AppImage then updates itself from the door, and it joins the
+#                            same dist/guest-updates/latest.json. The .deb never self-updates.
 # Gmail sign-in: see the Windows script (~/.config/hai/google-client.json is embedded by build.rs).
 set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
@@ -63,8 +66,20 @@ if [ ! -f "$uv_dir/uv" ]; then
   rm "$uv_dir/uv.tar.gz"
 fi
 
-config="$(printf '{"version":"%s","bundle":{"createUpdaterArtifacts":false,"resources":{"%s":"wheels/%s","%s":"engine","%s":"bin/uv"}},"plugins":{"updater":{"active":false}}}' \
-  "$OPENJARVIS_APP_VERSION" "$wheel" "$(basename "$wheel")" "$engine" "$uv_dir/uv")"
+# The updater as in the Windows script: off without a key, the door and the owner's key with one.
+updates=""
+if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then
+  [ -f "$OPENJARVIS_UPDATE_KEY" ] && [ -f "$OPENJARVIS_UPDATE_KEY.pub" ] || {
+    echo "FAIL: OPENJARVIS_UPDATE_KEY needs the key file and its .pub beside it" >&2
+    exit 1
+  }
+  updates="$OPENJARVIS_GUEST_DOOR/updates/latest.json?current={{current_version}}"
+  export OPENJARVIS_GUEST_UPDATES=1
+  export TAURI_SIGNING_PRIVATE_KEY="$OPENJARVIS_UPDATE_KEY"
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+fi
+config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
+  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv=bin/uv")"
 
 cd "$root/frontend"
 [ -d node_modules ] || npm ci
@@ -73,5 +88,10 @@ NO_STRIP=1 npx tauri build --bundles appimage deb --config "$config"
 if [ -e dist/sw.js ] || grep -q registerSW dist/index.html; then
   echo "FAIL: the app's frontend ships a service worker (vite.config.ts VitePWA disable)" >&2
   exit 1
+fi
+if [ -n "$updates" ]; then
+  appimage="$(ls -t "$root"/frontend/src-tauri/target/release/bundle/appimage/*_"$OPENJARVIS_APP_VERSION"_*.AppImage | head -1)"
+  python3 "$root/scripts/guest-updates.py" manifest "$OPENJARVIS_APP_VERSION" \
+    "$OPENJARVIS_GUEST_DOOR" linux-x86_64 "$appimage" "$root/dist/guest-updates"
 fi
 ls -l "$root"/frontend/src-tauri/target/release/bundle/appimage/*.AppImage "$root"/frontend/src-tauri/target/release/bundle/deb/*.deb

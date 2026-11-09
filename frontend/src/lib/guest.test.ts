@@ -14,6 +14,7 @@ import {
   agentNoticesHidden,
   speechControlsShown,
   updaterToggleShown,
+  updateCheckReady,
   sourceNoticesReady,
   GUEST_HIDDEN_SOURCES,
   getGuestMode,
@@ -116,6 +117,12 @@ describe('auto-update in a guest build', () => {
     expect(updaterToggleShown(true)).toBe(false);
     expect(updaterToggleShown(false)).toBe(true);
     expect(updaterToggleShown(null)).toBe(true);
+  });
+
+  it('checks for updates in a guest build too, once guest mode is known', () => {
+    expect(updateCheckReady(true)).toBe(true);
+    expect(updateCheckReady(false)).toBe(true);
+    expect(updateCheckReady(null)).toBe(false);
   });
 });
 
