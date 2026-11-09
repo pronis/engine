@@ -41,6 +41,14 @@ export function useGuestMode(): boolean | null {
   );
 }
 
+/**
+ * Outside the desktop shell: the phone app (VITE_REMOTE_AGENT) is the simplified staff app unless
+ * built with VITE_GUEST_MODE=0, the owner's full one; the web build is never a guest.
+ */
+export function remoteGuestMode(env: { VITE_REMOTE_AGENT?: string; VITE_GUEST_MODE?: string }): boolean {
+  return !!env.VITE_REMOTE_AGENT && env.VITE_GUEST_MODE !== '0';
+}
+
 /** Upstream's "Share your savings" pop-up: first visit only, never for a guest. */
 export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean): boolean {
   return guestMode === false && !seen;

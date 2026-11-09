@@ -14,7 +14,7 @@ import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
-import { loadGuestMode, setGuestMode, shouldOpenOptIn, useGuestMode } from './lib/guest';
+import { loadGuestMode, remoteGuestMode, setGuestMode, shouldOpenOptIn, useGuestMode } from './lib/guest';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
@@ -121,10 +121,10 @@ export default function App() {
     return () => clearInterval(interval);
   }, [optInEnabled, optInDisplayName, optInAnonId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Is this a guest build? Only the desktop shell can say.
+  // Is this a guest build? The desktop shell says; the phone app's is set at build time.
   useEffect(() => {
     if (!isTauri()) {
-      setGuestMode(false);
+      setGuestMode(remoteGuestMode(import.meta.env));
       return;
     }
     loadGuestMode(async () => (await import('@tauri-apps/api/core')).invoke('get_guest_mode'));

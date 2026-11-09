@@ -6,6 +6,7 @@
 # Build-time settings come from the environment (nothing is tracked):
 #   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port   (required)
 #   OPENJARVIS_APP_VERSION   app version                           (optional, default: the crate's)
+#   OPENJARVIS_FULL_APP=1    the owner's full app instead of the simplified staff one (optional)
 #   ANDROID_HOME / NDK_HOME  SDK and NDK                           (default: ~/Android/Sdk, newest ndk)
 # Debug build: Gradle signs it with the Android debug keystore; the owner has not named a release key yet.
 set -euo pipefail
@@ -25,6 +26,7 @@ rustup target list --installed 2>/dev/null | grep -q aarch64-linux-android \
   || { echo "FAIL: rustup target add aarch64-linux-android" >&2; exit 1; }
 
 export VITE_REMOTE_AGENT=1
+export VITE_GUEST_MODE="${OPENJARVIS_FULL_APP:+0}"
 export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
 export TAURI_APP_PATH=src-tauri-android
 cd "$root/frontend"
