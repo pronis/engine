@@ -14,6 +14,21 @@ from typing import Any, Dict, List, Optional, Sequence
 from openjarvis.core.types import Message
 
 
+class QueueStatus(str):
+    """An empty token from ``stream()`` saying the request waits in a queue.
+
+    Empty, so a consumer that joins or ``if token:``-tests tokens never sees
+    it; ``ahead`` is the number of requests in front (0 = next).
+    """
+
+    ahead: int
+
+    def __new__(cls, ahead: int) -> "QueueStatus":
+        obj = super().__new__(cls, "")
+        obj.ahead = ahead
+        return obj
+
+
 @dataclass(slots=True)
 class StreamChunk:
     """A single chunk from a streaming LLM response.

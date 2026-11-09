@@ -3,6 +3,7 @@ import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch, readNotice } from '../../lib/sse';
+import { notifyAnswerReady } from '../../lib/answer-notify';
 import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
 import {
   ATTACH_ACCEPT,
@@ -284,6 +285,7 @@ export function InputArea() {
         : `Request: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}" → ${selectedModel}`,
     });
 
+    let answered = true;
     try {
       if (deepResearch) {
         for await (const ev of streamResearch(
@@ -528,8 +530,10 @@ export function InputArea() {
       // If we tore out mid-research, make sure the live System panel
       // numbers don't get stuck on the last sample.
       useAppStore.getState().setLiveEnergy(null);
+      answered = false;
     } finally {
       if (!accumulatedContent) {
+        answered = false;
         accumulatedContent = 'No response was generated. Please try again.';
       }
       const totalMs = Date.now() - startTime;
@@ -588,6 +592,7 @@ export function InputArea() {
         message: `Response: ${accumulatedContent.length} chars`,
       });
       abortRef.current = null;
+      if (answered) void notifyAnswerReady(accumulatedContent);
 
       // Research path updates session counters optimistically from the
       // `done` event's usage payload — re-fetching here would overwrite

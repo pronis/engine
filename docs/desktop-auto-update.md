@@ -182,4 +182,6 @@ The speech model downloads when the engine starts. If that fails (no network yet
 
 A newer guest installer for the same door also moves an existing install onto its model: at launch, a saved source that is still the build's door with another model is switched to the build's model (a source the user moved elsewhere is left alone), and the engine lists the model it serves first, so the chat opens on it. `OPENJARVIS_APP_VERSION` sets the installer's version; set it above the version installed on the laptops so the installer replaces it as an update.
 
+When the door queues a chat because the shared model is busy, the chat shows "Waiting for the shared model — N ahead" ("— next" at the front) until the first words arrive; past the door's wait limit the chat ends with an error message instead of an empty answer. This covers a plain chat; a chat run by an agent with tools does not show the place.
+
 A guest build's speech goes through the door's audio routes: a fresh install, and an existing install still on the door at launch, gets `[speech] backend = "openai"`, `tts_backend = "openai_tts"` and `api_base = "<door>/v1"` (the door picks its own voice and model; the backends are written only when missing, `api_base` follows the build's door), so text-to-speech, auto-speak and the microphone work and no speech model is downloaded on the laptop.
