@@ -78,7 +78,7 @@ export function Sidebar() {
       {!sidebarOpen && (
         <button
           onClick={toggleSidebar}
-          className="fixed top-3 left-3 z-30 p-2 rounded-lg transition-colors cursor-pointer"
+          className="fixed top-3 max-md:top-12 left-3 z-30 p-2 rounded-lg transition-colors cursor-pointer"
           style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-secondary)' }}
           onMouseEnter={(e) => (e.currentTarget.style.background = 'var(--color-bg-tertiary)')}
           onMouseLeave={(e) => (e.currentTarget.style.background = 'var(--color-bg-secondary)')}
@@ -90,7 +90,7 @@ export function Sidebar() {
       <aside
         className={`
           flex flex-col h-full shrink-0 transition-all duration-200 ease-in-out overflow-hidden
-          fixed md:relative z-30
+          fixed md:relative z-30 max-md:top-12 max-md:bottom-0 max-md:h-auto
           ${sidebarOpen ? 'w-[260px]' : 'w-0'}
         `}
         style={{
@@ -170,7 +170,7 @@ export function Sidebar() {
             </div>
             {!modelLoading && (
               <kbd
-                className="text-[10px] px-1.5 py-0.5 rounded font-mono"
+                className="text-[10px] px-1.5 py-0.5 rounded font-mono max-md:hidden"
                 style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
               >
                 ⌘K

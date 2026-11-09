@@ -80,7 +80,7 @@ export function StatusRibbon() {
     <div
       data-ribbon
       data-pulse={state}
-      className="relative shrink-0 z-20 flex items-center gap-3 px-3 h-9 text-xs"
+      className="relative shrink-0 z-20 flex items-center gap-3 px-3 h-9 max-md:h-12 text-xs"
       style={{
         background: 'var(--color-sidebar)',
         borderBottom: '1px solid var(--color-border)',

@@ -754,3 +754,6 @@
   background: var(--color-accent);
   text-decoration: none;
 }
+/* Phone build (main.tsx adds the class): scale rem text and spacing, and keep tap targets thumb-sized. */
+html.phone { font-size: 18px; }
+html.phone button { min-height: 44px; min-width: 44px; }

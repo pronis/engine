@@ -101,3 +101,37 @@ export function visiblePages<T extends { path: string }>(
 ): readonly T[] {
   return guestMode === true && !showAdvanced ? items.filter((i) => !GUEST_HIDDEN_PAGES.includes(i.path)) : items;
 }
+
+/** Below this CSS width (Tailwind's `md`) the sidebar and dock overlay the chat instead of sitting beside it. */
+export const NARROW_MAX = 768;
+
+export function isNarrow(width: number): boolean {
+  return width < NARROW_MAX;
+}
+
+/** Panels start closed on a narrow screen whatever was saved; wide screens keep the saved choice. */
+export function panelStartsOpen(width: number, saved = true): boolean {
+  return !isNarrow(width) && saved;
+}
+
+/** A guest's status chips and messages skip the sources the guest build hides. */
+export function sourceHiddenInGuest(id: string, guestMode: boolean | null): boolean {
+  return guestMode === true && GUEST_HIDDEN_SOURCES.includes(id);
+}
+
+/** The empty chat's data-source and messaging shortcuts lead to pages a guest does not have. */
+export function emptyChatCardsShown(guestMode: boolean | null): boolean {
+  return guestMode !== true;
+}
+
+export function emptyChatHint(guestMode: boolean | null): string {
+  return guestMode === true ? 'Ask anything.' : 'Ask anything. Your AI runs locally — private, fast, and always available.';
+}
+
+/** The Android build: one gate for everything that only makes sense on a phone. */
+export const phoneBuild = (): boolean => !!import.meta.env.VITE_REMOTE_AGENT;
+
+/** The phone build's door serves no websocket, so the agent event stream is not opened there. */
+export function agentStreamWanted(remoteBuild: boolean): boolean {
+  return !remoteBuild;
+}

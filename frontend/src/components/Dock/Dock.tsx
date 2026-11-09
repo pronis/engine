@@ -35,7 +35,9 @@ export function Dock() {
     <aside
       data-dock
       data-open={open ? 'true' : 'false'}
-      className="flex flex-col h-full shrink-0 overflow-hidden transition-all duration-200 ease-in-out"
+      className={`flex flex-col h-full shrink-0 overflow-hidden transition-all duration-200 ease-in-out ${
+        open ? 'max-md:fixed max-md:top-12 max-md:bottom-0 max-md:h-auto max-md:right-0 max-md:z-30 max-md:max-w-[85vw]' : 'max-md:hidden'
+      }`}
       style={{
         width: open ? DOCK_WIDTH : RAIL_WIDTH,
         background: 'var(--color-sidebar)',

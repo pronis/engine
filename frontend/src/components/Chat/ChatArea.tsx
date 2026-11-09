@@ -8,6 +8,7 @@ import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
 import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
 import { listConnectors } from '../../lib/connectors-api';
+import { emptyChatCardsShown, emptyChatHint, useGuestMode } from '../../lib/guest';
 import { useApprovalCardDuringChat } from '../Dock/ApprovalsTab';
 
 function getGreeting(): string {
@@ -24,6 +25,7 @@ export function ChatArea() {
   const systemPanelOpen = useAppStore((s) => s.systemPanelOpen);
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
   const navigate = useNavigate();
+  const guestMode = useGuestMode();
   const listRef = useRef<HTMLDivElement>(null);
   const shouldAutoScroll = useRef(true);
   const wasStreaming = useRef(false);
@@ -194,11 +196,11 @@ export function ChatArea() {
               {getGreeting()}
             </h2>
             <p className="text-sm text-center max-w-sm mb-6" style={{ color: 'var(--color-text-secondary)' }}>
-              Ask anything. Your AI runs locally — private, fast, and always available.
+              {emptyChatHint(guestMode)}
             </p>
 
             {/* Quick action hints */}
-            <div className="flex gap-3">
+            {emptyChatCardsShown(guestMode) && <div className="flex gap-3">
               <button
                 onClick={() => navigate('/data-sources')}
                 className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
@@ -227,7 +229,7 @@ export function ChatArea() {
                 <MessageSquare size={14} style={{ color: 'var(--color-accent)' }} />
                 Set Up Messaging Channels
               </button>
-            </div>
+            </div>}
           </div>
         ) : (
           <div className="max-w-[var(--chat-max-width)] mx-auto px-4 py-6">

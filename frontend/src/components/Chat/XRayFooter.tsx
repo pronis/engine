@@ -92,7 +92,7 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
           style={{ background: 'var(--color-accent)' }}
         />
         <span
-          className="text-[11px] flex-1"
+          className="text-[11px] flex-1 min-w-0 max-md:truncate"
           style={{ color: 'var(--color-text-tertiary)', fontFamily: 'system-ui' }}
         >
           {summary}

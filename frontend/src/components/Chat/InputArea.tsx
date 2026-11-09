@@ -1,3 +1,4 @@
+import { phoneBuild } from '../../lib/guest';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
@@ -622,7 +623,8 @@ export function InputArea() {
   ]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // no hardware keyboard on the phone: Enter is a newline there, the send button sends
+    if (e.key === 'Enter' && !e.shiftKey && !phoneBuild()) {
       e.preventDefault();
       sendMessage();
     }
@@ -778,7 +780,7 @@ export function InputArea() {
         )}
       </div>
       <PasteHint show={exceedsPasteLimit(input, pasteLimitTokens)} />
-      <div className="flex items-center justify-center mt-2 text-[11px]" style={{ color: 'var(--color-text-tertiary)' }}>
+      <div className="flex items-center justify-center mt-2 text-[11px] max-md:hidden" style={{ color: 'var(--color-text-tertiary)' }}>
         <span>
           <kbd className="font-mono">Enter</kbd> to send &middot;{' '}
           <kbd className="font-mono">Shift+Enter</kbd> for new line
