@@ -308,6 +308,84 @@ def test_condense_is_cached_by_instruction_and_document():
     assert len(ask.calls) == 2 * n
 
 
+# ------------------------------------------------------- several documents
+
+V1 = _doc(20, "Version one sets the budget at 4,000 euros for the hall. ")
+V2 = _doc(20, "Version two sets the budget at 5,500 euros for the hall. ")
+TWO = f"Compare the two versions\n\n---\n\n--- v1.docx\n\n{V1}\n\n--- v2.docx\n\n{V2}"
+
+
+def test_documents_reads_each_file_under_its_name_line():
+    _, doc = li.split(TWO)
+    assert li.documents(doc) == [("v1.docx", V1), ("v2.docx", V2)]
+    assert li.documents("--- report v2 final.pdf\n\nbody") == [
+        ("report v2 final.pdf", "body")
+    ]
+    # A paste without a name line stays one document; so does a bare rule.
+    assert li.documents(V1) == [("document", V1)]
+    assert li.documents(f"---\n{V1}") == [("document", f"---\n{V1}")]
+
+
+def test_condense_reads_each_document_alone_and_labels_the_notes():
+    ask = Fake(
+        lambda s, u: "- " + ("4,000" if "Version one" in u else "5,500") + " euros"
+    )
+    instruction, doc = li.split(TWO)
+    msg = li.condense(instruction, doc, ask, 500)
+    assert ask.calls
+    for _, user, _ in ask.calls:
+        # No section holds text from both files, and each says whose it is.
+        assert ("Version one" in user) != ("Version two" in user)
+        name = "v1.docx" if "Version one" in user else "v2.docx"
+        assert f'<data label="{name}, section ' in user
+    assert {u.count("Version one") > 0 for _, u, _ in ask.calls} == {True, False}
+    notes = msg.split('<data label="notes">')[1]
+    assert notes.index("Notes on v1.docx:\n- 4,000") < notes.index(
+        "Notes on v2.docx:\n- 5,500"
+    )
+    assert "each was read on its own" in msg
+
+
+def test_prepare_two_documents_and_the_history_keeps_their_notes():
+    ask = Fake(
+        lambda s, u: "- " + ("4,000" if "Version one" in u else "5,500") + " euros"
+    )
+    first = li.prepare(
+        [{"role": "user", "content": TWO}], ask, long_tokens=500, chunk_tokens=500
+    )
+    asked = first.messages[0]["content"]
+    assert "Notes on v1.docx:" in asked and "Notes on v2.docx:" in asked
+    n = len(ask.calls)
+    later = li.prepare(
+        [
+            {"role": "user", "content": TWO},
+            {"role": "assistant", "content": "V2 costs more."},
+            {"role": "user", "content": "And the dates?"},
+        ],
+        ask,
+        long_tokens=500,
+        chunk_tokens=500,
+    )
+    assert len(ask.calls) == n  # the earlier turn was not read again
+    assert later.messages[0]["content"] == asked
+
+
+def test_two_short_documents_are_fenced_each_under_its_name():
+    msg = li.fenced_message("Compare", "--- a.txt\n\nAlpha.\n\n--- b.txt\n\nBeta.")
+    assert msg.count(li.RULE) == 1
+    assert '<data label="a.txt">\nAlpha.\n</data>' in msg
+    assert '<data label="b.txt">\nBeta.\n</data>' in msg
+
+
+def test_transform_of_two_documents_keeps_each_under_its_name():
+    ask = Fake(lambda s, u: u.split("<data")[1].replace("Version", "Versie"))
+    _, doc = li.split(TWO)
+    out = li.transform("Translate", doc, ask, 5000)
+    v1, v2 = out.split("\n\n--- v2.docx\n\n")
+    assert v1.startswith("--- v1.docx\n\n") and "Versie one" in v1 and "two" not in v1
+    assert "Versie two" in v2 and "one" not in v2
+
+
 def test_a_failed_or_empty_call_raises():
     def boom(*_):
         raise TimeoutError("door down")
