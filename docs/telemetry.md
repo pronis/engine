@@ -7,7 +7,7 @@ collected, where the data goes, and how to opt out.
 
 ## TL;DR
 
-- **On by default**, anonymous, no chat content.
+- **On by default**, anonymous, no chat content. `[analytics] enabled = false` in `config.toml` turns it off, backend and frontend alike. A guest build writes that line on its first start (and once on an install seeded before 1.0.5), so a staff laptop reports nothing; the user can set it back.
 - **Anonymous** — one random UUID per install, no email, no name, no IP.
 - **No chat content, ever.** Only counts, timings, and feature names.
 - **Self-hosted backend** on the OpenJarvis team's PostHog instance —
