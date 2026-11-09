@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenJarvis Staff",
+  "productName": "HAI OS",
   "version": "1.0.0",
   "identifier": "com.openjarvis.staff",
   "build": {
@@ -8,7 +8,7 @@
     "beforeBuildCommand": "npm run build:tauri"
   },
   "app": {
-    "windows": [{ "title": "OpenJarvis Staff" }],
+    "windows": [{ "title": "HAI OS" }],
     "security": {
       "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:; img-src 'self' data: blob:; media-src 'self' blob:"
     }
