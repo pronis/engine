@@ -1025,6 +1025,19 @@ fn with_updater<R: tauri::Runtime>(
     }
 }
 
+#[cfg(target_os = "linux")]
+const APPIMAGE_ENV_STRIP: [&str; 9] = [
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "APPIMAGE",
+    "APPIMAGE_UUID",
+    "APPDIR",
+    "ARGV0",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PYTHONDONTWRITEBYTECODE",
+];
+
 /// Strip AppImage-injected environment from a subprocess command (#455).
 ///
 /// When the OpenJarvis desktop binary is shipped as an AppImage, the AppImage
@@ -1052,13 +1065,12 @@ fn prepare_subprocess_for_appimage(cmd: &mut tokio::process::Command) {
     cmd.creation_flags(0x0800_0000);
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("APPIMAGE").is_some() {
-            cmd.env_remove("LD_LIBRARY_PATH");
-            cmd.env_remove("LD_PRELOAD");
-            cmd.env_remove("APPIMAGE");
-            cmd.env_remove("APPIMAGE_UUID");
-            cmd.env_remove("APPDIR");
-            cmd.env_remove("ARGV0");
+        if std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some() {
+            // AppImageKit's AppRun (AppRun.wrapped) exports PYTHONHOME=$APPDIR/usr/: uv's CPython
+            // then looks for its stdlib in the image and dies on "No module named 'encodings'".
+            for var in APPIMAGE_ENV_STRIP {
+                cmd.env_remove(var);
+            }
         }
     }
 }
@@ -6032,6 +6044,15 @@ mod tests {
         }
         let mut cmd = tokio::process::Command::new(HARMLESS_BIN);
         super::prepare_subprocess_for_appimage(&mut cmd);
+        let removed: Vec<_> = cmd
+            .as_std()
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for var in ["PYTHONHOME", "PYTHONPATH", "LD_LIBRARY_PATH"] {
+            assert!(removed.iter().any(|k| k == var), "{var} not stripped");
+        }
         unsafe {
             if let Some(v) = prev {
                 std::env::set_var("APPIMAGE", v);
