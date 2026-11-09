@@ -20,6 +20,7 @@ import {
   getGuestMode,
   hiddenInGuestMode,
   loadGuestMode,
+  remoteGuestMode,
   setGuestMode,
   shouldOpenOptIn,
   visiblePages,
@@ -140,5 +141,18 @@ describe('sidebar pages in guest mode', () => {
   it('hides nothing outside guest mode, or while it is not known yet', () => {
     expect(paths(false, false)).toEqual(pages.map((p) => p.path));
     expect(paths(null, false)).toEqual(pages.map((p) => p.path));
+  });
+});
+
+describe('the phone app', () => {
+  it('is the simplified staff app unless built as the full one, and the web build is never a guest', () => {
+    expect(remoteGuestMode({ VITE_REMOTE_AGENT: '1' })).toBe(true);
+    expect(remoteGuestMode({ VITE_REMOTE_AGENT: '1', VITE_GUEST_MODE: '' })).toBe(true);
+    expect(remoteGuestMode({ VITE_REMOTE_AGENT: '1', VITE_GUEST_MODE: '0' })).toBe(false);
+    expect(remoteGuestMode({})).toBe(false);
+  });
+
+  it('never opens the savings pop-up in the staff app', () => {
+    expect(shouldOpenOptIn(remoteGuestMode({ VITE_REMOTE_AGENT: '1' }), false)).toBe(false);
   });
 });
