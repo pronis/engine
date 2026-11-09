@@ -56,6 +56,11 @@ _LEGACY_PLANNER_ENGINE = "ollama"
 # Sentinel placed on the queue when the agent thread terminates.
 _DONE = object()
 
+# Seconds between SSE comment frames while a research tool call runs: an
+# extended run is silent for many minutes, which idle timeouts in a client or
+# proxy (60 s is common) cut.
+KEEPALIVE_S = 15.0
+
 
 def _first_nonempty(*values: str) -> str:
     for value in values:
@@ -577,7 +582,15 @@ async def _stream_tool_research(
     still need an approval.
     """
     yield _sse({"type": "search_call", "arguments": {"query": query}})
-    result = await asyncio.to_thread(tool.execute, question=query, depth="extended")
+    call = asyncio.ensure_future(
+        asyncio.to_thread(tool.execute, question=query, depth="extended")
+    )
+    while True:
+        done, _ = await asyncio.wait({call}, timeout=KEEPALIVE_S)
+        if done:
+            break
+        yield ": keepalive\n\n"
+    result = call.result()
     yield _sse({"type": "search_result", "num_hits": None, "top_titles": []})
     if not result.success:
         yield _sse({"type": "error", "message": str(result.content)})
