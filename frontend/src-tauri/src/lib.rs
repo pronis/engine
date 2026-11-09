@@ -189,9 +189,6 @@ fn home_dir() -> String {
         .unwrap_or_default()
 }
 
-/// Resolve full path to a binary by checking common locations.
-/// macOS .app bundles don't inherit the shell PATH, so we probe manually.
-/// `bin/<name>` beside this exe, when the installer shipped one.
 /// Where the installer put its resources (`bin/`, `wheels/`, `engine/`): beside the exe on
 /// Windows; on Linux Tauri's deb and AppImage put them in `<prefix>/lib/<productName>`,
 /// one level above the exe's `bin/`.
@@ -205,6 +202,7 @@ fn bundle_dir() -> Option<std::path::PathBuf> {
     Some(dir.to_path_buf())
 }
 
+/// `bin/<name>` in the bundle, when the installer shipped one.
 fn bundled_bin(name: &str) -> Option<String> {
     let file = if cfg!(target_os = "windows") {
         format!("{name}.exe")
@@ -2671,7 +2669,7 @@ fn bundled_wheel_args(dir: &std::path::Path) -> Vec<String> {
     args
 }
 
-/// `bundled_wheel_args` for the `wheels/` folder beside this exe.
+/// `bundled_wheel_args` for the bundle's `wheels/` folder.
 fn exe_wheel_args() -> Vec<String> {
     bundle_dir()
         .map(|p| bundled_wheel_args(&p.join("wheels")))
