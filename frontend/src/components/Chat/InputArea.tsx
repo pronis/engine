@@ -528,6 +528,7 @@ export function InputArea() {
       answered = false;
     } finally {
       if (!accumulatedContent) {
+        answered = false;
         accumulatedContent = 'No response was generated. Please try again.';
       }
       const totalMs = Date.now() - startTime;
