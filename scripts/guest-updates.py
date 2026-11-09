@@ -11,11 +11,18 @@
       Copies ARTIFACT and its .sig into OUT and adds PLATFORM (windows-x86_64, linux-x86_64)
       to OUT/latest.json, which Tauri's updater reads. A manifest for another version is
       replaced, so OUT holds one version for every platform built for it.
+
+  guest-updates.py verify PUB MANIFEST PLATFORM ARTIFACT
+      Checks the signature MANIFEST holds for PLATFORM against ARTIFACT and the public key file
+      PUB, as the installed app's updater will, before the files are published. Needs
+      `cryptography` (the hai-texting venv has it; the engine's has it with `security-signing`).
 """
 
 from __future__ import annotations
 
+import base64
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -60,6 +67,63 @@ def manifest(version: str, door: str, platform: str, artifact: str, out: str) ->
     return current
 
 
+def verify(pub: str, manifest_path: str, platform: str, artifact: str) -> str:
+    """Raise if the signature does not hold; return the signature's trusted comment."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    # Both files are base64 of minisign text: a comment line, then the base64 key or signature.
+    with open(pub) as f:
+        pk = base64.b64decode(base64.b64decode(f.read().strip()).decode().splitlines()[1])
+    with open(manifest_path) as f:
+        signature = json.load(f)["platforms"][platform]["signature"]
+    lines = base64.b64decode(signature).decode().splitlines()
+    raw = base64.b64decode(lines[1])
+    if pk[:2] != b"Ed" or raw[2:10] != pk[2:10]:
+        raise ValueError("signed by another key")
+    key = Ed25519PublicKey.from_public_bytes(pk[10:42])
+    with open(artifact, "rb") as f:
+        data = f.read()
+    # "ED" signs the BLAKE2b-512 of the file; the global signature covers sig + trusted comment.
+    key.verify(raw[10:74], hashlib.blake2b(data).digest() if raw[:2] == b"ED" else data)
+    trusted = lines[2].removeprefix("trusted comment: ")
+    key.verify(base64.b64decode(lines[3]), raw[10:74] + trusted.encode())
+    return trusted
+
+
+def _selfcheck_verify(d: str) -> None:
+    try:
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ImportError:
+        print("guest-updates verify not checked: no cryptography here")
+        return
+    from cryptography.exceptions import InvalidSignature
+
+    def b64(b: bytes) -> str:
+        return base64.b64encode(b).decode()
+
+    priv, key_id = Ed25519PrivateKey.generate(), b"12345678"
+    pk = priv.public_key().public_bytes_raw()
+    with open(d + "/v.pub", "w") as f:
+        f.write(b64(f"untrusted comment: k\n{b64(b'Ed' + key_id + pk)}\n".encode()))
+    exe = d + "/v.exe"
+    with open(exe, "wb") as f:
+        f.write(b"MZ-real")
+    sig = priv.sign(hashlib.blake2b(b"MZ-real").digest())
+    trusted = "timestamp:1\tfile:v.exe"
+    text = (f"untrusted comment: s\n{b64(b'ED' + key_id + sig)}\ntrusted comment: {trusted}\n"
+            f"{b64(priv.sign(sig + trusted.encode()))}\n")
+    with open(d + "/v.json", "w") as f:
+        json.dump({"platforms": {"windows-x86_64": {"signature": b64(text.encode())}}}, f)
+    assert verify(d + "/v.pub", d + "/v.json", "windows-x86_64", exe) == trusted
+    with open(exe, "wb") as f:
+        f.write(b"MZ-evil")
+    try:
+        verify(d + "/v.pub", d + "/v.json", "windows-x86_64", exe)
+    except InvalidSignature:
+        return
+    raise AssertionError("a changed installer passed")
+
+
 def _selfcheck() -> None:
     with tempfile.TemporaryDirectory() as d:
         exe, out = os.path.join(d, "App_1.0.6_x64-setup.exe"), os.path.join(d, "out")
@@ -81,6 +145,7 @@ def _selfcheck() -> None:
         off = json.loads(config("1.0.6", "", "", ["a=b"]))
         assert off["plugins"]["updater"] == {"active": False}
         assert not off["bundle"]["createUpdaterArtifacts"]
+        _selfcheck_verify(d)
     print("guest-updates selfcheck ok")
 
 
@@ -90,6 +155,8 @@ if __name__ == "__main__":
         print(config(args[0], args[1], args[2], args[3:]))
     elif cmd == "manifest":
         manifest(*args)
+    elif cmd == "verify":
+        print("OK", verify(*args))
     elif cmd == "selfcheck":
         _selfcheck()
     else:
