@@ -24,6 +24,12 @@ import {
   setGuestMode,
   shouldOpenOptIn,
   visiblePages,
+  isNarrow,
+  panelStartsOpen,
+  sourceHiddenInGuest,
+  emptyChatCardsShown,
+  emptyChatHint,
+  agentStreamWanted,
 } from './guest';
 import { SOURCES } from './sources';
 import { reduceNotifications } from './notifications';
@@ -154,5 +160,34 @@ describe('the phone app', () => {
 
   it('never opens the savings pop-up in the staff app', () => {
     expect(shouldOpenOptIn(remoteGuestMode({ VITE_REMOTE_AGENT: '1' }), false)).toBe(false);
+  });
+});
+
+describe('narrow screens and the phone build', () => {
+  it('overlays panels below 768 and keeps wide layouts as they were', () => {
+    expect(isNarrow(412)).toBe(true);
+    expect(isNarrow(767)).toBe(true);
+    expect(isNarrow(768)).toBe(false);
+    expect(panelStartsOpen(412)).toBe(false);
+    expect(panelStartsOpen(412, true)).toBe(false);
+    expect(panelStartsOpen(1280)).toBe(true);
+    expect(panelStartsOpen(1280, true)).toBe(true);
+    expect(panelStartsOpen(1280, false)).toBe(false);
+  });
+
+  it('hides the websocket chip and the empty-chat shortcuts for a guest only', () => {
+    expect(GUEST_HIDDEN_SOURCES.length).toBeGreaterThan(0);
+    for (const id of GUEST_HIDDEN_SOURCES) {
+      expect(sourceHiddenInGuest(id, true)).toBe(true);
+      expect(sourceHiddenInGuest(id, false)).toBe(false);
+      expect(sourceHiddenInGuest(id, null)).toBe(false);
+    }
+    expect(sourceHiddenInGuest('api', true)).toBe(false);
+    expect(emptyChatCardsShown(true)).toBe(false);
+    expect(emptyChatCardsShown(false)).toBe(true);
+    expect(emptyChatHint(true)).toBe('Ask anything.');
+    expect(emptyChatHint(false)).toContain('locally');
+    expect(agentStreamWanted(true)).toBe(false);
+    expect(agentStreamWanted(false)).toBe(true);
   });
 });

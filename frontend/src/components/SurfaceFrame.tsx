@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import { sourceHiddenInGuest, useGuestMode } from '../lib/guest';
 import { durationSince, useSource } from '../lib/sources';
 import type { SourceStatus } from '../lib/sources';
 
@@ -67,6 +68,7 @@ interface SurfaceFrameProps {
 export function SurfaceFrame({ source, title, empty, children, keep, status: given }: SurfaceFrameProps) {
   const live = useSource(source);
   const status = given ?? live;
+  const quiet = sourceHiddenInGuest(source, useGuestMode());
   return (
     <section
       data-surface={source}
@@ -78,20 +80,20 @@ export function SurfaceFrame({ source, title, empty, children, keep, status: giv
         <h2 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
           {title}
         </h2>
-        {status.state !== 'ok' && <SourceChip status={status} />}
+        {!quiet && status.state !== 'ok' && <SourceChip status={status} />}
       </header>
       {status.state === 'ok' && children}
-      {status.state === 'empty' && (
+      {!quiet && status.state === 'empty' && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
           Nothing yet. {empty}
         </p>
       )}
-      {status.state === 'offline' && (
+      {!quiet && status.state === 'offline' && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
           {status.label} is configured but unreachable right now.
         </p>
       )}
-      {status.state === 'absent' && (
+      {!quiet && status.state === 'absent' && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
           {status.label} is not configured in this install.
         </p>

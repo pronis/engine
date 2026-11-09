@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
+import { phoneBuild } from './lib/guest';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
 import './index.css';
@@ -23,6 +24,8 @@ function applyTheme() {
 }
 
 applyTheme();
+// The phone build scales rem-based text and spacing and widens tap targets (index.css, `.phone`).
+if (phoneBuild()) document.documentElement.classList.add('phone');
 
 // Fetch the API base URL from the Tauri backend before rendering.
 // This ensures JARVIS_PORT is defined in one place (the Rust backend).

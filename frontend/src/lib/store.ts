@@ -19,7 +19,7 @@ import type { ManagedAgent, PendingApproval } from './api';
 import { appendActivity, toActivityRow } from './activity';
 import type { ActivityInput, ActivityRow } from './activity';
 import { isEmbedOnlyModel } from './model-capabilities';
-import { agentNoticesHidden, getGuestMode } from './guest';
+import { agentNoticesHidden, getGuestMode, panelStartsOpen } from './guest';
 import { appendNotification, toNotification, unreadCount } from './notifications';
 import type { Notification, NotificationInput } from './notifications';
 import { serializeToolCallArguments } from './tool-call';
@@ -337,8 +337,8 @@ export const useAppStore = create<AppState>((set, get) => {
     settings: loadSettings(),
 
     commandPaletteOpen: false,
-    sidebarOpen: true,
-    systemPanelOpen: dock.open,
+    sidebarOpen: panelStartsOpen(typeof window === 'undefined' ? Infinity : window.innerWidth),
+    systemPanelOpen: panelStartsOpen(typeof window === 'undefined' ? Infinity : window.innerWidth, dock.open),
     dockTab: dock.tab,
     approvalHistory: [],
 

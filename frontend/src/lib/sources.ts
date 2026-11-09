@@ -218,6 +218,8 @@ export const SOURCES: SourceDef[] = [
     id: 'agents-ws',
     label: 'Agent event stream',
     fix: '/settings',
+    configured: () => !import.meta.env.VITE_REMOTE_AGENT,
+    needs: 'a door that serves websockets',
     probe: probeWebSocket,
   },
   {
