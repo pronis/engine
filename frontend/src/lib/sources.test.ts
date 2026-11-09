@@ -8,7 +8,7 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.fn() }));
 
-import { SOURCES, createSourceRegistry, durationSince } from './sources';
+import { SOURCES, createSourceRegistry, durationSince, loadWhenOk } from './sources';
 import type { ProbeResult } from './sources';
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -106,5 +106,52 @@ describe('source registry', () => {
     expect(durationSince(0, 12000)).toBe('12s');
     expect(durationSince(0, 3 * 60000)).toBe('3m');
     expect(durationSince(0, 2 * 3600000)).toBe('2h');
+  });
+});
+
+describe('loadWhenOk', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('waits for the engine to answer, then loads once', async () => {
+    let next: ProbeResult = { state: 'offline', detail: 'unreachable' };
+    const reg = createSourceRegistry([{ id: 'api', label: 'API', probe: async () => next, intervalMs: 100 }]);
+    const load = vi.fn(async () => {});
+    const stop = loadWhenOk(reg, 'api', load);
+
+    await vi.advanceTimersByTimeAsync(250);
+    expect(reg.get('api').state).toBe('offline');
+    expect(load).not.toHaveBeenCalled();
+
+    next = { state: 'ok' };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    next = { state: 'offline', detail: 'unreachable' };
+    await vi.advanceTimersByTimeAsync(100);
+    next = { state: 'ok' };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(load).toHaveBeenCalledTimes(1);
+    stop();
+  });
+
+  it('tries again on the next ok when a load fails', async () => {
+    let next: ProbeResult = { state: 'ok' };
+    const reg = createSourceRegistry([{ id: 'api', label: 'API', probe: async () => next, intervalMs: 100 }]);
+    const load = vi.fn().mockRejectedValueOnce(new Error('503')).mockResolvedValue(undefined);
+    const stop = loadWhenOk(reg, 'api', load);
+
+    await flush();
+    expect(load).toHaveBeenCalledTimes(1);
+    next = { state: 'offline', detail: 'unreachable' };
+    await vi.advanceTimersByTimeAsync(100);
+    next = { state: 'ok' };
+    await vi.advanceTimersByTimeAsync(100);
+    expect(load).toHaveBeenCalledTimes(2);
+    stop();
   });
 });
