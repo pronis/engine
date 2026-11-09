@@ -322,6 +322,10 @@ class GuardrailsEngine(InferenceEngine):
         """Delegate to wrapped engine."""
         return self._engine.context_length(model)
 
+    def model_name(self, model: str) -> str | None:
+        """Delegate to wrapped engine."""
+        return self._engine.model_name(model)
+
     def health(self) -> bool:
         """Delegate to wrapped engine."""
         return self._engine.health()

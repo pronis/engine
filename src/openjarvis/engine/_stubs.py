@@ -158,6 +158,10 @@ class InferenceEngine(ABC):
         """Tokens *model* holds, when the engine's server says; None if unknown."""
         return None
 
+    def model_name(self, model: str) -> str | None:
+        """Display name the engine's server gives *model*, when it says."""
+        return None
+
     def close(self) -> None:
         """Release resources (HTTP clients, connections, threads, etc.)."""
 

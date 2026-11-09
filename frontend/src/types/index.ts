@@ -53,6 +53,7 @@ export interface TokenUsage {
 export interface MessageTelemetry {
   engine?: string;
   model_id?: string;
+  model_name?: string;
   tokens_per_sec?: number;
   ttft_ms?: number;
   total_ms?: number;

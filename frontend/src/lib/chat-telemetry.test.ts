@@ -66,3 +66,13 @@ describe('chat engine telemetry', () => {
     expect(resolveChatEngine({ selectedModel: 'qwen3:8b' })).toBe('ollama');
   });
 });
+
+import { modelNameFromCompletionChunk } from './chat-telemetry';
+
+describe('modelNameFromCompletionChunk', () => {
+  it('reads the trimmed name and ignores absent or blank ones', () => {
+    expect(modelNameFromCompletionChunk({ telemetry: { model_name: ' Nemotron ' } })).toBe('Nemotron');
+    expect(modelNameFromCompletionChunk({ telemetry: { engine: 'x' } })).toBeUndefined();
+    expect(modelNameFromCompletionChunk({ telemetry: { model_name: ' ' } })).toBeUndefined();
+  });
+});

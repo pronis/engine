@@ -10,14 +10,20 @@ const CLOUD_PREFIXES = [
   'chatgpt-',
 ];
 
-export function engineFromCompletionChunk(data: unknown): string | undefined {
+function telemetryString(data: unknown, key: string): string | undefined {
   if (!data || typeof data !== 'object') return undefined;
   const telemetry = (data as { telemetry?: unknown }).telemetry;
   if (!telemetry || typeof telemetry !== 'object') return undefined;
-  const engine = (telemetry as { engine?: unknown }).engine;
-  if (typeof engine !== 'string' || !engine.trim()) return undefined;
-  return engine.trim();
+  const value = (telemetry as Record<string, unknown>)[key];
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  return value.trim();
 }
+
+export const engineFromCompletionChunk = (data: unknown) => telemetryString(data, 'engine');
+
+// The backend's display name for the model (the door's ``hai_own.name``).
+export const modelNameFromCompletionChunk = (data: unknown) =>
+  telemetryString(data, 'model_name');
 
 export function resolveChatEngine({
   routedEngine,

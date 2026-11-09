@@ -127,6 +127,13 @@ class MultiEngine(InferenceEngine):
             return None
         return engine.context_length(model)
 
+    def model_name(self, model: str) -> str | None:
+        try:
+            engine = self._engine_for(model)
+        except ValueError:
+            return None
+        return engine.model_name(model)
+
     def engine_key_for(self, model: str) -> str | None:
         """Return the registry key of the engine advertising *model*."""
         key = self._model_key_map.get(model)

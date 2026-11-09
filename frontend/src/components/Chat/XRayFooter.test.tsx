@@ -1,0 +1,22 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { XRayFooter } from './XRayFooter';
+
+const NAME = 'NVIDIA-Nemotron-3-Nano-4B-UD-Q4_K_XL';
+
+describe('XRayFooter model', () => {
+  it('shows the backend model name instead of the alias', () => {
+    const html = renderToStaticMarkup(
+      <XRayFooter telemetry={{ engine: 'lmstudio', model_id: 'local', model_name: NAME }} />,
+    );
+    expect(html).toContain(`lmstudio - ${NAME}`);
+    expect(html).not.toContain('- local');
+  });
+
+  it('falls back to model_id without a name', () => {
+    const html = renderToStaticMarkup(
+      <XRayFooter telemetry={{ engine: 'lmstudio', model_id: 'local' }} />,
+    );
+    expect(html).toContain('lmstudio - local');
+  });
+});

@@ -746,6 +746,15 @@ def _telemetry_engine(engine: Any, model: str, use_cloud: bool) -> str:
     return _engine_key_for_model(engine, model) or "ollama"
 
 
+async def _telemetry_model_name(engine: Any, model: str) -> dict[str, str]:
+    """``model_name`` for the finish chunk, only when the backend names *model*."""
+    try:
+        name = await asyncio.to_thread(engine.model_name, model)
+    except Exception:  # a naming failure must never break a finished answer
+        return {}
+    return {"model_name": name} if isinstance(name, str) and name else {}
+
+
 def _uses_direct_cloud_router(engine: Any, model: str) -> bool:
     """Whether *model* should bypass the configured engine for direct cloud."""
     from openjarvis.server.cloud_router import is_cloud_model
@@ -1111,11 +1120,14 @@ async def _handle_agent_stream(
         finish_data["usage"] = response.usage.model_dump()
         if engine is not None:
             # Same label as the direct paths, so the footer never guesses.
+            use_cloud = _uses_direct_cloud_router(engine, model)
             finish_data["telemetry"] = {
-                "engine": _telemetry_engine(
-                    engine, model, _uses_direct_cloud_router(engine, model)
-                )
+                "engine": _telemetry_engine(engine, model, use_cloud)
             }
+            if not use_cloud:
+                finish_data["telemetry"].update(
+                    await _telemetry_model_name(engine, model)
+                )
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
         yield f"data: {_json.dumps(finish_data)}\n\n"
@@ -1445,6 +1457,10 @@ async def _handle_stream(
         # including the explicit local fallback around a stale MultiEngine map.
         finish_dict.setdefault("telemetry", {})
         finish_dict["telemetry"]["engine"] = actual_telemetry_engine
+        if not use_cloud:
+            finish_dict["telemetry"].update(
+                await _telemetry_model_name(engine, model)
+            )
 
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()
