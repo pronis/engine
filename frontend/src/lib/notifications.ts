@@ -3,7 +3,7 @@ import { fetchErrorAgents } from './api';
 import type { ManagedAgent, PendingApproval } from './api';
 import { getGuestMode, hiddenInGuestMode, sourceNoticesReady, useGuestMode } from './guest';
 import { registry } from './sources';
-import type { SourceStatus } from './sources';
+import type { SourceRegistry, SourceStatus } from './sources';
 import type { AgentEvent } from './useAgentEvents';
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';
@@ -157,6 +157,25 @@ export function reduceNotifications(inputs: readonly NotificationInput[], list: 
   return next;
 }
 
+/** The registry listener that turns source states into notices; it stays quiet until the backend has answered once. */
+export function sourceNoticeListener(
+  reg: SourceRegistry,
+  guestMode: boolean | null,
+  push: (input: NotificationInput) => void,
+): () => void {
+  let apiSeenOk = false;
+  return () => {
+    apiSeenOk ||= reg.get('api').state === 'ok';
+    if (!sourceNoticesReady(guestMode, apiSeenOk)) return;
+    for (const status of hiddenInGuestMode(reg.getAll(), getGuestMode())) {
+      push({ source: 'source', status });
+      if (status.id === 'approvals' && Array.isArray(status.data)) {
+        for (const approval of status.data as PendingApproval[]) push({ source: 'approval', approval });
+      }
+    }
+  };
+}
+
 /**
  * Feeds the store from every input the app already has: the source registry
  * (offline transitions and the pending approvals it polls) and the error-agents
@@ -166,15 +185,7 @@ export function reduceNotifications(inputs: readonly NotificationInput[], list: 
 export function useNotificationInputs(push: (input: NotificationInput) => void): void {
   const guestMode = useGuestMode();
   useEffect(() => {
-    const onSources = () => {
-      if (!sourceNoticesReady(guestMode, registry.get('api').state)) return;
-      for (const status of hiddenInGuestMode(registry.getAll(), getGuestMode())) {
-        push({ source: 'source', status });
-        if (status.id === 'approvals' && Array.isArray(status.data)) {
-          for (const approval of status.data as PendingApproval[]) push({ source: 'approval', approval });
-        }
-      }
-    };
+    const onSources = sourceNoticeListener(registry, guestMode, push);
     const unsubscribe = registry.subscribeAll(onSources);
     onSources();
 
