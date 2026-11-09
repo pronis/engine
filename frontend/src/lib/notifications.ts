@@ -157,16 +157,23 @@ export function reduceNotifications(inputs: readonly NotificationInput[], list: 
   return next;
 }
 
-/** The registry listener that turns source states into notices; it stays quiet until the backend has answered once. */
+/** The registry listener that turns source states into notices; it stays quiet until the backend has answered once and every source was asked again. */
 export function sourceNoticeListener(
   reg: SourceRegistry,
   guestMode: boolean | null,
   push: (input: NotificationInput) => void,
 ): () => void {
-  let apiSeenOk = false;
-  return () => {
-    apiSeenOk ||= reg.get('api').state === 'ok';
-    if (!sourceNoticesReady(guestMode, apiSeenOk)) return;
+  let gate: 'waiting' | 'reasking' | 'open' = 'waiting';
+  const listener = () => {
+    if (gate === 'waiting' && guestMode !== null && reg.get('api').state === 'ok') {
+      gate = 'reasking';
+      // each source still holds its last answer from while the engine was down; ask again before calling it news
+      void Promise.all(reg.getAll().map((s) => reg.refresh(s.id))).finally(() => {
+        gate = 'open';
+        listener();
+      });
+    }
+    if (!sourceNoticesReady(guestMode, gate === 'open')) return;
     for (const status of hiddenInGuestMode(reg.getAll(), getGuestMode())) {
       push({ source: 'source', status });
       if (status.id === 'approvals' && Array.isArray(status.data)) {
@@ -174,6 +181,7 @@ export function sourceNoticeListener(
       }
     }
   };
+  return listener;
 }
 
 /**

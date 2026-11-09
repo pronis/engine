@@ -136,15 +136,16 @@ describe('notification normalizer', () => {
 
 describe('source notices while the engine starts', () => {
   // A stand-in registry: the listener reads only get() and getAll().
-  const fakeRegistry = (states: Record<string, SourceStatus>): SourceRegistry => ({
+  const fakeRegistry = (states: Record<string, SourceStatus>, refresh: (id: string) => void = () => {}): SourceRegistry => ({
     subscribe: () => () => {},
     subscribeAll: () => () => {},
     get: (id) => states[id],
     getAll: () => Object.values(states),
-    refresh: async () => {},
+    refresh: async (id) => refresh(id),
   });
+  const settle = () => new Promise((r) => setTimeout(r, 0));
 
-  it('raises nothing until the backend has answered once, then raises a later outage', () => {
+  it('raises nothing until the backend has answered once, then raises a later outage', async () => {
     const states: Record<string, SourceStatus> = {
       api: offline(1000),
       approvals: { id: 'approvals', label: 'Approvals', state: 'offline', since: 1000, detail: 'Load failed' },
@@ -159,11 +160,46 @@ describe('source notices while the engine starts', () => {
     states.api = { ...offline(2000), state: 'ok' };
     states.approvals = { ...states.approvals, state: 'ok', since: 2000 };
     onSources();
+    await settle();
     expect(pushed.length).toBe(2);
     expect(reduceNotifications(pushed)).toEqual([]);
 
     states.api = offline(3000);
     onSources();
     expect(reduceNotifications(pushed).map((n) => n.id)).toEqual(['source:api:offline:3000']);
+  });
+
+  it('asks every source again once the backend answers, so a probe from boot is not news', async () => {
+    const savings: SourceStatus = { id: 'savings', label: 'Energy and cost', state: 'offline', since: 1000, detail: 'Load failed' };
+    const states: Record<string, SourceStatus> = { api: { ...offline(2000), state: 'ok' }, savings };
+    const asked: string[] = [];
+    const pushed: NotificationInput[] = [];
+    const onSources = sourceNoticeListener(
+      fakeRegistry(states, (id) => {
+        asked.push(id);
+        if (id === 'savings') states.savings = { ...savings, state: 'ok', since: 2500, detail: undefined };
+      }),
+      true,
+      (i) => pushed.push(i),
+    );
+
+    onSources();
+    await settle();
+    expect(asked).toContain('savings');
+    expect(pushed.length).toBeGreaterThan(0);
+    expect(reduceNotifications(pushed)).toEqual([]);
+  });
+
+  it('still raises a source that stays down after the backend answers', async () => {
+    const states: Record<string, SourceStatus> = {
+      api: { ...offline(2000), state: 'ok' },
+      savings: { id: 'savings', label: 'Energy and cost', state: 'offline', since: 1000, detail: 'HTTP 500' },
+    };
+    const pushed: NotificationInput[] = [];
+    const onSources = sourceNoticeListener(fakeRegistry(states), true, (i) => pushed.push(i));
+
+    onSources();
+    await settle();
+    expect(reduceNotifications(pushed).map((n) => n.id)).toEqual(['source:savings:offline:1000']);
   });
 });
