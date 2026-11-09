@@ -1927,3 +1927,29 @@ class TestTraceRecording:
         assert trace.query == "stream please"
         # _make_engine streams "Hello", " ", "world".
         assert trace.result == "Hello world"
+
+
+def test_queued_stream_sends_a_status_event_before_the_answer():
+    from openjarvis.engine._stubs import QueueStatus
+
+    engine = _make_engine()
+
+    async def queued_stream(messages, *, model, **kwargs):
+        yield QueueStatus(2)
+        yield QueueStatus(0)
+        yield "Hi"
+
+    engine.stream = queued_stream
+    client = TestClient(create_app(engine, "test-model", config=_test_config()))
+    resp = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "hello"}],
+            "stream": True,
+        },
+    )
+    body = resp.text
+    assert body.count("event: status") == 2
+    order = [body.index(x) for x in ("2 ahead", "next", "Hi")]
+    assert order == sorted(order)

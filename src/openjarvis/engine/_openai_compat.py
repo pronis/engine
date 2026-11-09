@@ -21,10 +21,31 @@ from openjarvis.engine._http_async import (
     STREAM_TRANSPORT_ERRORS,
     AsyncHTTPEngineMixin,
 )
-from openjarvis.engine._stubs import StreamChunk
+from openjarvis.engine._stubs import QueueStatus, StreamChunk
 from openjarvis.intelligence.model_catalog import resolve_model_id_for_engine
 
 logger = logging.getLogger(__name__)
+
+
+def _queued_ahead(line: str) -> int | None:
+    """The place in the shared door's queue from its ``: queued <n>`` comment."""
+    if line.startswith(": queued "):
+        try:
+            return int(line[len(": queued ") :])
+        except ValueError:
+            return None
+    return None
+
+
+def _raise_error_frame(chunk: dict) -> None:
+    """A ``{"error": {...}}`` frame (e.g. the door's ``queue_timeout``) is a failure."""
+    err = chunk.get("error")
+    if err:
+        msg = err.get("message") if isinstance(err, dict) else str(err)
+        kind = err.get("type") if isinstance(err, dict) else None
+        raise EngineConnectionError(
+            f"{msg or 'the engine reported an error'}" + (f" ({kind})" if kind else "")
+        )
 
 
 class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
@@ -214,6 +235,10 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
                 async for line in resp.aiter_lines():
+                    ahead = _queued_ahead(line)
+                    if ahead is not None:
+                        yield QueueStatus(ahead)
+                        continue
                     if not line.startswith("data:"):
                         continue
                     data_str = line[len("data:") :].strip()
@@ -223,6 +248,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
+                    _raise_error_frame(chunk)
                     # A usage frame carries ``"choices": []``: nothing to index.
                     delta = (chunk.get("choices") or [{}])[0].get("delta", {})
                     content = delta.get("content")
@@ -281,6 +307,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         chunk = json.loads(data_str)
                     except json.JSONDecodeError:
                         continue
+                    _raise_error_frame(chunk)
                     choice = (chunk.get("choices") or [{}])[0]
                     delta = choice.get("delta", {})
                     finish = choice.get("finish_reason")
