@@ -17,6 +17,7 @@ from fastapi.responses import StreamingResponse
 from openjarvis.agents import turn_stop
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
+from openjarvis.engine._stubs import QueueStatus
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -452,6 +453,13 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
 
 #: Sent as a status event while a long pasted text is read, until the first token.
 READING_STATUS = "Reading the document section by section…"
+
+
+def queue_message(ahead: int) -> str:
+    """What the chat says while the shared model's queue holds the request."""
+    return "Waiting for the shared model — " + (
+        f"{ahead} ahead" if ahead else "next"
+    )
 
 
 def _sse_event(name: str, data: dict) -> str:
@@ -1302,6 +1310,9 @@ async def _handle_stream(
                         max_tokens=req.max_tokens,
                     )
             async for token in token_iter:
+                if isinstance(token, QueueStatus):
+                    yield _sse_event("status", {"message": queue_message(token.ahead)})
+                    continue
                 full_content += token
                 chunk = ChatCompletionChunk(
                     id=chunk_id,

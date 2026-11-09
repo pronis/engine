@@ -49,4 +49,33 @@ describe('readNotice', () => {
     for await (const ev of streamChat({ model: 'm', messages: [], stream: true })) seen.push(readNotice(ev)?.kind ?? 'chunk');
     expect(seen).toEqual(['status', 'chunk']);
   });
+
+  it('a queued status line shows as the phase until content arrives', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        frames(
+          'event: status\ndata: {"message":"Waiting for the shared model \u2014 2 ahead"}\n\n',
+          'event: status\ndata: {"message":"Waiting for the shared model \u2014 next"}\n\n',
+          'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n',
+          'data: [DONE]\n\n',
+        ),
+      ),
+    );
+    // The same reduction InputArea applies: a notice sets the phase, content clears it.
+    let phase = '';
+    const phases: string[] = [];
+    for await (const ev of streamChat({ model: 'm', messages: [], stream: true })) {
+      const notice = readNotice(ev);
+      if (notice?.kind === 'status') phase = notice.message;
+      else if (JSON.parse(ev.data).choices?.[0]?.delta?.content) phase = '';
+      phases.push(phase);
+    }
+    expect(phases).toEqual([
+      'Waiting for the shared model \u2014 2 ahead',
+      'Waiting for the shared model \u2014 next',
+      '',
+    ]);
+  });
 });
