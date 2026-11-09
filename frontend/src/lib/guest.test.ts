@@ -87,12 +87,13 @@ describe('guest mode', () => {
 });
 
 describe('notices on a fresh guest install', () => {
-  it('waits for guest mode and the first backend probe before any source notice', () => {
-    expect(sourceNoticesReady(null, 'ok')).toBe(false);
-    expect(sourceNoticesReady(true, 'empty')).toBe(false);
-    expect(sourceNoticesReady(false, 'empty')).toBe(false);
-    expect(sourceNoticesReady(true, 'offline')).toBe(true);
-    expect(sourceNoticesReady(false, 'ok')).toBe(true);
+  it('waits for guest mode and a backend that has answered once before any source notice', () => {
+    expect(sourceNoticesReady(null, true)).toBe(false);
+    // the engine still starting: its probes answer offline, which is not an outage
+    expect(sourceNoticesReady(true, false)).toBe(false);
+    expect(sourceNoticesReady(false, false)).toBe(false);
+    expect(sourceNoticesReady(true, true)).toBe(true);
+    expect(sourceNoticesReady(false, true)).toBe(true);
   });
 
   it('silences agent notices for a guest until advanced pages are on', () => {

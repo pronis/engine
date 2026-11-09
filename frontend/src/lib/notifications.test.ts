@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { NOTIFICATIONS_CAP, appendNotification, reduceNotifications, toNotification, unreadCount } from './notifications';
+import { NOTIFICATIONS_CAP, appendNotification, reduceNotifications, sourceNoticeListener, toNotification, unreadCount } from './notifications';
+import type { NotificationInput } from './notifications';
 import type { Notification } from './notifications';
 import type { ManagedAgent, PendingApproval } from './api';
-import type { SourceStatus } from './sources';
+import type { SourceRegistry, SourceStatus } from './sources';
 
 const approval: PendingApproval = {
   id: 'act-1',
@@ -130,5 +131,39 @@ describe('notification normalizer', () => {
     expect(list).toHaveLength(NOTIFICATIONS_CAP);
     expect(list[0].id).toBe(`n${NOTIFICATIONS_CAP + 4}`);
     expect(unreadCount(list)).toBe(NOTIFICATIONS_CAP / 2);
+  });
+});
+
+describe('source notices while the engine starts', () => {
+  // A stand-in registry: the listener reads only get() and getAll().
+  const fakeRegistry = (states: Record<string, SourceStatus>): SourceRegistry => ({
+    subscribe: () => () => {},
+    subscribeAll: () => () => {},
+    get: (id) => states[id],
+    getAll: () => Object.values(states),
+    refresh: async () => {},
+  });
+
+  it('raises nothing until the backend has answered once, then raises a later outage', () => {
+    const states: Record<string, SourceStatus> = {
+      api: offline(1000),
+      approvals: { id: 'approvals', label: 'Approvals', state: 'offline', since: 1000, detail: 'Load failed' },
+    };
+    const pushed: NotificationInput[] = [];
+    const onSources = sourceNoticeListener(fakeRegistry(states), true, (i) => pushed.push(i));
+
+    onSources();
+    onSources();
+    expect(pushed).toEqual([]);
+
+    states.api = { ...offline(2000), state: 'ok' };
+    states.approvals = { ...states.approvals, state: 'ok', since: 2000 };
+    onSources();
+    expect(pushed.length).toBe(2);
+    expect(reduceNotifications(pushed)).toEqual([]);
+
+    states.api = offline(3000);
+    onSources();
+    expect(reduceNotifications(pushed).map((n) => n.id)).toEqual(['source:api:offline:3000']);
   });
 });
