@@ -80,7 +80,7 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
   }
 
   return (
-    <div style={{ borderTop: '1px solid var(--color-border-subtle)', marginTop: '0.375rem' }}>
+    <div>
       {/* Collapsed row */}
       <button
         onClick={() => rows.length > 0 && setExpanded(!expanded)}

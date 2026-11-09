@@ -88,7 +88,7 @@ function CopyMessageButton({ content }: { content: string }) {
   return (
     <button
       onClick={handleCopy}
-      className="p-1 rounded opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
+      className="p-1 rounded opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity cursor-pointer"
       style={{ color: 'var(--color-text-tertiary)' }}
       title="Copy message"
     >
@@ -178,18 +178,23 @@ export function MessageBubble({ message, isLive = false }: Props) {
         </div>
       )}
 
-      {/* Footer: copy + read aloud + x-ray */}
-      <div className="flex items-center gap-2 mt-1.5">
+      {/* Footer: copy + read aloud, then the x-ray line on the same row */}
+      <div
+        className="flex items-start gap-2 mt-1.5"
+        style={{ borderTop: '1px solid var(--color-border-subtle)' }}
+      >
         <CopyMessageButton content={cleanContent} />
         {!isUser && !isLive && (
           <SpeakMessageButton messageId={message.id} content={cleanContent} />
         )}
+        <div className="flex-1 min-w-0 self-center">
+          <XRayFooter
+            usage={message.usage}
+            telemetry={message.telemetry}
+            isResearch={message.isResearch}
+          />
+        </div>
       </div>
-      <XRayFooter
-        usage={message.usage}
-        telemetry={message.telemetry}
-        isResearch={message.isResearch}
-      />
     </div>
   );
 }
