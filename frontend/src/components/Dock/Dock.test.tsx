@@ -146,6 +146,15 @@ describe('ribbon approvals count', () => {
     expect(html).not.toContain('data-source-chip="approvals"');
   });
 
+  it('narrow screens: the menu button leads the ribbon and the dock toggle ends it', () => {
+    statuses.clear();
+    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    const html = render(<StatusRibbon />);
+    expect(html.indexOf('data-ribbon-menu')).toBeGreaterThan(-1);
+    expect(html.indexOf('data-ribbon-menu')).toBeLessThan(html.indexOf('Idle'));
+    expect(html.indexOf('data-ribbon-dock')).toBeGreaterThan(html.indexOf('data-ribbon-avatar'));
+  });
+
   it('offline: the chip replaces the count', () => {
     statuses.clear();
     setSource('api', { state: 'ok', label: 'OpenJarvis backend' });

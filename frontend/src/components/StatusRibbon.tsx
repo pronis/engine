@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Bell, BellDot } from 'lucide-react';
+import { Bell, BellDot, PanelLeft, PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { useAppStore } from '../lib/store';
 import { fetchManagedAgents } from '../lib/api';
 import { useSource, useSourceRegistry } from '../lib/sources';
 import { useLayout } from '../lib/surfaces';
 import { SourceChip } from './SurfaceFrame';
+import { phoneBuild } from '../lib/guest';
 import { AvatarOrb } from './Avatar/AvatarOrb';
 
 type PulseState = 'idle' | 'inferencing' | 'agent-active';
@@ -34,6 +35,9 @@ const PULSE_CONFIG: Record<PulseState, { color: string; animation: string; label
 export function StatusRibbon() {
   const isStreaming = useAppStore((s) => s.streamState.isStreaming);
   const openDock = useAppStore((s) => s.openDock);
+  const toggleSidebar = useAppStore((s) => s.toggleSidebar);
+  const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
+  const dockOpen = useAppStore((s) => s.systemPanelOpen);
   const unread = useAppStore((s) => s.unreadCount);
   const api = useSource('api');
   const approvals = useSource('approvals');
@@ -99,6 +103,16 @@ export function StatusRibbon() {
           animation: config.animation,
         }}
       />
+      {/* Narrow screens: the menu and dock toggles live here, not in a floating row over the chat. */}
+      <button
+        data-ribbon-menu
+        onClick={toggleSidebar}
+        aria-label="Menu"
+        className="md:hidden shrink-0 flex items-center justify-center rounded-lg cursor-pointer"
+        style={{ color: 'var(--color-text-secondary)' }}
+      >
+        <PanelLeft size={20} />
+      </button>
       <span className="shrink-0 font-medium" style={{ color: 'var(--color-text-secondary)' }}>
         {config.label}
       </span>
@@ -142,8 +156,17 @@ export function StatusRibbon() {
         </button>
       )}
       <div data-ribbon-avatar className="shrink-0 flex items-center">
-        <AvatarOrb size="small" />
+        <AvatarOrb size={phoneBuild() ? 'medium' : 'small'} />
       </div>
+      <button
+        data-ribbon-dock
+        onClick={toggleSystemPanel}
+        aria-label={dockOpen ? 'Collapse dock' : 'Open dock'}
+        className="md:hidden shrink-0 flex items-center justify-center rounded-lg cursor-pointer"
+        style={{ color: 'var(--color-text-secondary)' }}
+      >
+        {dockOpen ? <PanelRightClose size={20} /> : <PanelRightOpen size={20} />}
+      </button>
     </div>
   );
 }
