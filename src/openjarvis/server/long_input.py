@@ -46,6 +46,8 @@ FOLD_DEPTH = 2  # extra passes over notes that are still too long
 CACHE_MAX = 32
 
 _RULE_LINE = re.compile(r"^[ \t]*---[ \t]*$", re.M)
+# The app sends each attached file under a "--- <file name>" line.
+_NAME_LINE = re.compile(r"^[ \t]*---[ \t]+(\S[^\n]*?)[ \t]*$", re.M)
 _BLANK = re.compile(r"\n[ \t]*\n")
 _HEADING = re.compile(r"^(?:#{1,6}\s+\S|\d+(?:\.\d+)+\s+\S|\d+[.)]\s+\S)")
 
@@ -132,6 +134,21 @@ def _find_head(text: str) -> tuple[str, str]:
     ):
         return parts[0].strip(), parts[1].strip()
     return text, ""
+
+
+def documents(document: str) -> list[tuple[str, str]]:
+    """(name, text) per attached file when the document opens on a
+    "--- <file name>" line, as the app sends it; else one unnamed document."""
+    first = _NAME_LINE.match(document)
+    if not first:
+        return [("document", document)]
+    # shortcut: a "--- words" line inside a file's own text also starts a new
+    # block; the app would need a stronger delimiter if that shows up.
+    heads = list(_NAME_LINE.finditer(document))
+    return [
+        (h.group(1), document[h.end() : nxt.start() if nxt else None].strip())
+        for h, nxt in zip(heads, heads[1:] + [None])
+    ]
 
 
 # --------------------------------------------------------------------- fence
@@ -345,7 +362,9 @@ def grounded(note: str, section: str) -> str:
     return "\n".join(kept).strip()
 
 
-def notes(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
+def notes(
+    instruction: str, document: str, ask: Ask, chunk_tokens: int, name: str = ""
+) -> str:
     """Notes on the document for the instruction, one call per section, folded
     again while still over chunk_tokens. Cached by instruction and document."""
     key = _key(instruction, document)
@@ -359,6 +378,8 @@ def notes(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
         kept = []
         for i, sec in enumerate(secs, 1):
             label = f"section {i} of {len(secs)}"
+            if name:
+                label = f"{name}, {label}"
             note = grounded(
                 _call(ask, system, fence(sec, label, rule=False), NOTE_TOKENS), sec
             )
@@ -372,24 +393,46 @@ def notes(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
     return joined
 
 
-def condensed_message(instruction: str, notes_text: str) -> str:
+def condensed_message(instruction: str, notes_text: str, several: bool = False) -> str:
+    said = (
+        "The documents were too long to read at once, so each was read on its "
+        "own, section by section, and the notes below, under each document's "
+        "name, are what they say."
+        if several
+        else "The document was too long to read at once, so it was read section "
+        "by section and the notes below are what it says."
+    )
     return (
-        f"{instruction}\n\n"
-        "The document was too long to read at once, so it was read section by "
-        "section and the notes below are what it says. Answer from the notes, "
-        "in the language of the request.\n\n" + fence(notes_text, "notes")
+        f"{instruction}\n\n{said} Answer from the notes, in the language of the "
+        "request.\n\n" + fence(notes_text, "notes")
     )
 
 
 def fenced_message(instruction: str, document: str) -> str:
-    return f"{instruction}\n\n{fence(document)}"
+    docs = documents(document)
+    if len(docs) == 1:
+        return f"{instruction}\n\n{fence(docs[0][1], docs[0][0])}"
+    blocks = "\n\n".join(fence(text, name, rule=False) for name, text in docs)
+    return f"{instruction}\n\n{RULE}\n\n{blocks}"
 
 
 def condense(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> str:
-    """The user message that replaces a too-long one: instruction and notes."""
-    return condensed_message(
-        instruction, notes(instruction, document, ask, chunk_tokens)
-    )
+    """The user message that replaces a too-long one: instruction and notes.
+    Several files are read one at a time, so no section mixes two of them."""
+    docs = documents(document)
+    if len(docs) == 1:
+        name, text = docs[0]
+        found = notes(
+            instruction, text, ask, chunk_tokens, "" if name == "document" else name
+        )
+    else:
+        found = "\n\n".join(
+            f"Notes on {name}:\n{notes(instruction, text, ask, chunk_tokens, name)}"
+            for name, text in docs
+        )
+    # Kept under the whole message too, so a later turn's history finds it.
+    _remember(_key(instruction, document), found)
+    return condensed_message(instruction, found, several=len(docs) > 1)
 
 
 #: Shown above a part kept untouched because every try dropped it.
@@ -418,7 +461,13 @@ def transform(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> s
     smaller parts, so the order sits in one part and the rest comes through; a
     part that still comes back short is kept as written, under a visible mark.
     """
-    secs = sections(document, chunk_tokens)
+    docs = documents(document)
+    if len(docs) > 1:
+        return "\n\n".join(
+            f"--- {name}\n\n{transform(instruction, text, ask, chunk_tokens)}"
+            for name, text in docs
+        )
+    secs = sections(docs[0][1], chunk_tokens)
     out = []
     for i, sec in enumerate(secs, 1):
         label = f"section {i} of {len(secs)}"
@@ -461,7 +510,7 @@ def _shorten(message: dict, long_tokens: int) -> str:
         )
     hit = _recall(_key(instruction, document))
     if hit is not None:
-        return condensed_message(instruction, hit)
+        return condensed_message(instruction, hit, several=len(documents(document)) > 1)
     return (
         f"{instruction}\n\n{fence(document[:EXCERPT])}\n\n"
         f"[Shortened: the rest of the document ({len(document) - EXCERPT} "

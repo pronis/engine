@@ -139,6 +139,8 @@ A document too long for a small model's window is read one section at a time
   folded again. Older long messages in the conversation are replaced by their
   notes or an excerpt, so the next turn fits too.
 
+Several attached files (each under its own `--- <file name>` line) are read one at a time, so no section mixes two of them: a rewrite comes back file by file under each name, and notes come back under "Notes on <file name>", so a comparison answers from one set of notes per document. Files short enough to send whole each get their own fence, labelled with the file name.
+
 A long document takes a few minutes, since each section is one model call. If a
 call fails, the chat shows the error; no partial answer is returned.
 
