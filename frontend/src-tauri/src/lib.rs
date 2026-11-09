@@ -1012,16 +1012,24 @@ fn engine_clone_plan(
     }
 }
 
-/// A build pinned to another engine repo must not update to upstream's app.
-/// Without the plugin the frontend's `check()` rejects and is ignored.
+/// A build pinned to another engine repo must not update to upstream's app, unless it was
+/// built with the owner's own update endpoint and key (`OPENJARVIS_GUEST_UPDATES`, set by
+/// `scripts/windows/build-installer.sh` together with the endpoint and public key it writes
+/// into the config). Without the plugin the frontend's `check()` rejects and is ignored.
+fn keeps_updater(pinned_repo: Option<&str>, guest_updates: Option<&str>) -> bool {
+    let set = |v: Option<&str>| v.is_some_and(|s| !s.is_empty());
+    !set(pinned_repo) || set(guest_updates)
+}
+
 fn with_updater<R: tauri::Runtime>(
     b: tauri::Builder<R>,
     pinned_repo: Option<&str>,
+    guest_updates: Option<&str>,
 ) -> tauri::Builder<R> {
-    if pinned_repo.is_some_and(|r| !r.is_empty()) {
-        b
-    } else {
+    if keeps_updater(pinned_repo, guest_updates) {
         b.plugin(tauri_plugin_updater::Builder::new().build())
+    } else {
+        b
     }
 }
 
@@ -4233,6 +4241,7 @@ pub fn run() {
     let builder = with_updater(
         tauri::Builder::default(),
         option_env!("OPENJARVIS_ENGINE_REPO"),
+        option_env!("OPENJARVIS_GUEST_UPDATES"),
     );
     builder
         .manage(backend.clone())
@@ -5630,6 +5639,15 @@ mod tests {
         let p = super::guest_profile(Some(" https://box.example.ts.net:18710/v1/ "), Some("m"))
             .unwrap();
         assert_eq!(p.door, DOOR);
+    }
+
+    #[test]
+    fn a_guest_build_keeps_the_updater_only_with_the_owners_endpoint() {
+        assert!(super::keeps_updater(None, None));
+        assert!(super::keeps_updater(Some(""), None));
+        assert!(!super::keeps_updater(Some("https://forge/engine.git"), None));
+        assert!(!super::keeps_updater(Some("https://forge/engine.git"), Some("")));
+        assert!(super::keeps_updater(Some("https://forge/engine.git"), Some("1")));
     }
 
     #[test]

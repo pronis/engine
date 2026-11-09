@@ -65,7 +65,13 @@ export function speechControlsShown(guestMode: boolean | null, ttsAvailable: boo
   return guestMode !== true || ttsAvailable === true;
 }
 
-/** A guest build ships without Tauri's updater plugin, so its toggle would do nothing. */
+/** Every build checks for updates once guest mode is known: a guest build built with the
+ * owner's endpoint has the updater plugin, one without has none and its check is ignored. */
+export function updateCheckReady(guestMode: boolean | null): boolean {
+  return guestMode !== null;
+}
+
+/** A guest's updates are the owner's to publish, so a guest gets no switch to turn them off. */
 export function updaterToggleShown(guestMode: boolean | null): boolean {
   return guestMode !== true;
 }
