@@ -58,3 +58,28 @@ def test_agent_stream_sends_status_frames_before_the_answer():
     answer = next(i for i, f in enumerate(frames) if '"content":"Done."' in f)
     assert last_status < answer
     assert queue_listener.get() is None
+
+
+def test_agent_stream_finish_names_the_engine_that_answered():
+    request = ChatCompletionRequest(
+        model="m", messages=[{"role": "user", "content": "hi"}], stream=True
+    )
+
+    async def collect() -> list[str]:
+        response = await _handle_agent_stream(
+            _QueuedAgent(),
+            "m",
+            request,
+            None,
+            engine=SimpleNamespace(engine_id="lmstudio"),
+            app_config=SimpleNamespace(server=SimpleNamespace(stream_events=False)),
+        )
+        return [f async for f in response.body_iterator]
+
+    finish = next(
+        json.loads(f[len("data: ") :])
+        for f in asyncio.run(collect())
+        if '"finish_reason": "stop"' in f
+    )
+    # Without it the desktop footer guessed "ollama" for every agent answer.
+    assert finish["telemetry"] == {"engine": "lmstudio"}

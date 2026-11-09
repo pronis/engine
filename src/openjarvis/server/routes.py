@@ -557,6 +557,7 @@ async def _answer(
                 bus=getattr(request.app.state, "bus", None),
                 memory_service=getattr(request.app.state, "memory_service", None),
                 app_config=config,
+                engine=engine,
             )
         return await _handle_stream(
             engine,
@@ -736,6 +737,13 @@ def _engine_key_for_model(engine: Any, model: str) -> str | None:
         engine_id = getattr(current, "engine_id", None)
         return engine_id if isinstance(engine_id, str) else None
     return None
+
+
+def _telemetry_engine(engine: Any, model: str, use_cloud: bool) -> str:
+    """The engine label a finish chunk carries for the desktop's footer."""
+    if use_cloud:
+        return "cloud"
+    return _engine_key_for_model(engine, model) or "ollama"
 
 
 def _uses_direct_cloud_router(engine: Any, model: str) -> bool:
@@ -972,6 +980,7 @@ async def _handle_agent_stream(
     bus=None,
     memory_service=None,
     app_config=None,
+    engine=None,
 ):
     """Run the configured agent and return its result as an SSE response.
 
@@ -1100,6 +1109,13 @@ async def _handle_agent_stream(
         )
         finish_data = _json.loads(finish_chunk.model_dump_json())
         finish_data["usage"] = response.usage.model_dump()
+        if engine is not None:
+            # Same label as the direct paths, so the footer never guesses.
+            finish_data["telemetry"] = {
+                "engine": _telemetry_engine(
+                    engine, model, _uses_direct_cloud_router(engine, model)
+                )
+            }
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
         yield f"data: {_json.dumps(finish_data)}\n\n"
@@ -1147,9 +1163,7 @@ async def _handle_stream_tools(
     messages = _ensure_identity_prompt(messages, app_config)
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
     use_cloud = _uses_direct_cloud_router(engine, model)
-    telemetry_engine = (
-        "cloud" if use_cloud else (_engine_key_for_model(engine, model) or "ollama")
-    )
+    telemetry_engine = _telemetry_engine(engine, model, use_cloud)
     query_text = ""
     for _m in reversed(req.messages):
         if _m.role == "user" and _m.content:
@@ -1286,9 +1300,7 @@ async def _handle_stream(
     # Route directly to the right backend — bypasses engine routing entirely
     # so broken MultiEngine state can never misdirect requests.
     use_cloud = _uses_direct_cloud_router(engine, model)
-    telemetry_engine = (
-        "cloud" if use_cloud else (_engine_key_for_model(engine, model) or "ollama")
-    )
+    telemetry_engine = _telemetry_engine(engine, model, use_cloud)
 
     async def generate():
         started_at = time.time()
