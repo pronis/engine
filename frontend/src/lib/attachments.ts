@@ -1,13 +1,14 @@
 // Documents and meeting recordings attached to a chat message. A document is
 // read to text by the engine, a recording is transcribed; either way the text
 // rides in the message after a `---` line, which the server's long-input
-// reader takes as the border between the instruction and the document.
+// reader takes as the border between the instruction and the documents.
 
 export const DOCUMENT_EXTENSIONS = ['pdf', 'docx', 'txt', 'md'] as const;
 export const RECORDING_EXTENSIONS = ['mp3', 'm4a', 'wav', 'ogg', 'webm'] as const;
 
 // English only: the app has no i18n layer yet.
 export const DEFAULT_DOCUMENT_INSTRUCTION = 'Summarise this document.';
+export const DEFAULT_DOCUMENTS_INSTRUCTION = 'Summarise each document.';
 export const DEFAULT_RECORDING_INSTRUCTION =
   'Write the minutes of this meeting: decisions, actions with owner and deadline, open questions. Quote figures and names exactly as said.';
 export const TRANSCRIBING_STATUS = 'Transcribing the recording…';
@@ -57,15 +58,33 @@ export async function readAttachment(file: File, deps: AttachmentDeps): Promise<
   }
 }
 
-// What is sent: the typed instruction (or the default for the kind), a `---`
-// line, then the text. Without an attachment the typed text goes as it is.
-export function composeMessage(typed: string, attachment: Attachment | null): string {
+// Attaching a file whose name is already attached replaces that one (an
+// edited version picked again), otherwise it joins the end of the list.
+export function addAttachment(list: Attachment[], attachment: Attachment): Attachment[] {
+  const i = list.findIndex((a) => a.name === attachment.name);
+  return i < 0 ? [...list, attachment] : list.map((a, j) => (j === i ? attachment : a));
+}
+
+export function removeAttachment(list: Attachment[], name: string): Attachment[] {
+  return list.filter((a) => a.name !== name);
+}
+
+// What is sent: the typed instruction (or the default for what is attached), a
+// `---` line, then one block per file, each opening on a `--- <file name>` line
+// so the engine can read, and later re-read, each document by its name. Without
+// attachments the typed text goes as it is.
+export function composeMessage(typed: string, attachments: Attachment[]): string {
   const instruction = typed.trim();
-  if (!attachment) return instruction;
+  if (!attachments.length) return instruction;
   const lead =
     instruction ||
-    (attachment.kind === 'recording' ? DEFAULT_RECORDING_INSTRUCTION : DEFAULT_DOCUMENT_INSTRUCTION);
-  return `${lead}\n\n---\n\n${attachment.text}`;
+    (attachments.every((a) => a.kind === 'recording')
+      ? DEFAULT_RECORDING_INSTRUCTION
+      : attachments.length > 1
+        ? DEFAULT_DOCUMENTS_INSTRUCTION
+        : DEFAULT_DOCUMENT_INSTRUCTION);
+  const blocks = attachments.map((a) => `--- ${a.name}\n\n${a.text}`);
+  return `${lead}\n\n---\n\n${blocks.join('\n\n')}`;
 }
 
 // The server counts a token as 3.5 characters; the hint uses the same rule.

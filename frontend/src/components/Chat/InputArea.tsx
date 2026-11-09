@@ -6,9 +6,11 @@ import { streamChat, streamResearch, readNotice } from '../../lib/sse';
 import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
 import {
   ATTACH_ACCEPT,
+  addAttachment,
   composeMessage,
   exceedsPasteLimit,
   readAttachment,
+  removeAttachment,
   type Attachment,
 } from '../../lib/attachments';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
@@ -97,7 +99,7 @@ export function InputArea() {
   const abortRef = useRef<AbortController | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachStatus, setAttachStatus] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -176,17 +178,20 @@ export function InputArea() {
     el.style.height = Math.min(el.scrollHeight, 200) + 'px';
   }, [input]);
 
-  const attachFile = useCallback(async (file: File) => {
-    try {
-      setAttachment(
-        await readAttachment(file, {
+  // One after another: the status line shows one read at a time, and a file
+  // that fails is named in a toast without dropping the others.
+  const attachFiles = useCallback(async (files: File[]) => {
+    for (const file of files) {
+      try {
+        const read = await readAttachment(file, {
           extract: extractDocumentText,
           transcribe: (f) => transcribeAudio(f, f.name),
           onStatus: setAttachStatus,
-        }),
-      );
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err));
+        });
+        setAttachments((list) => addAttachment(list, read));
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : String(err));
+      }
     }
   }, []);
 
@@ -200,7 +205,7 @@ export function InputArea() {
   }, [resetStream]);
 
   const sendMessage = useCallback(async () => {
-    const content = composeMessage(input, attachment);
+    const content = composeMessage(input, attachments);
     if (!content || streamState.isStreaming || attachStatus) return;
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
@@ -208,7 +213,7 @@ export function InputArea() {
     }
 
     setInput('');
-    setAttachment(null);
+    setAttachments([]);
 
     let convId = activeId;
     if (!convId) {
@@ -596,7 +601,7 @@ export function InputArea() {
     }
   }, [
     input,
-    attachment,
+    attachments,
     attachStatus,
     activeId,
     selectedModel,
@@ -633,8 +638,8 @@ export function InputArea() {
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
-        const file = e.dataTransfer.files[0];
-        if (file && !streamState.isStreaming) void attachFile(file);
+        if (streamState.isStreaming) return;
+        void attachFiles(Array.from(e.dataTransfer.files));
       }}
     >
       <div className="mb-2 flex flex-col gap-1">
@@ -682,7 +687,17 @@ export function InputArea() {
         />
       )}
       <AttachStatus status={attachStatus} />
-      {attachment && <AttachmentChip attachment={attachment} onRemove={() => setAttachment(null)} />}
+      {attachments.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {attachments.map((a) => (
+            <AttachmentChip
+              key={a.name}
+              attachment={a}
+              onRemove={() => setAttachments((list) => removeAttachment(list, a.name))}
+            />
+          ))}
+        </div>
+      )}
       <div
         className="flex items-center gap-2 rounded-2xl px-4 py-3 transition-shadow"
         style={{
@@ -717,11 +732,12 @@ export function InputArea() {
               ref={fileInputRef}
               type="file"
               accept={ATTACH_ACCEPT}
+              multiple
               className="hidden"
               onChange={(e) => {
-                const file = e.target.files?.[0];
+                const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (file) void attachFile(file);
+                void attachFiles(files);
               }}
             />
             <button
@@ -743,12 +759,12 @@ export function InputArea() {
             />
             <button
               onClick={sendMessage}
-              disabled={streamState.isStreaming || (!input.trim() && !attachment) || !!attachStatus || modelLoading || !selectedModel}
+              disabled={streamState.isStreaming || (!input.trim() && !attachments.length) || !!attachStatus || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
               style={{
-                background: input.trim() || attachment ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
-                color: input.trim() || attachment ? 'white' : 'var(--color-text-tertiary)',
+                background: input.trim() || attachments.length ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
+                color: input.trim() || attachments.length ? 'white' : 'var(--color-text-tertiary)',
               }}
             >
               <Send size={16} />

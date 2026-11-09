@@ -4,10 +4,13 @@ import {
   DEFAULT_RECORDING_INSTRUCTION,
   TRANSCRIBING_STATUS,
   classifyFile,
+  addAttachment,
   composeMessage,
+  DEFAULT_DOCUMENTS_INSTRUCTION,
   estimateTokens,
   exceedsPasteLimit,
   readAttachment,
+  removeAttachment,
   type Attachment,
 } from './attachments';
 
@@ -28,20 +31,48 @@ describe('classifyFile', () => {
 });
 
 describe('composeMessage', () => {
-  it('puts the instruction, a --- line, then the text', () => {
-    expect(composeMessage('Translate it', doc)).toBe('Translate it\n\n---\n\nBody of the report.');
+  it('puts the instruction, a --- line, then the file under its name', () => {
+    expect(composeMessage('Translate it', [doc])).toBe(
+      'Translate it\n\n---\n\n--- report.pdf\n\nBody of the report.',
+    );
   });
 
-  it('an empty instruction becomes the default for the kind', () => {
-    expect(composeMessage('  ', doc)).toBe(`${DEFAULT_DOCUMENT_INSTRUCTION}\n\n---\n\nBody of the report.`);
-    expect(composeMessage('', rec)).toBe(`${DEFAULT_RECORDING_INSTRUCTION}\n\n---\n\nWe decided X.`);
+  it('several files go one block each, in the order attached', () => {
+    const v2: Attachment = { name: 'report v2.pdf', kind: 'document', text: 'Second body.' };
+    expect(composeMessage('Compare the two versions', [doc, v2])).toBe(
+      'Compare the two versions\n\n---\n\n--- report.pdf\n\nBody of the report.\n\n--- report v2.pdf\n\nSecond body.',
+    );
+  });
+
+  it('an empty instruction becomes the default for what is attached', () => {
+    expect(composeMessage('  ', [doc])).toBe(
+      `${DEFAULT_DOCUMENT_INSTRUCTION}\n\n---\n\n--- report.pdf\n\nBody of the report.`,
+    );
+    expect(composeMessage('', [rec])).toBe(`${DEFAULT_RECORDING_INSTRUCTION}\n\n---\n\n--- meeting.m4a\n\nWe decided X.`);
+    expect(composeMessage('', [doc, rec]).startsWith(`${DEFAULT_DOCUMENTS_INSTRUCTION}\n\n---`)).toBe(true);
     expect(DEFAULT_DOCUMENT_INSTRUCTION).toBe('Summarise this document.');
+    expect(DEFAULT_DOCUMENTS_INSTRUCTION).toBe('Summarise each document.');
     expect(DEFAULT_RECORDING_INSTRUCTION).toContain('Write the minutes of this meeting');
   });
 
   it('without an attachment the typed text goes as typed', () => {
-    expect(composeMessage('  hello ', null)).toBe('hello');
-    expect(composeMessage('', null)).toBe('');
+    expect(composeMessage('  hello ', [])).toBe('hello');
+    expect(composeMessage('', [])).toBe('');
+  });
+});
+
+describe('addAttachment and removeAttachment', () => {
+  it('a second file joins the list, the same name again replaces it in place', () => {
+    const v2: Attachment = { name: 'report v2.pdf', kind: 'document', text: 'v2' };
+    const two = addAttachment([doc], v2);
+    expect(two.map((a) => a.name)).toEqual(['report.pdf', 'report v2.pdf']);
+    const edited = { ...doc, text: 'edited' };
+    expect(addAttachment(two, edited)).toEqual([edited, v2]);
+  });
+
+  it('removing one keeps the other', () => {
+    expect(removeAttachment([doc, rec], 'report.pdf')).toEqual([rec]);
+    expect(removeAttachment([doc], 'absent.pdf')).toEqual([doc]);
   });
 });
 
