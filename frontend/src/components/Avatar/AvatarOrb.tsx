@@ -29,7 +29,7 @@ const PERIOD: Record<AvatarState, number> = {
   warning: 1600,
   offline: 0,
 };
-const SIZE = { small: 24, large: 64 };
+const SIZE = { small: 24, medium: 36, large: 64 };
 
 /** the reference body caps its idle animation at 20 frames a second (`IDLE_TICK_MS`): a canvas frame is costly under WebKitGTK */
 const FRAME_MS = 50;
@@ -204,7 +204,7 @@ export function AvatarOrb({ size }: AvatarOrbProps) {
       type="button"
       onClick={() => navigate('/cockpit')}
       title={`${LABEL[state]} — open the cockpit`}
-      className="flex flex-col items-center gap-1 shrink-0 cursor-pointer"
+      className="flex flex-col items-center justify-center gap-1 shrink-0 cursor-pointer"
       style={{ color: 'var(--color-text-secondary)' }}
     >
       <span
@@ -220,7 +220,7 @@ export function AvatarOrb({ size }: AvatarOrbProps) {
       >
         <canvas ref={canvasRef} aria-hidden="true" className="block rounded-full" style={{ width: px, height: px }} />
       </span>
-      <span data-avatar-label className={size === 'small' ? 'sr-only' : 'text-xs'}>
+      <span data-avatar-label className={size !== 'large' ? 'sr-only' : 'text-xs'}>
         {LABEL[state]}
       </span>
     </button>
