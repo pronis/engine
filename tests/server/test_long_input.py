@@ -588,6 +588,7 @@ class FakeEngine:
 
     def generate(self, messages, *, model, temperature=0.7, max_tokens=1024, **kw):
         self.seen.append(list(messages))
+        self.attached = li.ATTACHED.get()
         system = messages[0].content if messages[0].role.value == "system" else ""
         if system == li.TRANSFORM_SYSTEM:
             return {"content": _data(messages[-1].content).upper(), "usage": {}}
@@ -597,6 +598,7 @@ class FakeEngine:
 
     async def stream(self, messages, *, model, temperature=0.7, max_tokens=1024, **kw):
         self.seen.append(list(messages))
+        self.attached = li.ATTACHED.get()
         yield "streamed"
 
     def list_models(self):
@@ -776,3 +778,23 @@ def test_reads_in_sections_matches_what_prepare_does():
     assert not li.reads_in_sections(
         msgs(f"{INSTR}\n\n{_doc(60)}"), long_tokens=0, chunk_tokens=1000
     )
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_route_lets_the_answer_reread_a_document_from_an_earlier_turn(stream):
+    client, engine, cfg = _client()
+    doc = _doc(60)
+    messages = [
+        {"role": "user", "content": f"Summarise\n\n---\n\n--- plan.docx\n\n{doc}"},
+        {"role": "assistant", "content": "A summary."},
+        {"role": "user", "content": "What does item 3 say exactly?"},
+    ]
+    r = client.post(
+        "/v1/chat/completions",
+        json={"model": "m", "messages": messages, "stream": stream},
+    )
+    assert r.status_code == 200
+    # The answer runs where read_document can see the full earlier text.
+    docs, part_tokens = engine.attached
+    assert docs == [("plan.docx", doc)]
+    assert part_tokens == cfg.agent.long_input_chunk_tokens

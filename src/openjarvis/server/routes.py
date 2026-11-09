@@ -299,6 +299,14 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         long_messages = [
             {"role": m.role, "content": m.content} for m in request_body.messages
         ]
+        # Before the reading replaces old documents by notes: read_document
+        # gives the model their full text again.
+        long_input.ATTACHED.set(
+            (
+                long_input.attached(long_messages),
+                agent_cfg.long_input_chunk_tokens,
+            )
+        )
 
         # A stated length above the setting is written in sections (long_output).
         asked = next(

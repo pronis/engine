@@ -14,6 +14,8 @@ EXPECTED_TOOLS = {
     "calculator",
     # think.py
     "think",
+    # read_document.py
+    "read_document",
     # retrieval.py
     "retrieval",
     # llm_tool.py

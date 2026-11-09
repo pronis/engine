@@ -3369,6 +3369,8 @@ fn upsert_toml_value(
 /// silently.
 const GUEST_TOOLS: &[&str] = &[
     "think",
+    // An earlier attachment read again word for word (server/long_input.py).
+    "read_document",
     "calculator",
     "web_search",
     "gmail_search_emails",

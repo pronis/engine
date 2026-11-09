@@ -16,6 +16,7 @@ A failed or empty call raises: a partial answer is never passed off as whole.
 
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import re
 import threading
@@ -149,6 +150,27 @@ def documents(document: str) -> list[tuple[str, str]]:
         (h.group(1), document[h.end() : nxt.start() if nxt else None].strip())
         for h, nxt in zip(heads, heads[1:] + [None])
     ]
+
+
+#: This request's attached documents, (name, text) in order, and the size of a
+#: part in tokens: set by the chat route, read by the read_document tool.
+ATTACHED: contextvars.ContextVar[tuple[list[tuple[str, str]], int]] = (
+    contextvars.ContextVar("attached_documents", default=([], 1))
+)
+
+
+def attached(messages: list[dict]) -> list[tuple[str, str]]:
+    """Every document in the conversation's user messages, by name; a name
+    attached again keeps its latest text."""
+    found: dict[str, str] = {}
+    for m in messages:
+        content = m.get("content")
+        if m.get("role") != "user" or not isinstance(content, str):
+            continue
+        _, document = split(content)
+        if len(document) >= FENCE_MIN or _NAME_LINE.match(document):
+            found.update(documents(document))
+    return list(found.items())
 
 
 # --------------------------------------------------------------------- fence
