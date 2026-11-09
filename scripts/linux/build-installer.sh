@@ -27,9 +27,11 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 # System packages Tauri links against (the list .github/workflows/desktop.yml installs).
 # No sudo here: name what is missing and stop.
 missing_pc=()
-for p in webkit2gtk-4.1 gtk+-3.0 librsvg-2.0 libxdo dbus-1; do
+for p in webkit2gtk-4.1 gtk+-3.0 librsvg-2.0 dbus-1; do
   pkg-config --exists "$p" 2>/dev/null || missing_pc+=("$p")
 done
+# Debian's libxdo-dev ships no .pc file; the header is what it installs everywhere.
+pkg-config --exists libxdo 2>/dev/null || [ -e /usr/include/xdo.h ] || missing_pc+=(libxdo)
 pkg-config --exists ayatana-appindicator3-0.1 2>/dev/null || pkg-config --exists appindicator3-0.1 2>/dev/null \
   || missing_pc+=(appindicator)
 missing_bin=()
