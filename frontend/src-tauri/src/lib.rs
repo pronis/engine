@@ -3570,7 +3570,32 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     let out = upsert_toml_value(&out, &["speech", "model"], "small".into(), false)?;
     let out = upsert_toml_value(&out, &["speech", "compute_type"], "int8".into(), false)?;
     let out = guest_speech_config(&out, profile)?;
-    guest_security_config(&out)
+    let out = guest_security_config(&out)?;
+    // Written at the seed, so guest_v105_config leaves a fresh install alone.
+    upsert_toml_value(&out, &["analytics", "enabled"], false.into(), false)
+}
+
+/// Installs seeded before 1.0.5: lend `read_document` (W5-4) and turn
+/// upstream's usage analytics off, as the owner's own engine has them (its
+/// PostHog server is a third party). Keyed on `[analytics]` missing: written
+/// here, it marks the step done, so a later edit by the user stands.
+fn guest_v105_config(existing: &str) -> Result<String, String> {
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    if doc.get("analytics").is_some() {
+        return Ok(existing.to_string());
+    }
+    if let Some(enabled) = doc
+        .get_mut("tools")
+        .and_then(|t| t.get_mut("enabled"))
+        .and_then(|e| e.as_array_mut())
+    {
+        if !enabled.iter().any(|t| t.as_str() == Some("read_document")) {
+            enabled.push("read_document");
+        }
+    }
+    upsert_toml_value(&doc.to_string(), &["analytics", "enabled"], false.into(), false)
 }
 
 /// The engine's own injection defences, on for staff: outside content (mail,
@@ -3643,11 +3668,12 @@ fn guest_research_config(existing: &str) -> Result<String, String> {
 }
 
 /// Every launch of a guest build: add the `[security]` keys an older
-/// `config.toml` lacks, and lend `research` to an install seeded before it.
+/// `config.toml` lacks, and lend `research` and `read_document` to an install
+/// seeded before them.
 /// Nothing is written when there is nothing to add.
 fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String> {
     let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
-    let updated = guest_research_config(&guest_security_config(&existing)?)?;
+    let updated = guest_v105_config(&guest_research_config(&guest_security_config(&existing)?)?)?;
     if updated == existing {
         return Ok(());
     }
@@ -5721,7 +5747,15 @@ mod tests {
         assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
         assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
         assert_eq!(doc["security"]["pii_scanner"].as_bool(), Some(false));
-        assert_eq!(doc["tools"]["enabled"].as_array().unwrap().len(), 1);
+        // Only read_document is lent; the user's short list is otherwise kept.
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, ["think", "read_document"]);
+        assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
     }
 
     #[test]
@@ -5791,6 +5825,29 @@ mod tests {
         assert_eq!(super::guest_research_config(&fresh).unwrap(), fresh);
         let mine = "[tools.mcp]\nservers = '[{\"name\": \"mine\", \"url\": \"http://x\"}]'\n";
         assert_eq!(super::guest_research_config(mine).unwrap(), mine);
+    }
+
+    #[test]
+    fn an_install_seeded_before_1_0_5_gets_read_document_and_analytics_off_once() {
+        let old = "[tools]\nenabled = [\"think\", \"web_search\"]\n";
+        let out = super::guest_v105_config(old).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, ["think", "web_search", "read_document"]);
+        assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
+        // Once only: read_document taken out afterwards stays out.
+        let removed = out.replace(", \"read_document\"]", "]");
+        assert_eq!(super::guest_v105_config(&removed).unwrap(), removed);
+        // A fresh seed has both already, and the openjarvis engine reads it off.
+        let fresh = guest_tools_config("", &profile()).unwrap();
+        assert_eq!(super::guest_v105_config(&fresh).unwrap(), fresh);
+        let doc: toml_edit::DocumentMut = fresh.parse().unwrap();
+        assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
     }
 
     #[test]

@@ -780,21 +780,52 @@ def test_reads_in_sections_matches_what_prepare_does():
     )
 
 
+class FakeAgent:
+    """The server agent as the route uses it: tools, a model, run()."""
+
+    def __init__(self, tools):
+        self._tools = tools
+        self._model = "m"
+
+    def run(self, input_text, context=None):
+        from openjarvis.agents._stubs import AgentResult
+
+        self.attached = li.ATTACHED.get()
+        self.seen = "\n".join(str(m.content) for m in context.conversation.messages)
+        return AgentResult(content="final answer")
+
+
+REREAD = [
+    {"role": "user", "content": f"Summarise\n\n---\n\n--- plan.docx\n\n{_doc(60)}"},
+    {"role": "assistant", "content": "A summary."},
+    {"role": "user", "content": "What does item 3 say exactly?"},
+]
+
+
+def test_route_lets_the_answer_reread_a_document_from_an_earlier_turn():
+    from openjarvis.tools.read_document import ReadDocumentTool
+
+    client, _, cfg = _client()
+    agent = client.app.state.agent = FakeAgent([ReadDocumentTool()])
+    r = client.post("/v1/chat/completions", json={"model": "m", "messages": REREAD})
+    assert r.status_code == 200
+    # The answer runs where read_document can see the full earlier text,
+    docs, part_tokens = agent.attached
+    assert docs == [("plan.docx", REREAD[0]["content"].split("plan.docx\n\n")[1])]
+    assert part_tokens == cfg.agent.long_input_chunk_tokens
+    # and the shortened earlier turn tells the model so, by name and part count.
+    n = len(li.sections(docs[0][1], part_tokens))
+    assert n > 1
+    assert f'read_document with name "plan.docx" ({n} parts)' in agent.seen
+
+
 @pytest.mark.parametrize("stream", [False, True])
-def test_route_lets_the_answer_reread_a_document_from_an_earlier_turn(stream):
-    client, engine, cfg = _client()
-    doc = _doc(60)
-    messages = [
-        {"role": "user", "content": f"Summarise\n\n---\n\n--- plan.docx\n\n{doc}"},
-        {"role": "assistant", "content": "A summary."},
-        {"role": "user", "content": "What does item 3 say exactly?"},
-    ]
+def test_route_points_to_no_reread_without_the_tool(stream):
+    client, engine, _ = _client()
     r = client.post(
         "/v1/chat/completions",
-        json={"model": "m", "messages": messages, "stream": stream},
+        json={"model": "m", "messages": REREAD, "stream": stream},
     )
     assert r.status_code == 200
-    # The answer runs where read_document can see the full earlier text.
-    docs, part_tokens = engine.attached
-    assert docs == [("plan.docx", doc)]
-    assert part_tokens == cfg.agent.long_input_chunk_tokens
+    assert engine.attached[0] == []
+    assert "read_document" not in "\n".join(str(m.content) for m in engine.seen[-1])
