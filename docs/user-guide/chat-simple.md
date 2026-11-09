@@ -178,14 +178,9 @@ file; dragging a file onto the chat box does the same. A PDF, Word (`.docx`),
 text or Markdown file is read to text by the engine (up to 20 MB). A meeting
 recording (`.mp3`, `.m4a`, `.wav`, `.ogg`, `.webm`) is transcribed first, which
 takes a while on a laptop (the box says "Transcribing the recording…"), and
-needs speech-to-text to be available. The attached file shows as a chip above
-the box, with a cross to remove it.
+needs speech-to-text to be available. Several files can be attached to one message, picked together or one after another; each shows as a chip above the box, with a cross to remove it, and attaching a file with the same name again replaces the earlier one.
 
-Sending puts what you typed, a `---` line, then the file's text in one message,
-so the long-text reading above applies. Without a typed instruction, a document
-gets "Summarise this document." and a recording gets a request for the minutes:
-decisions, actions with owner and deadline, open questions, figures and names
-quoted as said. The engine route behind it is `POST /v1/connectors/upload/extract`
+Sending puts what you typed, a `---` line, then each file's text under its own `--- <file name>` line, in one message, so the long-text reading above applies and each document keeps its name. Without a typed instruction, one document gets "Summarise this document.", several get "Summarise each document.", and recordings alone get a request for the minutes: decisions, actions with owner and deadline, open questions, figures and names quoted as said. The engine route behind it is `POST /v1/connectors/upload/extract`
 (multipart `file`; answers `filename`, `text`, `chars`; 413 over 20 MB, 415 for
 another type).
 
