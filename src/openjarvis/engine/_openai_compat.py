@@ -21,7 +21,7 @@ from openjarvis.engine._http_async import (
     STREAM_TRANSPORT_ERRORS,
     AsyncHTTPEngineMixin,
 )
-from openjarvis.engine._stubs import QueueStatus, StreamChunk
+from openjarvis.engine._stubs import QueueStatus, StreamChunk, queue_listener
 from openjarvis.intelligence.model_catalog import resolve_model_id_for_engine
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,53 @@ def _raise_error_frame(chunk: dict) -> None:
         raise EngineConnectionError(
             f"{msg or 'the engine reported an error'}" + (f" ({kind})" if kind else "")
         )
+
+
+def _data_frame(line: str) -> dict | str | None:
+    """The JSON of an SSE ``data:`` line, ``"[DONE]"`` at the end, else None."""
+    if not line.startswith("data:"):
+        return None
+    data_str = line[len("data:") :].strip()
+    if data_str == "[DONE]":
+        return data_str
+    try:
+        chunk = json.loads(data_str)
+    except json.JSONDecodeError:
+        return None
+    _raise_error_frame(chunk)
+    return chunk
+
+
+def _assemble_stream(chunks: list[dict]) -> dict:
+    """Fold streamed chunks into the body a non-streamed response would carry."""
+    data: Dict[str, Any] = {}
+    content: List[str] = []
+    calls: Dict[int, Dict[str, Any]] = {}
+    finish = None
+    for chunk in chunks:
+        for key in ("model", "usage"):
+            if chunk.get(key):
+                data[key] = chunk[key]
+        choice = (chunk.get("choices") or [{}])[0]
+        delta = choice.get("delta") or {}
+        if delta.get("content"):
+            content.append(delta["content"])
+        for tc in delta.get("tool_calls") or []:
+            slot = calls.setdefault(
+                tc.get("index", 0),
+                {"id": "", "function": {"name": "", "arguments": ""}},
+            )
+            slot["id"] = tc.get("id") or slot["id"]
+            fn = tc.get("function") or {}
+            slot["function"]["name"] += fn.get("name") or ""
+            slot["function"]["arguments"] += fn.get("arguments") or ""
+        finish = choice.get("finish_reason") or finish
+    if content or calls or finish:
+        message: Dict[str, Any] = {"content": "".join(content)}
+        if calls:
+            message["tool_calls"] = [calls[i] for i in sorted(calls)]
+        data["choices"] = [{"message": message, "finish_reason": finish or "stop"}]
+    return data
 
 
 class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
@@ -123,14 +170,42 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # Default to tool_choice=auto when tools are provided
         if "tools" in payload and "tool_choice" not in payload:
             payload["tool_choice"] = "auto"
+        listener = queue_listener.get()
+        if listener:
+            # Only a streamed request gets the door's ``: queued <n>`` comments.
+            payload["stream"] = True
+            payload["stream_options"] = {"include_usage": True}
+
+        def post() -> httpx.Response | dict:
+            if not listener:
+                return self._client.post(url, json=payload)
+            chunks: list[dict] = []
+            with self._client.stream("POST", url, json=payload) as r:
+                if not r.is_success:
+                    r.read()
+                    return r
+                for line in r.iter_lines():
+                    ahead = _queued_ahead(line)
+                    if ahead is not None:
+                        listener(ahead)
+                        continue
+                    chunk = _data_frame(line)
+                    if chunk == "[DONE]":
+                        break
+                    if chunk is not None:
+                        chunks.append(chunk)
+            return _assemble_stream(chunks)
+
         try:
             url = f"{self._api_prefix}/chat/completions"
-            resp = self._client.post(url, json=payload)
-            if resp.status_code == 400 and "tools" in payload:
-                payload.pop("tools", None)
-                payload.pop("tool_choice", None)
-                resp = self._client.post(url, json=payload)
-            resp.raise_for_status()
+            resp = post()
+            if isinstance(resp, httpx.Response):
+                if resp.status_code == 400 and "tools" in payload:
+                    payload.pop("tools", None)
+                    payload.pop("tool_choice", None)
+                    resp = post()
+                if isinstance(resp, httpx.Response):
+                    resp.raise_for_status()
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
             raise EngineConnectionError(
                 f"{self.engine_id} engine not reachable at {self._host}"
@@ -152,7 +227,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 f"{self.engine_id} engine at {self._host} returned HTTP "
                 f"{exc.response.status_code}{detail_suffix}"
             ) from exc
-        data = resp.json()
+        data = resp if isinstance(resp, dict) else resp.json()
         choices = data.get("choices", [])
         if not choices:
             return {
@@ -239,16 +314,11 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     if ahead is not None:
                         yield QueueStatus(ahead)
                         continue
-                    if not line.startswith("data:"):
-                        continue
-                    data_str = line[len("data:") :].strip()
-                    if data_str == "[DONE]":
+                    chunk = _data_frame(line)
+                    if chunk == "[DONE]":
                         break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
+                    if chunk is None:
                         continue
-                    _raise_error_frame(chunk)
                     # A usage frame carries ``"choices": []``: nothing to index.
                     delta = (chunk.get("choices") or [{}])[0].get("delta", {})
                     content = delta.get("content")

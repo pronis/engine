@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse
 from openjarvis.agents import turn_stop
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
-from openjarvis.engine._stubs import QueueStatus
+from openjarvis.engine._stubs import QueueStatus, queue_listener
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -1030,9 +1030,16 @@ async def _handle_agent_stream(
         )
         yield f"data: {first_chunk.model_dump_json()}\n\n"
 
-        try:
-            response = await asyncio.to_thread(
-                _handle_agent,
+        # The agent's engine calls report the shared door's queue position
+        # through this listener; the thread's own context copy holds it.
+        loop = asyncio.get_running_loop()
+        positions: asyncio.Queue[int] = asyncio.Queue()
+
+        def _run_agent():
+            queue_listener.set(
+                lambda ahead: loop.call_soon_threadsafe(positions.put_nowait, ahead)
+            )
+            return _handle_agent(
                 agent,
                 model,
                 req,
@@ -1040,6 +1047,17 @@ async def _handle_agent_stream(
                 trace_store=trace_store,
                 bus=bus,
             )
+
+        try:
+            work = asyncio.ensure_future(asyncio.to_thread(_run_agent))
+            while True:
+                waiter = asyncio.ensure_future(positions.get())
+                await asyncio.wait({work, waiter}, return_when=asyncio.FIRST_COMPLETED)
+                if not waiter.done():
+                    waiter.cancel()
+                    break
+                yield _sse_event("status", {"message": queue_message(waiter.result())})
+            response = await work
         except Exception as exc:
             logging.getLogger("openjarvis.server").error(
                 "Agent stream error: %s",

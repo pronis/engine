@@ -7,7 +7,8 @@ Phase 1 will provide concrete implementations (vLLM, Ollama, etc.).
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence
 
@@ -27,6 +28,14 @@ class QueueStatus(str):
         obj = super().__new__(cls, "")
         obj.ahead = ahead
         return obj
+
+
+# Set around a blocking ``generate()`` call chain (a context copied into
+# ``asyncio.to_thread``) so the engine streams the request and reports the
+# door's queue position, which a non-streamed request never receives.
+queue_listener: ContextVar[Callable[[int], None] | None] = ContextVar(
+    "queue_listener", default=None
+)
 
 
 @dataclass(slots=True)
