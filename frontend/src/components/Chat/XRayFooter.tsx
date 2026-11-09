@@ -23,7 +23,9 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
     parts.push('Deep Research');
   } else {
     if (telemetry?.engine) parts.push(telemetry.engine);
-    if (telemetry?.model_id) parts.push(telemetry.model_id);
+    // The backend's own name for the model, when it gives one, over the alias.
+    const model = telemetry?.model_name || telemetry?.model_id;
+    if (model) parts.push(model);
   }
   if (telemetry?.complexity_tier) parts.push(telemetry.complexity_tier);
   if (telemetry?.total_ms) parts.push(formatMs(telemetry.total_ms));
@@ -42,7 +44,7 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
   if (isResearch) {
     rows.push({ label: 'Mode', value: 'Deep Research' });
   } else if (telemetry?.engine) {
-    const modelDetail = telemetry.model_id || '';
+    const modelDetail = telemetry.model_name || telemetry.model_id || '';
     rows.push({ label: 'Engine', value: `${telemetry.engine}${modelDetail ? ` (${modelDetail})` : ''}` });
   }
   if (usage) {

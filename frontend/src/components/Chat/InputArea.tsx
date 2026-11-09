@@ -19,6 +19,7 @@ import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
 import {
   engineFromCompletionChunk,
+  modelNameFromCompletionChunk,
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
 import { MicButton } from './MicButton';
@@ -260,6 +261,7 @@ export function InputArea() {
     let usage: TokenUsage | undefined;
     let complexity: { score: number; tier: string; suggested_max_tokens: number } | undefined;
     let routedEngine: string | undefined;
+    let modelName: string | undefined;
     const toolCalls: ToolCallInfo[] = [];
     const uiBlocks: A2uiNode[] = [];
     const researchTraces: ResearchSearchTrace[] = [];
@@ -495,6 +497,7 @@ export function InputArea() {
             if (data.usage) usage = data.usage;
             if (data.complexity) complexity = data.complexity;
             routedEngine = engineFromCompletionChunk(data) ?? routedEngine;
+            modelName = modelNameFromCompletionChunk(data) ?? modelName;
             if (delta?.content) {
               if (!ttftMs) ttftMs = Date.now() - startTime;
               accumulatedContent += delta.content;
@@ -549,6 +552,7 @@ export function InputArea() {
       const telemetry: MessageTelemetry = {
         engine: engineLabel,
         model_id: selectedModel,
+        model_name: modelName,
         total_ms: totalMs,
         ttft_ms: ttftMs,
         tokens_per_sec: usage?.completion_tokens

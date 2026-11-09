@@ -423,7 +423,22 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             for m in rows
             if isinstance(m.get("context_length"), int) and m["context_length"] > 0
         }
+        # A row's own display name (the door's ``hai_own.name``), so a stable
+        # alias such as ``local`` can be shown as the model behind it.
+        self._names = {
+            m["id"]: m["hai_own"]["name"]
+            for m in rows
+            if isinstance(m.get("hai_own"), dict)
+            and isinstance(m["hai_own"].get("name"), str)
+            and m["hai_own"]["name"].strip()
+        }
         return [m["id"] for m in rows]
+
+    def model_name(self, model: str) -> str | None:
+        """Display name from the server's own list; listed once if never seen."""
+        if getattr(self, "_names", None) is None:
+            self.list_models()
+        return (getattr(self, "_names", None) or {}).get(model)
 
     def context_length(self, model: str) -> int | None:
         """The model's window from the server's own list (``context_length``,
