@@ -3728,11 +3728,32 @@ fn get_guest_mode() -> bool {
     build_guest_profile().is_some()
 }
 
-/// Path to the engine config (~/.openjarvis/config.toml).
+/// Path to the engine config: the file `jarvis serve` reads, so the same
+/// precedence as the engine's `get_config_dir()` (core/paths.py):
+/// `$OPENJARVIS_HOME` > `$XDG_DATA_HOME/openjarvis` > `~/.openjarvis`.
 fn config_toml_path() -> std::path::PathBuf {
-    std::path::PathBuf::from(home_dir())
-        .join(".openjarvis")
-        .join("config.toml")
+    engine_config_dir(
+        std::env::var("OPENJARVIS_HOME").ok().as_deref(),
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
+        &home_dir(),
+    )
+    .join("config.toml")
+}
+
+/// Pure, so tests pass the variables explicitly. An empty variable counts as
+/// unset, as in the engine.
+fn engine_config_dir(
+    openjarvis_home: Option<&str>,
+    xdg_data_home: Option<&str>,
+    home: &str,
+) -> std::path::PathBuf {
+    if let Some(dir) = openjarvis_home.filter(|d| !d.is_empty()) {
+        return std::path::PathBuf::from(dir);
+    }
+    if let Some(dir) = xdg_data_home.filter(|d| !d.is_empty()) {
+        return std::path::PathBuf::from(dir).join("openjarvis");
+    }
+    std::path::PathBuf::from(home).join(".openjarvis")
 }
 
 /// Write the custom-endpoint host into ~/.openjarvis/config.toml so
@@ -5680,6 +5701,18 @@ mod tests {
             Some(("lmstudio".to_string(), DOOR.to_string()))
         );
         assert!(plan.serve_args.contains(&"some-model".to_string()));
+    }
+
+    #[test]
+    fn engine_config_dir_follows_the_engines_precedence() {
+        // A desktop that sets XDG_DATA_HOME (Omarchy) made the engine read
+        // ~/.local/share/openjarvis/config.toml while the app wrote the door
+        // host into ~/.openjarvis: the guest engine never found the door.
+        let p = std::path::PathBuf::from;
+        assert_eq!(crate::engine_config_dir(Some("/oj"), Some("/xdg"), "/h"), p("/oj"));
+        assert_eq!(crate::engine_config_dir(None, Some("/xdg"), "/h"), p("/xdg/openjarvis"));
+        assert_eq!(crate::engine_config_dir(Some(""), Some(""), "/h"), p("/h/.openjarvis"));
+        assert_eq!(crate::engine_config_dir(None, None, "/h"), p("/h/.openjarvis"));
     }
 
     #[test]
