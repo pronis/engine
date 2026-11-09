@@ -18,6 +18,7 @@ import { loadGuestMode, setGuestMode, shouldOpenOptIn, useGuestMode } from './li
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
+import { loadWhenOk, registry } from './lib/sources';
 
 export default function App() {
   const [setupDone, setSetupDone] = useState(!isTauri());
@@ -78,9 +79,9 @@ export default function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fetch server info
-  useEffect(() => {
-    fetchServerInfo().then(setServerInfo).catch(() => {});
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Asked once the engine answers: at mount a fresh install's engine is still starting, and the
+  // chat footer then names a guessed engine.
+  useEffect(() => loadWhenOk(registry, 'api', () => fetchServerInfo().then(setServerInfo)), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Poll savings and optionally share to Supabase
   useEffect(() => {

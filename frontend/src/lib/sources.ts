@@ -265,6 +265,30 @@ export const SOURCES: SourceDef[] = [
 
 export const registry: SourceRegistry = createSourceRegistry(SOURCES);
 
+/**
+ * Runs `load` once source `id` is ok, and again on its next ok until one run succeeds:
+ * a value fetched only at mount is lost on a fresh install, where the engine takes minutes to start.
+ */
+export function loadWhenOk(reg: SourceRegistry, id: string, load: () => Promise<unknown>): () => void {
+  let done = false;
+  let busy = false;
+  const tick = () => {
+    if (done || busy || reg.get(id).state !== 'ok') return;
+    busy = true;
+    load()
+      .then(() => {
+        done = true;
+      })
+      .catch(() => {})
+      .finally(() => {
+        busy = false;
+      });
+  };
+  const unsubscribe = reg.subscribe(id, tick);
+  tick();
+  return unsubscribe;
+}
+
 /** Subscribes a component to one source. Every consumer shares the same poll. */
 export function useSource(id: string): SourceStatus {
   return useSyncExternalStore(
