@@ -192,17 +192,26 @@ fn home_dir() -> String {
 /// Resolve full path to a binary by checking common locations.
 /// macOS .app bundles don't inherit the shell PATH, so we probe manually.
 /// `bin/<name>` beside this exe, when the installer shipped one.
+/// Where the installer put its resources (`bin/`, `wheels/`, `engine/`): beside the exe on
+/// Windows; on Linux Tauri's deb and AppImage put them in `<prefix>/lib/<productName>`,
+/// one level above the exe's `bin/`.
+fn bundle_dir() -> Option<std::path::PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    #[cfg(target_os = "linux")]
+    if let Some(lib) = dir.parent().map(|p| p.join("lib/OpenJarvis")).filter(|p| p.is_dir()) {
+        return Some(lib);
+    }
+    Some(dir.to_path_buf())
+}
+
 fn bundled_bin(name: &str) -> Option<String> {
     let file = if cfg!(target_os = "windows") {
         format!("{name}.exe")
     } else {
         name.to_string()
     };
-    let path = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .join("bin")
-        .join(file);
+    let path = bundle_dir()?.join("bin").join(file);
     path.exists().then(|| path.to_string_lossy().into_owned())
 }
 
@@ -1426,9 +1435,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     // A guest installer carries the engine source: copy it in (or refresh a copy
     // an older installer made) instead of cloning, so staff need no git.
     let target_path = std::path::PathBuf::from(home_dir()).join("OpenJarvis");
-    let bundle_dir = std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| p.join("engine")));
+    let bundle_dir = self::bundle_dir().map(|p| p.join("engine"));
     let bundle_stamp = bundle_dir.as_deref().and_then(read_stamp);
     if let (Some(bundle), Some(_)) = (bundle_dir.as_deref(), bundle_stamp.as_deref()) {
         // A checkout found elsewhere (OPENJARVIS_ROOT, a dev tree) is the owner's, not ours.
@@ -2666,9 +2673,8 @@ fn bundled_wheel_args(dir: &std::path::Path) -> Vec<String> {
 
 /// `bundled_wheel_args` for the `wheels/` folder beside this exe.
 fn exe_wheel_args() -> Vec<String> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|e| e.parent().map(|p| bundled_wheel_args(&p.join("wheels"))))
+    bundle_dir()
+        .map(|p| bundled_wheel_args(&p.join("wheels")))
         .unwrap_or_default()
 }
 
