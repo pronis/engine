@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import TOKEN_COUNTING_VERSION, Message, TelemetryRecord
-from openjarvis.engine._stubs import InferenceEngine, StreamChunk
+from openjarvis.engine._stubs import InferenceEngine, QueueStatus, StreamChunk
 from openjarvis.telemetry.energy_monitor import BASIS_GPU
 from openjarvis.telemetry.gpu_monitor import GpuSample
 
@@ -532,8 +532,9 @@ class InstrumentedEngine(InferenceEngine):
                         max_tokens=max_tokens,
                         **kwargs,
                     ):
-                        token_timestamps.append(time.time())
-                        token_count += 1
+                        if not isinstance(token, QueueStatus):
+                            token_timestamps.append(time.time())
+                            token_count += 1
                         yield token
             elif self._gpu_monitor is not None:
                 with self._gpu_monitor.sample() as gpu_sample:
@@ -544,8 +545,9 @@ class InstrumentedEngine(InferenceEngine):
                         max_tokens=max_tokens,
                         **kwargs,
                     ):
-                        token_timestamps.append(time.time())
-                        token_count += 1
+                        if not isinstance(token, QueueStatus):
+                            token_timestamps.append(time.time())
+                            token_count += 1
                         yield token
             else:
                 async for token in self._inner.stream(
@@ -555,8 +557,9 @@ class InstrumentedEngine(InferenceEngine):
                     max_tokens=max_tokens,
                     **kwargs,
                 ):
-                    token_timestamps.append(time.time())
-                    token_count += 1
+                    if not isinstance(token, QueueStatus):
+                        token_timestamps.append(time.time())
+                        token_count += 1
                     yield token
         except BaseException as exc:
             self._bus.publish(
