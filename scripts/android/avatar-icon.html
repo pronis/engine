@@ -1,0 +1,14 @@
+<!-- The phone app icon (frontend/src-tauri-android/app-icon.png): the HAI OS avatar body at 1024 px, idle.
+     Copy hai-surface/avatar/body.js (hai-os) next to this file, then:
+     chromium --headless=new --no-sandbox --user-data-dir=$(mktemp -d) --hide-scrollbars --window-size=1024,1024 --virtual-time-budget=1500 --screenshot=app-icon.png avatar-icon.html
+     and from frontend/: TAURI_APP_PATH=src-tauri-android npx tauri icon src-tauri-android/app-icon.json -->
+<!doctype html><html><head><style>html,body{margin:0;background:#07090F}canvas{display:block;width:1024px;height:1024px}</style></head><body>
+<canvas id="avatar-canvas" width="1024" height="1024"></canvas><div id="out" hidden></div>
+<script>
+// Render the 320-unit avatar raster at 1024 px: body.js reads width/height as its unit square, so report 320 and scale the context.
+const c = document.getElementById('avatar-canvas'), K = 1024 / 320;
+Object.defineProperty(c, 'width', { get: () => 320 }); Object.defineProperty(c, 'height', { get: () => 320 });
+const g = HTMLCanvasElement.prototype.getContext;
+c.getContext = function (t) { const x = g.call(this, t); x.setTransform(K,0,0,K,0,0); const st = x.setTransform.bind(x); x.setTransform = (a,b,cc,d,e,f) => a === undefined ? st(K,0,0,K,0,0) : (typeof a === 'object' ? st(a) : st(a*K,b*K,cc*K,d*K,e*K,f*K)); return x; };
+</script>
+<script src="body.js"></script></body></html>
