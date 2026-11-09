@@ -123,3 +123,33 @@ def test_a_missing_tool_says_so_and_no_setting_keeps_the_agent(monkeypatch):
     )
     assert events == [{"type": "synthesis", "text": "from the agent"}]
     assert tool.calls == []
+
+
+def test_a_long_run_keeps_the_stream_alive(monkeypatch):
+    # An 805 s run sent nothing until the answer; a client or proxy with an
+    # idle timeout drops such a stream. SSE comment frames keep it moving and
+    # every SSE parser, the app's included, skips them.
+    import time as _time
+
+    class _Slow(_Tool):
+        def execute(self, **params):
+            _time.sleep(0.5)
+            return super().execute(**params)
+
+    monkeypatch.setattr(research_router, "KEEPALIVE_S", 0.05)
+    tool = _Slow(ToolResult(tool_name="research", content=ANSWER, success=True))
+    text = (
+        _client(monkeypatch, "research", [tool])
+        .post("/api/research", json={"query": "q"})
+        .text
+    )
+    before_result = text.split('"search_result"')[0]
+    assert before_result.count(": keepalive\n\n") >= 3
+    assert (
+        "".join(e["text"] for e in _events_of(text) if e["type"] == "synthesis")
+        == ANSWER
+    )
+
+
+def _events_of(text: str) -> list[dict]:
+    return _events(SimpleNamespace(text=text))
