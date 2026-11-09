@@ -302,9 +302,14 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
         ]
         # Before the reading replaces old documents by notes: read_document
         # gives the model their full text again.
+        # Listed only when the agent has the tool, so no note points to it in vain.
+        rereadable = use_server_agent and any(
+            getattr(t, "tool_id", None) == "read_document"
+            for t in getattr(agent, "_tools", None) or []
+        )
         long_input.ATTACHED.set(
             (
-                long_input.attached(long_messages),
+                long_input.attached(long_messages) if rereadable else [],
                 agent_cfg.long_input_chunk_tokens,
             )
         )

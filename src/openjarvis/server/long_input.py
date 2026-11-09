@@ -454,7 +454,28 @@ def condense(instruction: str, document: str, ask: Ask, chunk_tokens: int) -> st
         )
     # Kept under the whole message too, so a later turn's history finds it.
     _remember(_key(instruction, document), found)
-    return condensed_message(instruction, found, several=len(docs) > 1)
+    return condensed_message(instruction, found, several=len(docs) > 1) + reread_note(
+        document
+    )
+
+
+def reread_note(document: str) -> str:
+    """The line under notes or an excerpt saying the full text can still be read,
+    by name and part count; empty unless the route listed the documents, which it
+    does only when the read_document tool is on."""
+    docs, part_tokens = ATTACHED.get()
+    have = dict(docs)
+    named = [
+        f'"{name}" ({len(sections(have[name], part_tokens))} parts)'
+        for name, _ in documents(document)
+        if name in have
+    ]
+    if not named:
+        return ""
+    return (
+        "\n\n[The full text is still available word for word: read_document with "
+        f"name {', '.join(named)}.]"
+    )
 
 
 #: Shown above a part kept untouched because every try dropped it.
@@ -532,11 +553,13 @@ def _shorten(message: dict, long_tokens: int) -> str:
         )
     hit = _recall(_key(instruction, document))
     if hit is not None:
-        return condensed_message(instruction, hit, several=len(documents(document)) > 1)
+        return condensed_message(
+            instruction, hit, several=len(documents(document)) > 1
+        ) + reread_note(document)
     return (
         f"{instruction}\n\n{fence(document[:EXCERPT])}\n\n"
         f"[Shortened: the rest of the document ({len(document) - EXCERPT} "
-        "characters) is not repeated here.]"
+        "characters) is not repeated here.]" + reread_note(document)
     )
 
 
