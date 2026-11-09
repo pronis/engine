@@ -141,6 +141,8 @@ A document too long for a small model's window is read one section at a time
 
 Several attached files (each under its own `--- <file name>` line) are read one at a time, so no section mixes two of them: a rewrite comes back file by file under each name, and notes come back under "Notes on <file name>", so a comparison answers from one set of notes per document. Files short enough to send whole each get their own fence, labelled with the file name.
 
+On later turns the chat keeps only the notes or an excerpt of an earlier long document. When the `read_document` tool is enabled (it is in the guest app's list), the model can read an attached document again word for word, by its file name and part (parts are `long_input_chunk_tokens` long; with no name it lists the attached files). The text comes from the conversation the app resends with each message; the engine stores no copy.
+
 A long document takes a few minutes, since each section is one model call. If a
 call fails, the chat shows the error; no partial answer is returned.
 

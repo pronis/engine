@@ -82,6 +82,9 @@ EXPLICITLY_EXEMPT_TOOLS = {
     "calculator",
     # Local scratchpad/reasoning only; content stays in-process.
     "think",
+    # Rereads text already in the request's own messages; no file, network,
+    # or credential access.
+    "read_document",
     # Routes through the configured intelligence stack already audited via
     # provider/engine/model findings; classifying here would double-count.
     "llm",
