@@ -1,0 +1,15 @@
+[package]
+name = "openjarvis-staff"
+version = "1.0.0"
+description = "OpenJarvis Staff: the phone app, a thin shell around the web frontend"
+edition = "2021"
+
+[lib]
+name = "openjarvis_staff_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }

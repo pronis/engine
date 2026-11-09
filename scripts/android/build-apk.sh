@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Builds the Android app (arm64 APK): the staff frontend in a Tauri webview, its agent running
+# on the owner's box behind the door (<door>/agent/...), exactly as the web build against a
+# remote `jarvis serve`. No local engine. Crate: frontend/src-tauri-android.
+#
+# Build-time settings come from the environment (nothing is tracked):
+#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port   (required)
+#   OPENJARVIS_APP_VERSION   app version                           (optional, default: the crate's)
+#   ANDROID_HOME / NDK_HOME  SDK and NDK                           (default: ~/Android/Sdk, newest ndk)
+# Debug build: Gradle signs it with the Android debug keystore; the owner has not named a release key yet.
+set -euo pipefail
+: "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
+export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+export NDK_HOME="${NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)}"
+[ -d "$ANDROID_HOME" ] && [ -d "$NDK_HOME" ] || { echo "FAIL: Android SDK/NDK not found (ANDROID_HOME, NDK_HOME)" >&2; exit 1; }
+# Gradle/AGP rejects the newest JDKs and a JRE: JAVA_HOME must be a JDK 17 or 21 (with javac).
+if [ -z "${JAVA_HOME:-}" ]; then
+  for j in /usr/lib/jvm/java-21-* /usr/lib/jvm/java-17-*; do [ -x "$j/bin/javac" ] && JAVA_HOME="$j" && break; done
+fi
+[ -x "${JAVA_HOME:-/nonexistent}/bin/javac" ] || { echo "FAIL: set JAVA_HOME to a JDK 17 or 21 (with javac)" >&2; exit 1; }
+export JAVA_HOME
+rustup target list --installed 2>/dev/null | grep -q aarch64-linux-android \
+  || { echo "FAIL: rustup target add aarch64-linux-android" >&2; exit 1; }
+
+export VITE_REMOTE_AGENT=1
+export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
+export TAURI_APP_PATH=src-tauri-android
+cd "$root/frontend"
+[ -d node_modules ] || npm ci
+args=(--apk --target aarch64 --debug)
+[ -z "${OPENJARVIS_APP_VERSION:-}" ] || args+=(--config "{\"version\":\"$OPENJARVIS_APP_VERSION\"}")
+npx tauri android build "${args[@]}"
+ls -l "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk

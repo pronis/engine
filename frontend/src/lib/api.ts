@@ -12,7 +12,9 @@ declare global {
   }
 }
 
-export const isTauri = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+// VITE_REMOTE_AGENT: the Android build runs in a Tauri webview but talks to a remote engine like the web build.
+export const isTauri = () =>
+  !import.meta.env.VITE_REMOTE_AGENT && typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
 export type CloudKeyStatus = Record<string, boolean>;
 

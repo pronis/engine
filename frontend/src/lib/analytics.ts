@@ -196,6 +196,7 @@ export function detectPlatform(): string {
   const ua =
     typeof navigator !== 'undefined' ? navigator.userAgent.toLowerCase() : '';
   const isTauri =
+    !import.meta.env.VITE_REMOTE_AGENT &&
     typeof window !== 'undefined' &&
     !!(window as unknown as { __TAURI_INTERNALS__?: unknown })
       .__TAURI_INTERNALS__;

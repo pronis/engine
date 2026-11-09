@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { isTauri } from '../../lib/api';
 import { updateCheckReady, updaterToggleShown, useGuestMode } from '../../lib/guest';
 
 type UpdateState = 'idle' | 'available' | 'downloading' | 'ready' | 'error';
@@ -51,7 +52,7 @@ export function UpdateChecker() {
 
   useEffect(() => {
     if (!updateCheckReady(guestMode)) return;
-    if (typeof window === 'undefined' || !(window as any).__TAURI_INTERNALS__) {
+    if (!isTauri()) {
       return;
     }
     if (isAutoUpdateDisabled()) return;
