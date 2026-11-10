@@ -269,6 +269,12 @@ class TestAgentConfigNew:
         assert "OpenJarvis" in prompt
         assert "not Claude" in prompt
 
+    def test_default_system_prompt_answers_in_the_users_language(self) -> None:
+        """A French request over attached documents was answered in English:
+        tool results come back in English, and nothing named the reply's language."""
+        prompt = AgentConfig().default_system_prompt
+        assert "language the user writes in" in prompt
+
 
 class TestNestedEngineConfig:
     def test_nested_access(self) -> None:
