@@ -9,7 +9,7 @@ import pytest
 
 from openjarvis.core.types import Message, Role
 from openjarvis.engine._base import EngineConnectionError
-from openjarvis.engine._stubs import QueueStatus, queue_listener
+from openjarvis.engine._stubs import QueueStatus, queue_listener, token_listener
 from openjarvis.engine.openai_compat_engines import VLLMEngine
 
 MSGS = [Message(role=Role.USER, content="hi")]
@@ -198,3 +198,27 @@ def test_generate_with_listener_raises_on_queue_timeout_frame():
             engine.generate(MSGS, model="m")
     finally:
         queue_listener.reset(token)
+
+
+def test_generate_hands_each_content_delta_to_the_token_listener():
+    frames = [
+        _sse({"choices": [{"delta": {"content": "Hel"}}]}),
+        _sse({"choices": [{"delta": {"content": "lo"}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {}}),
+        "data: [DONE]",
+    ]
+    seen: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, text="\n".join(frames) + "\n")
+
+    got: list[str] = []
+    token = token_listener.set(got.append)
+    try:
+        result = _sync_engine(handler).generate(MSGS, model="m")
+    finally:
+        token_listener.reset(token)
+    assert got == ["Hel", "lo"]
+    assert result["content"] == "Hello"
+    assert seen[0]["stream"] is True

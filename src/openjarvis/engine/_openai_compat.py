@@ -26,6 +26,7 @@ from openjarvis.engine._stubs import (
     StreamChunk,
     note_answered_model,
     queue_listener,
+    token_listener,
 )
 from openjarvis.intelligence.model_catalog import resolve_model_id_for_engine
 
@@ -176,13 +177,14 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         if "tools" in payload and "tool_choice" not in payload:
             payload["tool_choice"] = "auto"
         listener = queue_listener.get()
-        if listener:
+        on_token = token_listener.get()
+        if listener or on_token:
             # Only a streamed request gets the door's ``: queued <n>`` comments.
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
 
         def post() -> httpx.Response | dict:
-            if not listener:
+            if not (listener or on_token):
                 return self._client.post(url, json=payload)
             chunks: list[dict] = []
             with self._client.stream("POST", url, json=payload) as r:
@@ -192,13 +194,17 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 for line in r.iter_lines():
                     ahead = _queued_ahead(line)
                     if ahead is not None:
-                        listener(ahead)
+                        if listener:
+                            listener(ahead)
                         continue
                     chunk = _data_frame(line)
                     if chunk == "[DONE]":
                         break
                     if chunk is not None:
                         chunks.append(chunk)
+                        delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
+                        if on_token and delta.get("content"):
+                            on_token(delta["content"])
             return _assemble_stream(chunks)
 
         try:

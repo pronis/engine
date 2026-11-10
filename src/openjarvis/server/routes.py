@@ -17,7 +17,12 @@ from fastapi.responses import StreamingResponse
 from openjarvis.agents import turn_stop
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
-from openjarvis.engine._stubs import QueueStatus, answered_model, queue_listener
+from openjarvis.engine._stubs import (
+    QueueStatus,
+    answered_model,
+    queue_listener,
+    token_listener,
+)
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -1056,13 +1061,22 @@ async def _handle_agent_stream(
         # The agent's engine calls report the shared door's queue position
         # through this listener; the thread's own context copy holds it.
         loop = asyncio.get_running_loop()
-        positions: asyncio.Queue[int] = asyncio.Queue()
+        positions: asyncio.Queue[tuple[str, int | str]] = asyncio.Queue()
         answered: list[str] = []
+        streamed: list[str] = []
 
         def _run_agent():
             answered_model.set(answered)
             queue_listener.set(
-                lambda ahead: loop.call_soon_threadsafe(positions.put_nowait, ahead)
+                lambda ahead: loop.call_soon_threadsafe(
+                    positions.put_nowait, ("status", ahead)
+                )
+            )
+            # Each model token goes to the client as it arrives, not after the loop.
+            token_listener.set(
+                lambda text: loop.call_soon_threadsafe(
+                    positions.put_nowait, ("token", text)
+                )
             )
             return _handle_agent(
                 agent,
@@ -1081,7 +1095,12 @@ async def _handle_agent_stream(
                 if not waiter.done():
                     waiter.cancel()
                     break
-                yield _sse_event("status", {"message": queue_message(waiter.result())})
+                kind, value = waiter.result()
+                if kind == "token":
+                    streamed.append(value)
+                    yield _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
+                else:
+                    yield _sse_event("status", {"message": queue_message(value)})
             response = await work
         except Exception as exc:
             logging.getLogger("openjarvis.server").error(
@@ -1105,14 +1124,20 @@ async def _handle_agent_stream(
             yield "data: [DONE]\n\n"
             return
 
+        # Tokens still queued when the loop ended arrive before the final frames.
+        while not positions.empty():
+            kind, value = positions.get_nowait()
+            if kind == "token":
+                streamed.append(value)
+                yield _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
         content = _response_content(response)
-        if content:
-            content_chunk = ChatCompletionChunk(
-                id=chunk_id,
-                model=model,
-                choices=[StreamChoice(delta=DeltaMessage(content=content))],
-            )
-            yield f"data: {content_chunk.model_dump_json()}\n\n"
+        # Only what the client has not already seen: all of it when nothing streamed
+        # (a reasoning model, a non-streaming engine), the tail when the answer
+        # grew past it. A streamed turn's own words stay, as shown.
+        seen = "".join(streamed)
+        rest = content[len(seen):] if content.startswith(seen) else ""
+        if rest:
+            yield _chunk_frame(chunk_id, model, DeltaMessage(content=rest), None)
 
         import json as _json
 
