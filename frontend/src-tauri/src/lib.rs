@@ -3768,6 +3768,12 @@ fn get_guest_mode() -> bool {
     build_guest_profile().is_some()
 }
 
+/// The guest build's door, for the frontend's anonymous reviews; `None` outside a guest build.
+#[tauri::command]
+fn guest_door() -> Option<String> {
+    build_guest_profile().map(|p| p.door)
+}
+
 /// Path to the engine config: the file `jarvis serve` reads, so the same
 /// precedence as the engine's `get_config_dir()` (core/paths.py):
 /// `$OPENJARVIS_HOME` > `$XDG_DATA_HOME/openjarvis` > `~/.openjarvis`.
@@ -4433,6 +4439,7 @@ pub fn run() {
             get_inference_source,
             set_inference_source,
             get_guest_mode,
+            guest_door,
             toggle_overlay,
             hide_overlay,
             get_overlay_conversation,
@@ -5727,6 +5734,7 @@ mod tests {
     fn this_test_build_is_not_a_guest_build() {
         // Default = upstream: no setting at compile time, no guest mode.
         assert!(super::build_guest_profile().is_none());
+        assert!(super::guest_door().is_none());
     }
 
     #[test]
