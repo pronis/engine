@@ -17,6 +17,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from openjarvis.cli._tool_names import resolve_tool_names
+
 logger = logging.getLogger(__name__)
 
 BROWSER_SUB_TOOLS = (
@@ -385,6 +387,19 @@ def _normalized_tool_config(tool_config: Any) -> list[Any]:
         return []
 
 
+def _configured_allowlist(app_config: Any) -> set[str] | None:
+    """The ``[tools] enabled`` allow-list, or None when none is set."""
+
+    if app_config is None:
+        return None
+    names = resolve_tool_names(
+        None,
+        getattr(getattr(app_config, "tools", None), "enabled", None),
+        getattr(getattr(app_config, "agent", None), "tools", None),
+    )
+    return set(names) if names else None
+
+
 def resolve_agent_tools(
     agent_record: Mapping[str, Any],
     *,
@@ -397,8 +412,14 @@ def resolve_agent_tools(
     mcp_servers: Any = (),
     approval_store: Any = None,
     knowledge_db_path: str | Path | None = None,
+    app_config: Any = None,
 ) -> ResolvedAgentTools:
     """Resolve the effective live toolkit for a managed agent.
+
+    When ``app_config`` carries a ``[tools] enabled`` (or ``agent.tools``)
+    list, no tool outside it is offered, whatever the agent record or its
+    type grants: the same allow-list ``SystemBuilder`` applies to chat. No
+    list, or no ``app_config``, keeps every tool.
 
     Resolution is stable and first-wins: agent-type grants take precedence
     over configured registry tools, which take precedence over MCP adapters.
@@ -432,14 +453,18 @@ def resolve_agent_tools(
     advertised_specs: list[dict[str, Any]] = []
     owned_resources: list[Any] = []
     seen: set[str] = set()
+    fence = _configured_allowlist(app_config)
 
     def add_instance(
         tool: Any,
         *,
         advertised_spec: dict[str, Any] | None = None,
+        granted: bool = False,
     ) -> None:
         name = _tool_name(tool)
         if not name or name in seen:
+            return
+        if fence is not None and not granted and name not in fence:
             return
         instances.append(tool)
         advertised_specs.append(advertised_spec or _openai_spec(tool))
@@ -493,7 +518,8 @@ def resolve_agent_tools(
             ):
                 owned_resources.append(resource)
                 owned_ids.add(id(resource))
-            add_instance(tool)
+            # Code-defined read-only grants of the type, not user config: exempt.
+            add_instance(tool, granted=True)
 
     for entry in _normalized_tool_config(config.get("tools")):
         if isinstance(entry, Mapping):
