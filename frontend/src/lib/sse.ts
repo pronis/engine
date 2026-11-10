@@ -1,5 +1,6 @@
 import type { ResearchEvent, SSEEvent } from '../types';
 import { getBase, authHeaders } from './api';
+import { chatErrorFromResponse } from './chat-error';
 import { watchHidden, whenResumed } from './resume';
 
 export interface ChatRequest {
@@ -57,7 +58,7 @@ async function* streamChatOnce(
   });
 
   if (!response.ok) {
-    throw new Error(`Chat request failed: ${response.status}`);
+    throw await chatErrorFromResponse(response);
   }
 
   const reader = response.body!.getReader();
