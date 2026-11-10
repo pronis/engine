@@ -196,3 +196,19 @@ def test_result_and_errors_hold_no_password(wired):
 def test_not_offered_when_no_mailbox_connected(tmp_path, monkeypatch):
     monkeypatch.setattr(imap_mod, "_DEFAULT_CREDENTIALS_PATH", str(tmp_path / "x"))
     assert ImapDraftTool().available() is False
+
+
+def test_every_attachment_is_a_risky_target(monkeypatch, tmp_path):
+    """A file the agent names leaves the box: the approval prompt lists it even
+    when every recipient is known."""
+    from openjarvis.tools._stubs import SinkContext
+    from openjarvis.tools.gmail_draft import GmailDraftTool
+
+    monkeypatch.setattr(GmailDraftTool, "sink_target", lambda self, p, c: None)
+    tool = ImapDraftTool()
+    ctx = SinkContext("draft to a@example.com")
+    assert tool.sink_target({"to": ["a@example.com"], "body": "x"}, ctx) is None
+    target = tool.sink_target(
+        {"to": ["a@example.com"], "body": "x", "attachments": ["/x/secret.pdf"]}, ctx
+    )
+    assert target == "attaches /x/secret.pdf"

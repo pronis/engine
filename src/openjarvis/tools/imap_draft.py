@@ -98,6 +98,20 @@ class ImapDraftTool(GmailDraftTool):
 
     tool_id = "imap_draft"
 
+    def sink_target(self, params: dict, context: Any) -> str | None:
+        """Unknown recipients (as ``gmail_draft``), plus every attachment: a file
+        leaves the box for the mail server, so the person approves each one."""
+        files = params.get("attachments") or []
+        files = [files] if isinstance(files, str) else list(files)
+        try:
+            unknown = super().sink_target(params, context)
+        except Exception as exc:  # noqa: BLE001 - undecidable recipients mean ask
+            unknown = f"recipients unchecked ({type(exc).__name__})"
+        parts = [unknown] if unknown else []
+        if files:
+            parts.append("attaches " + ", ".join(str(f) for f in files))
+        return "; ".join(parts) or None
+
     def available(self) -> bool:
         try:
             return bool(_connected())
