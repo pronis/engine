@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("fastapi")
 
 from openjarvis.agents._stubs import AgentResult  # noqa: E402
-from openjarvis.engine._stubs import queue_listener  # noqa: E402
+from openjarvis.engine._stubs import queue_listener, token_listener  # noqa: E402
 from openjarvis.server.models import ChatCompletionRequest  # noqa: E402
 from openjarvis.server.routes import (  # noqa: E402
     _handle_agent_stream,
@@ -83,3 +83,59 @@ def test_agent_stream_finish_names_the_engine_that_answered():
     )
     # Without it the desktop footer guessed "ollama" for every agent answer.
     assert finish["telemetry"] == {"engine": "lmstudio"}
+
+
+class _TokenAgent:
+    """Agent whose engine call hands tokens over as they arrive, as generate() does."""
+
+    _model = "configured-model"
+
+    def __init__(self, tokens, answer):
+        self.tokens, self.answer = tokens, answer
+
+    def run(self, input_text, context=None):  # noqa: ARG002
+        on_token = token_listener.get()
+        assert on_token is not None
+        for t in self.tokens:
+            on_token(t)
+        return AgentResult(content=self.answer, tool_results=[], metadata={})
+
+
+def _contents(agent) -> list[str]:
+    request = ChatCompletionRequest(
+        model="m", messages=[{"role": "user", "content": "hi"}], stream=True
+    )
+
+    async def collect() -> list[str]:
+        response = await _handle_agent_stream(
+            agent,
+            "m",
+            request,
+            None,
+            app_config=SimpleNamespace(server=SimpleNamespace(stream_events=False)),
+        )
+        return [f async for f in response.body_iterator]
+
+    out = []
+    for f in asyncio.run(collect()):
+        if f.startswith("data: {"):
+            delta = json.loads(f[len("data: ") :])["choices"][0]["delta"]
+            if delta.get("content"):
+                out.append(delta["content"])
+    return out
+
+
+def test_agent_stream_sends_each_token_as_its_own_frame():
+    assert _contents(_TokenAgent(["Hel", "lo ", "there"], "Hello there")) == [
+        "Hel",
+        "lo ",
+        "there",
+    ]
+
+
+def test_agent_stream_sends_the_whole_answer_when_no_token_streamed():
+    assert _contents(_TokenAgent([], "Hello there")) == ["Hello there"]
+
+
+def test_agent_stream_sends_the_tail_the_tokens_did_not_cover():
+    assert _contents(_TokenAgent(["Hello"], "Hello there")) == ["Hello", " there"]
