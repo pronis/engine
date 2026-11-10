@@ -20,6 +20,8 @@ set -euo pipefail
 : "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
 : "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
 : "${OPENJARVIS_APP_VERSION:?set OPENJARVIS_APP_VERSION}"
+# The app reports its version with each shared review (frontend/src/lib/reviews.ts).
+export VITE_APP_VERSION="$OPENJARVIS_APP_VERSION"
 export OPENJARVIS_ENGINE_BRANCH="${OPENJARVIS_ENGINE_BRANCH:-guest}"
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
