@@ -13,10 +13,11 @@ function memoryStorage() {
 }
 
 /** A fresh module graph on a phone guest build (door from VITE_API_URL) or a non-guest one. */
-async function load(opts: { guest: boolean; mode?: string }) {
+async function load(opts: { guest: boolean; mode?: string; conversations?: unknown }) {
   vi.resetModules();
   const storage = memoryStorage();
   if (opts.mode) storage.setItem('openjarvis-settings', JSON.stringify({ shareReviews: opts.mode }));
+  if (opts.conversations) storage.setItem('openjarvis-conversations', JSON.stringify(opts.conversations));
   vi.stubGlobal('localStorage', storage);
   const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 204 });
   vi.stubGlobal('fetch', fetchMock);
@@ -118,5 +119,96 @@ describe('anonymous reviews', () => {
     expect(fr.body).toContain("sur l'ordinateur du propriétaire");
     expect(fr.body).toContain('Le propriétaire les lit');
     expect(reviews.reviewText('fr', 'Sam').body).toContain("l'ordinateur de Sam");
+  });
+
+  describe('shareHistory', () => {
+    const msg = (role: string, content: string, timestamp?: number) => ({ id: content, role, content, timestamp });
+    const history = {
+      version: 1,
+      activeId: null,
+      conversations: {
+        c1: {
+          id: 'c1', model: 'conv-model', messages: [
+            msg('user', 'second\n\n---\n\n--- doc.txt\nSECRET DOC', 20),
+            msg('assistant', '<think>hidden</think>answer two', 20),
+            msg('user', 'dangling question', 30),
+          ],
+        },
+        c2: {
+          id: 'c2', model: 'm2', messages: [
+            msg('user', 'first', 10),
+            { ...msg('assistant', 'answer one', 10), model: 'msg-model' },
+            msg('user', 'old-not-answered', 40),
+            msg('assistant', '', 40),
+          ],
+        },
+      },
+    };
+
+    it('sends every completed pair oldest first, the four fields only, typed text only', async () => {
+      const { reviews, fetchMock } = await load({ guest: true, conversations: history });
+      expect(await reviews.shareHistory()).toEqual({ sent: 2, failed: 0, stopped: false });
+      const bodies = fetchMock.mock.calls.map((c) => JSON.parse(c[1].body));
+      expect(bodies).toEqual([
+        { question: 'first', answer: 'answer one', model: 'msg-model', app_version: '1.0.11' },
+        { question: 'second', answer: 'answer two', model: 'conv-model', app_version: '1.0.11' },
+      ]);
+      for (const [url, init] of fetchMock.mock.calls) {
+        expect(url).toBe(`${DOOR}/reviews`);
+        expect(Object.keys(init.headers)).toEqual(['Content-Type']);
+      }
+    });
+
+    it('does not depend on the setting', async () => {
+      const { reviews, fetchMock } = await load({ guest: true, mode: 'off', conversations: history });
+      expect((await reviews.shareHistory()).sent).toBe(2);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('does nothing outside a guest build', async () => {
+      const { reviews, fetchMock } = await load({ guest: false, mode: 'on', conversations: history });
+      expect(await reviews.shareHistory()).toEqual({ sent: 0, failed: 0, stopped: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('has no cap: 100 pairs are all sent', async () => {
+      const messages = Array.from({ length: 100 }, (_, i) => [msg('user', `q${i}`, i), msg('assistant', `a${i}`, i)]).flat();
+      const { reviews, fetchMock } = await load({ guest: true, conversations: { version: 1, activeId: null, conversations: { c: { id: 'c', model: 'm', messages } } } });
+      expect((await reviews.shareHistory()).sent).toBe(100);
+      expect(fetchMock).toHaveBeenCalledTimes(100);
+    });
+
+    it('stops at the first 429', async () => {
+      const { reviews, fetchMock } = await load({ guest: true, conversations: history });
+      fetchMock.mockResolvedValueOnce({ ok: true, status: 204 }).mockResolvedValueOnce({ ok: false, status: 429 });
+      expect(await reviews.shareHistory()).toEqual({ sent: 1, failed: 0, stopped: true });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it('counts failures and keeps going', async () => {
+      const { reviews, fetchMock } = await load({ guest: true, conversations: history });
+      fetchMock.mockRejectedValue(new Error('offline'));
+      expect(await reviews.shareHistory()).toEqual({ sent: 0, failed: 2, stopped: false });
+    });
+  });
+
+  it('the owner fallback keeps the grammar in every new sentence, in both languages', async () => {
+    const { reviews } = await load({ guest: true });
+    const en = reviews.reviewText('en', '');
+    expect(en.body).toContain('you tell the owner, who can then see what happened');
+    expect(en.body).toContain('The idea: when something does not work well');
+    expect(en.sendNowHelp).toBe('Useful when something did not work well: the owner can see what happened and fix it.');
+    expect(en.unreachable).toBe("Could not reach the owner's laptop.");
+    const fr = reviews.reviewText('fr', '');
+    expect(fr.body).toContain('vous le dites au propriétaire, qui peut');
+    expect(fr.body).not.toContain('à le propriétaire');
+    expect(fr.body).toContain("l'ordinateur du propriétaire");
+    expect(fr.body).toContain('Le propriétaire les lit');
+    expect(fr.sendNowHelp).toBe("Utile quand quelque chose n'a pas bien marché : le propriétaire peut voir ce qui s'est passé et le corriger.");
+    expect(fr.unreachable).toBe("Impossible de joindre l'ordinateur du propriétaire.");
+    expect(fr.body).not.toContain('de le propriétaire');
+    // with a name, nothing changes
+    expect(reviews.reviewText('fr', 'Sam').body).toContain('vous le dites à Sam, qui peut');
+    expect(reviews.reviewText('en', 'Sam').body).toContain('you tell Sam, who');
   });
 });
