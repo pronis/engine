@@ -3395,6 +3395,9 @@ const GUEST_TOOLS: &[&str] = &[
     "think",
     // An earlier attachment read again word for word (server/long_input.py).
     "read_document",
+    // Two attached versions of a document compared in code; only the
+    // differences come back (tools/compare_documents.py).
+    "compare_documents",
     "calculator",
     "web_search",
     "gmail_search_emails",
@@ -3592,7 +3595,42 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     let out = guest_speech_config(&out, profile)?;
     let out = guest_security_config(&out)?;
     // Written at the seed, so guest_v105_config leaves a fresh install alone.
-    upsert_toml_value(&out, &["analytics", "enabled"], false.into(), false)
+    let out = upsert_toml_value(&out, &["analytics", "enabled"], false.into(), false)?;
+    // Likewise for guest_v109_config: GUEST_TOOLS already names compare_documents.
+    upsert_toml_value(&out, &[COMPARE_MARKER[0], COMPARE_MARKER[1]], true.into(), false)
+}
+
+/// The key that marks `compare_documents` as lent: `[guest] compare_documents_lent`.
+/// The engine ignores it (it reads only keys it knows).
+const COMPARE_MARKER: [&str; 2] = ["guest", "compare_documents_lent"];
+
+/// Installs seeded before 1.0.9: lend `compare_documents` once. Keyed on
+/// `[guest] compare_documents_lent` missing: written here (and at the seed,
+/// where the tool is already in the list), it marks the step done, so a user
+/// who later takes the tool out of `[tools] enabled` keeps it out. Keying on
+/// the tool's absence from the list instead would put it back on every launch.
+/// A config with no `[tools] enabled` list (the user removed it) is only marked.
+fn guest_v109_config(existing: &str) -> Result<String, String> {
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    if doc
+        .get(COMPARE_MARKER[0])
+        .and_then(|g| g.get(COMPARE_MARKER[1]))
+        .is_some()
+    {
+        return Ok(existing.to_string());
+    }
+    if let Some(enabled) = doc
+        .get_mut("tools")
+        .and_then(|t| t.get_mut("enabled"))
+        .and_then(|e| e.as_array_mut())
+    {
+        if !enabled.iter().any(|t| t.as_str() == Some("compare_documents")) {
+            enabled.push("compare_documents");
+        }
+    }
+    upsert_toml_value(&doc.to_string(), &[COMPARE_MARKER[0], COMPARE_MARKER[1]], true.into(), false)
 }
 
 /// Installs seeded before 1.0.5: lend `read_document` (W5-4) and turn
@@ -3688,12 +3726,14 @@ fn guest_research_config(existing: &str) -> Result<String, String> {
 }
 
 /// Every launch of a guest build: add the `[security]` keys an older
-/// `config.toml` lacks, and lend `research` and `read_document` to an install
-/// seeded before them.
+/// `config.toml` lacks, and lend `research`, `read_document` and
+/// `compare_documents` to an install seeded before them.
 /// Nothing is written when there is nothing to add.
 fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String> {
     let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
-    let updated = guest_v105_config(&guest_research_config(&guest_security_config(&existing)?)?)?;
+    let updated = guest_v109_config(&guest_v105_config(&guest_research_config(
+        &guest_security_config(&existing)?,
+    )?)?)?;
     if updated == existing {
         return Ok(());
     }
@@ -5730,6 +5770,7 @@ mod tests {
         assert!(doc["tools"].get("core").is_none());
         for name in [
             "think",
+            "compare_documents",
             "calculator",
             "web_search",
             "gmail_move",
@@ -5810,14 +5851,14 @@ mod tests {
         assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
         assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
         assert_eq!(doc["security"]["pii_scanner"].as_bool(), Some(false));
-        // Only read_document is lent; the user's short list is otherwise kept.
+        // Only read_document and compare_documents are lent; the short list is otherwise kept.
         let enabled: Vec<&str> = doc["tools"]["enabled"]
             .as_array()
             .unwrap()
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
-        assert_eq!(enabled, ["think", "read_document"]);
+        assert_eq!(enabled, ["think", "read_document", "compare_documents"]);
         assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
     }
 
@@ -5911,6 +5952,41 @@ mod tests {
         assert_eq!(super::guest_v105_config(&fresh).unwrap(), fresh);
         let doc: toml_edit::DocumentMut = fresh.parse().unwrap();
         assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
+    }
+
+    #[test]
+    fn an_install_seeded_before_1_0_9_gets_compare_documents_once() {
+        let old = "[tools]\nenabled = [\"think\", \"read_document\"]\n[analytics]\nenabled = false\n";
+        let out = super::guest_v109_config(old).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, ["think", "read_document", "compare_documents"]);
+        assert_eq!(doc["guest"]["compare_documents_lent"].as_bool(), Some(true));
+        // Once only: taken out afterwards, it stays out; running again changes nothing.
+        let removed = out.replace(", \"compare_documents\"]", "]");
+        assert!(!removed.contains("\"compare_documents\""));
+        assert_eq!(super::guest_v109_config(&removed).unwrap(), removed);
+        assert_eq!(super::guest_v109_config(&out).unwrap(), out);
+        // A fresh seed already lists it and carries the marker.
+        let fresh = guest_tools_config("", &profile()).unwrap();
+        assert!(super::GUEST_TOOLS.contains(&"compare_documents"));
+        assert_eq!(super::guest_v109_config(&fresh).unwrap(), fresh);
+        // The launch chain applies it to an old install and then leaves it alone.
+        let dir = std::env::temp_dir().join(format!("g109-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, old).unwrap();
+        super::ensure_guest_security_at(&path).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        assert!(first.contains("compare_documents"));
+        super::ensure_guest_security_at(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
