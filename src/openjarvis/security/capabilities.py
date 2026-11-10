@@ -295,6 +295,8 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     "think": [],
     # Rereads text already in the request's messages: no file, network or key.
     "read_document": [],
+    # Compares texts already in the request's messages: no file, network or key.
+    "compare_documents": [],
     # Built by ToolExecutor, not registered: the inventory test names it.
     "tool_search": [],
     "user_profile_manage": [Capability.FILE_READ, Capability.FILE_WRITE],
@@ -305,6 +307,7 @@ _SAFE_BUILTIN_PROVENANCE = {
     "calculator": ("openjarvis.tools.calculator", "CalculatorTool"),
     "think": ("openjarvis.tools.think", "ThinkTool"),
     "read_document": ("openjarvis.tools.read_document", "ReadDocumentTool"),
+    "compare_documents": ("openjarvis.tools.compare_documents", "CompareDocumentsTool"),
     "tool_search": ("openjarvis.tools.tool_search", "ToolSearchTool"),
 }
 
