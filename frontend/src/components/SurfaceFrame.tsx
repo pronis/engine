@@ -28,15 +28,15 @@ export function SourceChip({ status, now }: { status: SourceStatus; now?: number
       <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: STATE_COLOR[state] }} />
       <span>{status.label}</span>
       <span
-        className="truncate min-w-0 max-w-[16rem]"
+        className="truncate min-w-0 max-w-[16rem] max-md:hidden"
         title={status.detail}
         style={{ color: 'var(--color-text-secondary)' }}
       >
         {state === 'absent' ? 'not configured' : state === 'offline' ? (status.detail ?? 'unreachable') : state}
       </span>
-      {state === 'offline' && <span style={{ color: 'var(--color-text-tertiary)' }}>{durationSince(status.since, now)}</span>}
+      {state === 'offline' && <span className="max-md:hidden" style={{ color: 'var(--color-text-tertiary)' }}>{durationSince(status.since, now)}</span>}
       {state === 'absent' && status.detail && (
-        <span className="truncate max-w-[16rem]" style={{ color: 'var(--color-text-tertiary)' }}>
+        <span className="truncate max-w-[16rem] max-md:hidden" style={{ color: 'var(--color-text-tertiary)' }}>
           needs {status.detail}
         </span>
       )}
