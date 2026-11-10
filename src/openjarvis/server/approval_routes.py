@@ -190,6 +190,24 @@ def _terminal_of(body: Mapping[str, Any]) -> Dict[str, str]:
     return {}
 
 
+#: A relayed prompt's preview, capped: room for a chat message and its recipient.
+PREVIEW_MAX = 4000
+
+
+def _preview_of(body: Mapping[str, Any]) -> Dict[str, str]:
+    """What the call will do in words, when the raw arguments hide it.
+
+    A chat send names a text file, not its text; the asking agent's hook reads
+    the file and says what goes out to whom. Taken on the agent's word, like the
+    tab: the card shows the arguments beside it, so a preview that disagrees with
+    the command is there to be seen.
+    """
+    preview = body.get("preview")
+    if isinstance(preview, str) and preview.strip():
+        return {"preview": preview.strip()[:PREVIEW_MAX]}
+    return {}
+
+
 def _raised_by(action: PendingAction) -> Optional[str]:
     """The principal that parked a relayed prompt or an outside agent's call."""
     if action.action_type == RELAY_ACTION_TYPE:
@@ -259,7 +277,7 @@ async def relay_permission_prompt(
         action_type=RELAY_ACTION_TYPE,
         description=f"{caller} asks to run {tool}",
         payload={"agent": caller, "tool": tool, "arguments": tool_input or {},
-                 **_terminal_of(body)},
+                 **_terminal_of(body), **_preview_of(body)},
         permission_key=f"{RELAY_ACTION_TYPE}:{tool}",
         tier=TIER_HIGH,
         ttl_hours=1,

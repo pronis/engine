@@ -98,6 +98,20 @@ def test_a_prompt_parks_under_its_caller_whatever_the_body_claims(store):
                               "arguments": {"command": "touch hello.txt"}}
 
 
+def test_a_preview_rides_on_the_row_capped_and_only_as_text(store):
+    from openjarvis.server.approval_routes import PREVIEW_MAX
+
+    def park(preview) -> dict:
+        body = {**PROMPT, "preview": preview}
+        action_id = _as(AGENT).post("/v1/approvals", json=body).json()["action_id"]
+        return store.get_action(action_id).payload
+
+    assert park("  To: Nel\nhello  ")["preview"] == "To: Nel\nhello"
+    assert len(park("x" * (PREVIEW_MAX + 9))["preview"]) == PREVIEW_MAX
+    for junk in ({"to": "Nel"}, "   ", 7):
+        assert "preview" not in park(junk)
+
+
 def test_the_agent_cannot_answer_its_own_prompt(store):
     action_id = _park(store)
     agent = _as(AGENT)
