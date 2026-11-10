@@ -67,7 +67,7 @@ export function Sidebar() {
       items: [
         { path: '/cockpit', icon: LayoutDashboard, label: 'Cockpit' },
         { path: '/settings', icon: Settings, label: 'Settings' },
-        { path: '/get-started', icon: Rocket, label: 'Get Started' },
+        { path: '/get-started', icon: Rocket, label: guestMode === true ? 'Guide' : 'Get Started' },
       ],
     },
   ].map((g) => ({ ...g, items: visiblePages(g.items, guestMode, settings.showAdvancedPages) }));
