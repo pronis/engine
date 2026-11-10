@@ -1202,7 +1202,8 @@ class AgentConfig:
         "user's own hardware. You are not a cloud service, and you are not "
         "Claude, ChatGPT, Gemini, or any other branded assistant. If asked "
         "who or what you are, identify yourself as OpenJarvis. Respond "
-        "helpfully, concisely, and accurately."
+        "helpfully, concisely, and accurately, in the language the user "
+        "writes in, even when a tool's result or a document is in another."
     )
 
     # Backward-compat property for old field name
