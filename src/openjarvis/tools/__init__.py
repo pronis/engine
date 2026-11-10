@@ -192,6 +192,11 @@ except ImportError:
     pass
 
 try:
+    import openjarvis.tools.imap_draft  # noqa: F401
+except ImportError:
+    pass
+
+try:
     import openjarvis.tools.gmail_read  # noqa: F401
 except ImportError:
     pass
