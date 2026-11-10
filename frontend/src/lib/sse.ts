@@ -1,5 +1,6 @@
 import type { ResearchEvent, SSEEvent } from '../types';
 import { getBase, authHeaders } from './api';
+import { watchHidden, whenResumed } from './resume';
 
 export interface ChatRequest {
   model: string;
@@ -9,7 +10,41 @@ export interface ChatRequest {
   max_tokens?: number;
 }
 
+// A request the OS cut while the app was in the background is sent again once it is
+// back, this many times at most. The engine answers a fresh request from scratch, so
+// the caller hears a `restart` frame first when part of the answer had already come.
+const RESUME_RETRIES = 2;
+
 export async function* streamChat(
+  request: ChatRequest,
+  signal?: AbortSignal,
+): AsyncGenerator<SSEEvent> {
+  let started = false;
+  for (let attempt = 0; ; attempt++) {
+    const watch = watchHidden();
+    try {
+      for await (const ev of streamChatOnce(request, signal)) {
+        started = true;
+        yield ev;
+      }
+      return;
+    } catch (err) {
+      const cut = watch.cut();
+      // Only a network failure of a request the app's suspension cut: a refusal
+      // (`Chat request failed: 4xx`) or a user's abort is shown as it is.
+      if (!(err instanceof TypeError) || !cut || attempt >= RESUME_RETRIES || signal?.aborted) {
+        throw err;
+      }
+    } finally {
+      watch.stop();
+    }
+    await whenResumed(signal);
+    if (started) yield { event: 'restart', data: '{}' };
+    started = false;
+  }
+}
+
+async function* streamChatOnce(
   request: ChatRequest,
   signal?: AbortSignal,
 ): AsyncGenerator<SSEEvent> {
