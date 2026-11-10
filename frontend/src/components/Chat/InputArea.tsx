@@ -230,6 +230,10 @@ export function InputArea() {
       id: generateId(),
       role: 'user',
       content,
+      // a resent message has none: the bubble reads them from its text
+      ...(resent === undefined && attachments.length
+        ? { attachmentNames: attachments.map((a) => a.name) }
+        : {}),
       timestamp: Date.now(),
     };
     addMessage(convId, userMsg);

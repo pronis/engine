@@ -122,15 +122,53 @@ export function UpdateChecker() {
   if (state === 'idle' || dismissed) return null;
 
   return (
+    <UpdateBanner
+      state={state}
+      version={version}
+      progress={progress}
+      errorMsg={errorMsg}
+      showDisable={updaterToggleShown(guestMode)}
+      onDownload={handleDownload}
+      onRelaunch={handleRelaunch}
+      onLater={() => setDismissed(true)}
+      onDisable={handleDisable}
+    />
+  );
+}
+
+export function UpdateBanner({
+  state,
+  version,
+  progress,
+  errorMsg,
+  showDisable,
+  onDownload,
+  onRelaunch,
+  onLater,
+  onDisable,
+}: {
+  state: UpdateState;
+  version: string;
+  progress: number;
+  errorMsg: string;
+  showDisable: boolean;
+  onDownload: () => void;
+  onRelaunch: () => void;
+  onLater: () => void;
+  onDisable: () => void;
+}) {
+  return (
     <div style={styles.banner}>
       {state === 'available' && (
         <div style={styles.row}>
-          <span>Update available: <strong>v{version}</strong></span>
+          <span>
+            <strong>New update{version ? ` ${version}` : ''} available</strong> — click Download to install
+          </span>
           <div style={styles.actions}>
-            <button style={styles.primaryBtn} onClick={handleDownload}>Download</button>
-            <button style={styles.secondaryBtn} onClick={() => setDismissed(true)}>Later</button>
-            {updaterToggleShown(guestMode) && (
-              <button style={styles.muteBtn} onClick={handleDisable}>Disable auto-updates</button>
+            <button style={styles.primaryBtn} onClick={onDownload}>Download</button>
+            <button style={styles.secondaryBtn} onClick={onLater}>Later</button>
+            {showDisable && (
+              <button style={styles.muteBtn} onClick={onDisable}>Disable auto-updates</button>
             )}
           </div>
         </div>
@@ -138,7 +176,7 @@ export function UpdateChecker() {
 
       {state === 'downloading' && (
         <div style={styles.row}>
-          <span>Downloading update... {progress}%</span>
+          <span>Downloading update… {progress}%</span>
           <div style={styles.progressBar}>
             <div style={{ ...styles.progressFill, width: `${progress}%` }} />
           </div>
@@ -147,10 +185,10 @@ export function UpdateChecker() {
 
       {state === 'ready' && (
         <div style={styles.row}>
-          <span style={{ color: '#a6e3a1' }}>Update installed.</span>
+          <span style={{ color: '#a6e3a1' }}>Update installed. Restart to finish the update.</span>
           <div style={styles.actions}>
-            <button style={styles.successBtn} onClick={handleRelaunch}>Relaunch now</button>
-            <button style={styles.secondaryBtn} onClick={() => setDismissed(true)}>Later</button>
+            <button style={styles.successBtn} onClick={onRelaunch}>Relaunch now</button>
+            <button style={styles.secondaryBtn} onClick={onLater}>Later</button>
           </div>
         </div>
       )}
@@ -168,13 +206,15 @@ const styles: Record<string, React.CSSProperties> = {
   banner: {
     padding: '10px 24px',
     backgroundColor: '#181825',
+    color: '#cdd6f4', // the app theme may be light; the banner's own palette is dark
     borderBottom: '1px solid #313244',
   },
   row: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '16px',
+    gap: '8px 16px',
+    flexWrap: 'wrap',
     fontSize: '13px',
   },
   actions: {

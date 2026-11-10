@@ -5,31 +5,47 @@ import type { Attachment } from '../../lib/attachments';
 export function AttachmentChip({
   attachment,
   onRemove,
+  className = 'mb-2',
+  onBubble = false,
 }: {
-  attachment: Attachment;
-  onRemove: () => void;
+  attachment: Pick<Attachment, 'name' | 'kind'> & Partial<Attachment>;
+  /** Without it the chip only names the file (a sent message). */
+  onRemove?: () => void;
+  className?: string;
+  /** Sits inside a user bubble: the accent colours would vanish on its accent fill. */
+  onBubble?: boolean;
 }) {
   const Icon = attachment.kind === 'recording' ? Mic : FileText;
   return (
     <div
       data-attachment-chip={attachment.kind}
-      className="inline-flex items-center gap-1.5 mb-2 px-2.5 py-1 rounded-full text-xs max-w-full"
-      style={{
-        background: 'var(--color-accent-subtle)',
-        border: '1px solid var(--color-accent)',
-        color: 'var(--color-accent)',
-      }}
+      className={`inline-flex items-center gap-1.5 ${className} px-2.5 py-1 rounded-full text-xs max-w-full`}
+      style={
+        onBubble
+          ? {
+              background: 'rgba(255,255,255,0.2)',
+              border: '1px solid rgba(255,255,255,0.5)',
+              color: 'var(--color-user-bubble-text)',
+            }
+          : {
+              background: 'var(--color-accent-subtle)',
+              border: '1px solid var(--color-accent)',
+              color: 'var(--color-accent)',
+            }
+      }
     >
       <Icon size={12} className="shrink-0" />
       <span className="truncate">{attachment.name}</span>
-      <button
-        type="button"
-        onClick={onRemove}
-        aria-label={`Remove ${attachment.name}`}
-        className="shrink-0 cursor-pointer"
-      >
-        <X size={12} />
-      </button>
+      {onRemove && (
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Remove ${attachment.name}`}
+          className="shrink-0 cursor-pointer"
+        >
+          <X size={12} />
+        </button>
+      )}
     </div>
   );
 }
