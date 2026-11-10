@@ -24,7 +24,7 @@ vi.mock('./ConversationList', () => ({ ConversationList: () => null }));
 import { setGuestMode } from '../../lib/guest';
 import { Sidebar } from './Sidebar';
 
-const labels = ['Agents', 'Cockpit', 'Get Started'];
+const labels = ['Agents', 'Cockpit'];
 const render = () => renderToStaticMarkup(<StaticRouter location="/"><Sidebar /></StaticRouter>);
 
 afterEach(() => {
@@ -33,11 +33,12 @@ afterEach(() => {
 });
 
 describe('Sidebar in guest mode', () => {
-  it('hides Agents, Cockpit and Get Started by default and keeps the rest', () => {
+  it('hides Agents and Cockpit by default and keeps the rest, with the guide as "Guide"', () => {
     setGuestMode(true);
     const html = render();
     for (const l of labels) expect(html).not.toContain(l);
-    for (const l of ['Chat', 'Data Sources', 'Settings']) expect(html).toContain(l);
+    for (const l of ['Chat', 'Data Sources', 'Settings', 'Guide']) expect(html).toContain(l);
+    expect(html).not.toContain('Get Started');
   });
 
   it('shows them once the switch is on', () => {
@@ -47,7 +48,8 @@ describe('Sidebar in guest mode', () => {
     for (const l of labels) expect(html).toContain(l);
   });
 
-  it('shows them outside guest mode', () => {
+  it('shows them outside guest mode, with the original Get Started', () => {
     for (const l of labels) expect(render()).toContain(l);
+    expect(render()).toContain('Get Started');
   });
 });

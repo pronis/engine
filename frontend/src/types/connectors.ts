@@ -298,17 +298,17 @@ export const SOURCE_CATALOG: ConnectorMeta[] = [
     unitLabel: 'notes',
     steps: [
       {
-        label: 'Find your vault path: open Obsidian → click the vault name in the bottom-left corner → "Manage Vaults" → look at the path shown under your vault name. On macOS this is usually ~/Documents/MyVault or ~/Library/Mobile Documents/iCloud~md~obsidian/Documents/MyVault',
+        label: 'Find your vault path: open Obsidian → click the vault name in the bottom-left corner → "Manage Vaults" → look at the path shown under your vault name. Examples: C:\\Users\\you\\Documents\\MyVault (Windows), /home/you/Documents/MyVault (Linux), /Users/you/Documents/MyVault (macOS)',
       },
       {
-        label: 'Alternatively, open Finder → navigate to your vault folder (it contains a hidden .obsidian directory). Right-click the folder → "Copy as Pathname" to get the full path',
+        label: 'Alternatively, open your file manager and go to your vault folder (it contains a hidden .obsidian directory). Windows: Shift + right-click the folder → "Copy as path". macOS Finder: right-click the folder, hold Option → "Copy as Pathname". Linux: most file managers show the location in the address bar (Ctrl+L)',
       },
       {
-        label: 'Paste the full path below. OpenJarvis will index all .md files in the vault',
+        label: 'Paste the full path below. OpenJarvis will index the .md and .txt notes in the vault',
       },
     ],
     inputFields: [
-      { name: 'path', placeholder: '/Users/you/Documents/MyVault', type: 'text' },
+      { name: 'path', placeholder: 'Full path to your vault folder', type: 'text' },
     ],
   },
   {

@@ -17,6 +17,8 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { isTauri, checkHealth } from '../lib/api';
+import { useGuestMode } from '../lib/guest';
+import { GuestGuidePage } from './GuestGuidePage';
 
 const GITHUB_BASE =
   'https://github.com/open-jarvis/OpenJarvis/releases/latest/download';
@@ -472,6 +474,10 @@ function SelfHostedView() {
 
 export function GetStartedPage() {
   const context = useMemo(detectContext, []);
+  const guestMode = useGuestMode();
+
+  // A guest has no use for install and self-hosting steps: the page is their guide.
+  if (guestMode === true) return <GuestGuidePage />;
 
   return (
     <div className="flex-1 overflow-y-auto">

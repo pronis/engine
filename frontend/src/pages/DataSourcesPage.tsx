@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion } from 'motion/react';
 import { useAppStore } from '../lib/store';
+import { useGuestMode, usesGoogleSignIn } from '../lib/guest';
 import {
   fetchManagedAgents,
   fetchAgentChannels,
@@ -835,6 +836,7 @@ export function SyncStatusDisplay({
 }
 
 function DataSourcesSection() {
+  const guestMode = useGuestMode();
   const cachedConnectors = useAppStore((s) => s.cachedConnectors);
   const setCachedConnectors = useAppStore((s) => s.setCachedConnectors);
   const connectors = cachedConnectors ?? [];
@@ -1155,6 +1157,10 @@ function DataSourcesSection() {
           {notConnected.map((c) => {
             const meta = metaFor(c.connector_id);
             const isExpanded = expandedId === c.connector_id;
+            // A guest build carries the owner's Google app, so a Google card is one sign-in button, not Cloud Console steps.
+            const googleSignIn = usesGoogleSignIn(c.connector_id, guestMode);
+            // The unified Gmail card is the IMAP one; its Google sign-in belongs to the `gmail` connector.
+            const signInId = c.connector_id === 'gmail_imap' ? 'gmail' : c.connector_id;
 
             return (
               <div
@@ -1196,7 +1202,7 @@ function DataSourcesSection() {
                   </div>
                 )}
 
-                {isExpanded && c.connector_id !== 'upload' && meta?.steps && (
+                {isExpanded && c.connector_id !== 'upload' && meta?.steps && !googleSignIn && (
                   <div style={{ borderTop: '1px solid var(--color-border)', padding: 12 }}>
                     {meta.steps.map((step, i) => (
                       <div
@@ -1289,18 +1295,18 @@ function DataSourcesSection() {
                   </div>
                 )}
 
-                {isExpanded && c.connector_id !== 'upload' && !meta?.steps && (
+                {isExpanded && c.connector_id !== 'upload' && (!meta?.steps || googleSignIn) && (
                   <div style={{ borderTop: '1px solid var(--color-border)', padding: 12 }}>
                     <GenericConnectPanel
-                      connectorId={c.connector_id}
+                      connectorId={signInId}
                       displayName={meta?.display_name ?? c.display_name}
-                      authType={c.auth_type || 'oauth'}
-                      loading={loading && connectingId === c.connector_id}
+                      authType={googleSignIn ? 'oauth' : c.auth_type || 'oauth'}
+                      loading={loading && connectingId === signInId}
                       disabled={connectorActionsBusy}
-                      onConnect={(req) => handleConnect(c.connector_id, req)}
-                      onOAuthStart={() => handleConnect(c.connector_id, null)}
+                      onConnect={(req) => handleConnect(signInId, req)}
+                      onOAuthStart={() => handleConnect(signInId, null)}
                     />
-                    {connectingId === c.connector_id && connectStage && (
+                    {connectingId === signInId && connectStage && (
                       <div style={{ marginTop: 8, fontSize: 12, color: 'var(--color-warning)' }}>
                         {connectStage}
                       </div>
