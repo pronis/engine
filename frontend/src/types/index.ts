@@ -120,6 +120,8 @@ export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  /** names of the documents attached when it was sent; their text rides in `content` */
+  attachmentNames?: string[];
   timestamp: number;
   toolCalls?: ToolCallInfo[];
   researchTraces?: ResearchSearchTrace[];
