@@ -45,3 +45,25 @@ export function resolveChatEngine({
     ? 'cloud'
     : 'ollama';
 }
+
+const VENDORS = new Set([
+  'nvidia', 'meta', 'mistralai', 'google', 'microsoft', 'openai', 'anthropic',
+  'deepseek-ai', 'ibm', 'amd', 'apple', 'unsloth',
+]);
+const SIZE = /^\d+(\.\d+)?[BbMm]$/;
+const QUANT = /^(UD|GGUF|IQ\d.*|Q\d.*|F16|BF16|F32)$/i;
+
+// Family plus size for the footer's one line: `NVIDIA-Nemotron-3-Nano-4B-UD-Q4_K_XL`
+// becomes `Nemotron-4B`. Without a size token the name only loses its org
+// prefix and quantisation suffix; never empty.
+export function shortModelName(name: string): string {
+  const base = name.split('/').pop() ?? name;
+  const tokens = base.replace(/\.gguf$/i, '').split('-').filter(Boolean);
+  const size = tokens.find((t) => SIZE.test(t));
+  if (!size) return tokens.filter((t) => !QUANT.test(t)).join('-') || name;
+  // A vendor is dropped only when a word follows ("GLM-4-9B" keeps GLM).
+  const vendor = /^[A-Z]{2,}$/.test(tokens[0]) || VENDORS.has(tokens[0].toLowerCase());
+  const rest = vendor && /^[A-Za-z]/.test(tokens[1] ?? '') ? tokens.slice(1) : tokens;
+  const family = rest[0];
+  return family === size ? size : `${family}-${size}`;
+}
