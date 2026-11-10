@@ -22,6 +22,7 @@ export function ChatArea() {
   const activeId = useAppStore((s) => s.activeId);
   const messages = useAppStore((s) => s.messages);
   const streamState = useAppStore((s) => s.streamState);
+  const resendFrom = useAppStore((s) => s.resendFrom);
   const systemPanelOpen = useAppStore((s) => s.systemPanelOpen);
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
   const navigate = useNavigate();
@@ -236,11 +237,24 @@ export function ChatArea() {
             {messages.map((msg, i) => {
               const isLastAssistant =
                 i === messages.length - 1 && msg.role === 'assistant';
+              // Any chat streaming holds both: a resend would wait behind it.
+              const idle = !!activeId && !streamState.isStreaming;
+              const asked = isLastAssistant
+                ? messages.slice(0, i).reverse().find((m) => m.role === 'user')
+                : undefined;
               return (
                 <MessageBubble
                   key={msg.id}
                   message={msg}
                   isLive={isLastAssistant && isCurrentChatStreaming}
+                  onRegenerate={
+                    idle && asked ? () => resendFrom(activeId, asked.id, asked.content) : undefined
+                  }
+                  onEdit={
+                    idle && msg.role === 'user'
+                      ? (content) => resendFrom(activeId, msg.id, content)
+                      : undefined
+                  }
                 />
               );
             })}

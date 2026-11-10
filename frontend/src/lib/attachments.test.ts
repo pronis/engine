@@ -11,6 +11,7 @@ import {
   exceedsPasteLimit,
   readAttachment,
   removeAttachment,
+  splitComposed,
   type Attachment,
 } from './attachments';
 
@@ -58,6 +59,21 @@ describe('composeMessage', () => {
   it('without an attachment the typed text goes as typed', () => {
     expect(composeMessage('  hello ', [])).toBe('hello');
     expect(composeMessage('', [])).toBe('');
+  });
+});
+
+describe('splitComposed', () => {
+  it('separates what was typed from the attached documents, and joins back exactly', () => {
+    const v2: Attachment = { name: 'v2.pdf', kind: 'document', text: 'Two.\n\n---\n\nnot a file' };
+    const sent = composeMessage('Compare them', [doc, v2]);
+    const { typed, attached } = splitComposed(sent);
+    expect(typed).toBe('Compare them');
+    expect(attached).toBe(sent.slice('Compare them'.length));
+    expect(typed + attached).toBe(sent);
+  });
+
+  it('a message without documents is all typed text, even with a --- line in it', () => {
+    expect(splitComposed('a\n\n---\n\nb')).toEqual({ typed: 'a\n\n---\n\nb', attached: '' });
   });
 });
 

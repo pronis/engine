@@ -246,6 +246,12 @@ interface AppState {
   setComposerDraft: (text: string | ((prev: string) => string)) => void;
   acceptTranscript: (text: string) => void;
 
+  // Regenerate and edit: drop a user message and everything after it, then ask
+  // the composer to send `content` in its place
+  resend: string | null;
+  resendFrom: (conversationId: string, messageId: string, content: string) => void;
+  takeResend: () => string | null;
+
   // Actions: models & server
   setModels: (models: ModelInfo[]) => void;
   setModelsLoading: (loading: boolean) => void;
@@ -539,6 +545,25 @@ export const useAppStore = create<AppState>((set, get) => {
       const t = text.trim();
       if (!t) return;
       set((s) => ({ composerDraft: s.composerDraft ? `${s.composerDraft} ${t}` : t }));
+    },
+
+    // ── Regenerate / edit ─────────────────────────────────────────
+    resend: null,
+    resendFrom: (conversationId, messageId, content) => {
+      const store = loadConversations();
+      const conv = store.conversations[conversationId];
+      const at = conv ? conv.messages.findIndex((m) => m.id === messageId) : -1;
+      if (!conv || at < 0 || !content.trim()) return;
+      conv.messages = conv.messages.slice(0, at);
+      conv.updatedAt = Date.now();
+      saveConversations(store);
+      if (get().activeId === conversationId) set({ messages: [...conv.messages] });
+      set({ resend: content });
+    },
+    takeResend: () => {
+      const content = get().resend;
+      if (content !== null) set({ resend: null });
+      return content;
     },
 
     // ── Models & server ────────────────────────────────────────────

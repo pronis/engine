@@ -207,16 +207,19 @@ export function InputArea() {
     resetStream();
   }, [resetStream]);
 
-  const sendMessage = useCallback(async () => {
-    const content = composeMessage(input, attachments);
-    if (!content || streamState.isStreaming || attachStatus) return;
+  // `resent` is a regenerated or edited message: it goes as it is and leaves the draft alone.
+  const sendMessage = useCallback(async (resent?: string) => {
+    const content = resent ?? composeMessage(input, attachments);
+    if (!content || streamState.isStreaming || (attachStatus && resent === undefined)) return;
     if (!selectedModel) {
       toast.error('Pick a model first (⌘K)');
       return;
     }
 
-    setInput('');
-    setAttachments([]);
+    if (resent === undefined) {
+      setInput('');
+      setAttachments([]);
+    }
 
     let convId = activeId;
     if (!convId) {
@@ -626,6 +629,13 @@ export function InputArea() {
     maxTokens,
   ]);
 
+  const resend = useAppStore((s) => s.resend);
+  useEffect(() => {
+    if (resend === null || streamState.isStreaming) return;
+    const content = useAppStore.getState().takeResend();
+    if (content !== null) void sendMessage(content);
+  }, [resend, streamState.isStreaming, sendMessage]);
+
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // no hardware keyboard on the phone: Enter is a newline there, the send button sends
     if (e.key === 'Enter' && !e.shiftKey && !phoneBuild()) {
@@ -769,7 +779,7 @@ export function InputArea() {
               reason={micReason}
             />
             <button
-              onClick={sendMessage}
+              onClick={() => sendMessage()}
               disabled={streamState.isStreaming || (!input.trim() && !attachments.length) || !!attachStatus || modelLoading || !selectedModel}
               title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"

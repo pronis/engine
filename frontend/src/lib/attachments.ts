@@ -98,3 +98,14 @@ export function estimateTokens(text: string): number {
 export function exceedsPasteLimit(text: string, limitTokens: number): boolean {
   return limitTokens > 0 && estimateTokens(text) > limitTokens;
 }
+
+// Editing a sent message changes only what was typed: the attached documents
+// (everything from the first `--- <file name>` block on) are kept as they were.
+const ATTACHED = '\n\n---\n\n--- ';
+
+export function splitComposed(content: string): { typed: string; attached: string } {
+  const at = content.indexOf(ATTACHED);
+  return at < 0
+    ? { typed: content, attached: '' }
+    : { typed: content.slice(0, at), attached: content.slice(at) };
+}
