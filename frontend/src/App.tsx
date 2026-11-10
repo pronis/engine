@@ -14,6 +14,7 @@ import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
+import { LEADERBOARD_ENABLED } from './lib/supabase';
 import { loadGuestMode, remoteGuestMode, setGuestMode, shouldOpenOptIn, useGuestMode } from './lib/guest';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
@@ -89,7 +90,7 @@ export default function App() {
       fetchSavings()
         .then((data) => {
           setSavings(data);
-          if (optInEnabled && optInDisplayName && data) {
+          if (LEADERBOARD_ENABLED && optInEnabled && optInDisplayName && data) {
             const claudeEntry = data.per_provider.find(
               (p) => p.provider === 'claude-fable-5',
             );

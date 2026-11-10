@@ -59,11 +59,16 @@ describe('guest mode', () => {
   });
 
   it('shows the Share-your-savings pop-up once to a non-guest and never to a guest', () => {
-    expect(shouldOpenOptIn(false, false)).toBe(true);
-    expect(shouldOpenOptIn(false, true)).toBe(false);
-    expect(shouldOpenOptIn(true, false)).toBe(false);
+    expect(shouldOpenOptIn(false, false, true)).toBe(true);
+    expect(shouldOpenOptIn(false, true, true)).toBe(false);
+    expect(shouldOpenOptIn(true, false, true)).toBe(false);
     // Not asked yet: no guess either way.
-    expect(shouldOpenOptIn(null, false)).toBe(false);
+    expect(shouldOpenOptIn(null, false, true)).toBe(false);
+  });
+
+  it('never opens the savings pop-up in a build without the leaderboard key', () => {
+    expect(shouldOpenOptIn(false, false, false)).toBe(false);
+    expect(shouldOpenOptIn(false, false)).toBe(false);
   });
 
   it('hides the speech and gateway chips for a guest, and nothing else', () => {

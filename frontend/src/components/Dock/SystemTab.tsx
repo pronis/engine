@@ -13,6 +13,7 @@ import {
 import { useAppStore } from '../../lib/store';
 import { fetchEnergy, fetchTelemetry } from '../../lib/api';
 import { SurfaceFrame } from '../SurfaceFrame';
+import { LEADERBOARD_ENABLED } from '../../lib/supabase';
 
 interface EnergyData {
   total_energy_j?: number;
@@ -163,7 +164,7 @@ function SystemBody() {
         </div>
       </section>
 
-      <section>
+      {LEADERBOARD_ENABLED && <section>
         <h4 className="text-[11px] font-medium uppercase tracking-wide mb-2" style={{ color: 'var(--color-text-tertiary)' }}>
           Leaderboard
         </h4>
@@ -201,7 +202,7 @@ function SystemBody() {
           <ExternalLink size={10} />
           View Leaderboard
         </a>
-      </section>
+      </section>}
     </div>
   );
 }
