@@ -84,7 +84,7 @@ export function StatusRibbon() {
     <div
       data-ribbon
       data-pulse={state}
-      className="relative shrink-0 z-20 flex items-center gap-3 px-3 h-9 max-md:h-12 text-xs"
+      className="relative shrink-0 z-20 flex items-center gap-3 max-md:gap-1.5 px-3 max-md:px-2 h-9 max-md:h-12 text-xs"
       style={{
         background: 'var(--color-sidebar)',
         borderBottom: '1px solid var(--color-border)',
@@ -113,10 +113,11 @@ export function StatusRibbon() {
       >
         <PanelLeft size={20} />
       </button>
-      <span className="shrink-0 font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+      {/* On a phone the pulse stripe above shows the state; the word would only take chip room. */}
+      <span className="shrink-0 font-medium max-md:sr-only" style={{ color: 'var(--color-text-secondary)' }}>
         {config.label}
       </span>
-      <div data-ribbon-chips className="flex items-center gap-2 flex-1 min-w-0 overflow-x-auto">
+      <div data-ribbon-chips className="flex items-center gap-2 flex-1 min-w-0 overflow-x-auto max-md:[mask-image:linear-gradient(to_right,#000_80%,transparent)]">
         {impaired.length === 0 ? (
           <span style={{ color: 'var(--color-text-tertiary)' }}>All sources reachable</span>
         ) : (
