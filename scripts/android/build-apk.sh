@@ -5,7 +5,10 @@
 #
 # Build-time settings come from the environment (nothing is tracked):
 #   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port   (required)
-#   OPENJARVIS_APP_VERSION   app version                           (optional, default: the crate's)
+#   OPENJARVIS_APP_VERSION   app version, x.y.z                    (optional, default: the crate's)
+#                            Tauri derives versionCode = x*1000000 + y*1000 + z from it, so it must rise
+#                            for Android to accept the APK over the installed app; the app compares it
+#                            with the door's android.json (publish: guest-updates.py android).
 #   OPENJARVIS_FULL_APP=1    the owner's full app instead of the simplified staff one (optional)
 #   ANDROID_HOME / NDK_HOME  SDK and NDK                           (default: ~/Android/Sdk, newest ndk)
 # Debug build: Gradle signs it with the Android debug keystore; the owner has not named a release key yet.
@@ -25,13 +28,16 @@ export JAVA_HOME
 rustup target list --installed 2>/dev/null | grep -q aarch64-linux-android \
   || { echo "FAIL: rustup target add aarch64-linux-android" >&2; exit 1; }
 
+cd "$root/frontend"
+version="${OPENJARVIS_APP_VERSION:-$(python3 -c 'import json;print(json.load(open("src-tauri-android/tauri.conf.json"))["version"])')}"
+[[ "$version" =~ ^[0-9]+\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "FAIL: version '$version' is not x.y.z (minor, patch under 1000)" >&2; exit 1; }
+export VITE_APP_VERSION="$version"
 export VITE_REMOTE_AGENT=1
 export VITE_GUEST_MODE="${OPENJARVIS_FULL_APP:+0}"
 export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
 export TAURI_APP_PATH=src-tauri-android
 cd "$root/frontend"
 [ -d node_modules ] || npm ci
-args=(--apk --target aarch64 --debug)
-[ -z "${OPENJARVIS_APP_VERSION:-}" ] || args+=(--config "{\"version\":\"$OPENJARVIS_APP_VERSION\"}")
+args=(--apk --target aarch64 --debug --config "{\"version\":\"$version\"}")
 npx tauri android build "${args[@]}"
 ls -l "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk

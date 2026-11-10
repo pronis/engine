@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { isTauri } from '../../lib/api';
+import { checkAndroidUpdate, doorOf, isAndroidApp } from '../../lib/androidUpdate';
 import { updateCheckReady, updaterToggleShown, useGuestMode } from '../../lib/guest';
 
 type UpdateState = 'idle' | 'available' | 'downloading' | 'ready' | 'error';
@@ -37,6 +38,17 @@ export function UpdateChecker() {
   const checkForUpdate = useCallback(async () => {
     if (isAutoUpdateDisabled()) return;
     try {
+      if (isAndroidApp()) {
+        const found = await checkAndroidUpdate(
+          doorOf(import.meta.env.VITE_API_URL ?? ''), import.meta.env.VITE_APP_VERSION ?? '');
+        if (found) {
+          updateRef.current = found;
+          setVersion(found.version);
+          setState('available');
+          setDismissed(false);
+        }
+        return;
+      }
       const { check } = await import('@tauri-apps/plugin-updater');
       const update = await check();
       if (update) {
@@ -52,7 +64,7 @@ export function UpdateChecker() {
 
   useEffect(() => {
     if (!updateCheckReady(guestMode)) return;
-    if (!isTauri()) {
+    if (!isTauri() && !isAndroidApp()) {
       return;
     }
     if (isAutoUpdateDisabled()) return;
@@ -75,6 +87,21 @@ export function UpdateChecker() {
   const handleDownload = useCallback(async () => {
     const update = updateRef.current;
     if (!update) return;
+
+    if (isAndroidApp()) {
+      // The phone's browser downloads the APK (the door knows it by its Tailscale identity) and
+      // Android's installer takes over from its notification; no install permission is needed here.
+      try {
+        const { openUrl } = await import('@tauri-apps/plugin-opener');
+        await openUrl(update.url);
+        setState('idle');
+      } catch (e: any) {
+        setErrorMsg(e?.message || 'Could not open the download');
+        setState('error');
+        setTimeout(() => setState('idle'), 5000);
+      }
+      return;
+    }
 
     setState('downloading');
     setProgress(0);
