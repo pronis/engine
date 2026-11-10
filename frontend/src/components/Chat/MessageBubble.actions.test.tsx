@@ -32,6 +32,20 @@ describe('regenerate and edit buttons', () => {
   });
 });
 
+describe('copy controls', () => {
+  const withCode: ChatMessage = { ...answer, content: 'Run:\n\n```sh\nls\n```' };
+
+  it('are absent while the message streams and present once it finishes', () => {
+    const live = renderToStaticMarkup(<MessageBubble message={withCode} isLive />);
+    expect(live).not.toContain('title="Copy message"');
+    expect(live).not.toContain('Copy</button>');
+    expect(live).toContain('code-block-wrapper');
+    const done = renderToStaticMarkup(<MessageBubble message={withCode} />);
+    expect(done).toContain('title="Copy message"');
+    expect(done).toContain('Copy</button>');
+  });
+});
+
 describe('a sent question with attached documents', () => {
   const sent = composeMessage('Compare them', [
     { name: 'report.pdf', kind: 'document', text: 'SECRET-BODY-ONE' },
