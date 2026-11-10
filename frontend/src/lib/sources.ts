@@ -7,6 +7,7 @@ import {
 } from './api';
 import { buildWsProtocols, buildWsUrl } from './useAgentEvents';
 import { hiddenInGuestMode, useGuestMode } from './guest';
+import { watchHidden, whenResumed } from './resume';
 
 export type SourceState = 'ok' | 'empty' | 'offline' | 'absent';
 
@@ -125,14 +126,23 @@ export function createSourceRegistry(defs: SourceDef[], now: () => number = Date
       return;
     }
     entry.inFlight = true;
+    const watch = watchHidden();
+    let result: ProbeResult;
     try {
-      const result = await def.probe();
-      set(entry, result.state === 'absent' && !result.detail ? { ...result, detail: def.needs } : result);
+      result = await def.probe();
     } catch (err) {
-      set(entry, { state: 'offline', detail: err instanceof Error ? err.message : String(err) });
-    } finally {
-      entry.inFlight = false;
+      result = { state: 'offline', detail: err instanceof Error ? err.message : String(err) };
     }
+    const cut = watch.cut();
+    watch.stop();
+    entry.inFlight = false;
+    if (result.state === 'offline' && cut) {
+      // The OS suspended the page under this probe: its socket died, the backend did not.
+      // Keep the last status and ask again once the app is back.
+      void whenResumed().then(() => probe(entry));
+      return;
+    }
+    set(entry, result.state === 'absent' && !result.detail ? { ...result, detail: def.needs } : result);
   };
 
   const start = (entry: Entry) => {

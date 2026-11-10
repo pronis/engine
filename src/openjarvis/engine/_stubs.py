@@ -37,6 +37,13 @@ queue_listener: ContextVar[Callable[[int], None] | None] = ContextVar(
     "queue_listener", default=None
 )
 
+# Set beside ``queue_listener``: the engine streams the request and hands each
+# content delta to this callback as it arrives, so an agent turn shows its answer
+# token by token instead of after the whole loop.
+token_listener: ContextVar[Callable[[str], None] | None] = ContextVar(
+    "token_listener", default=None
+)
+
 # A handler sets this to an empty list before a chat; the engine puts the model
 # the response itself names there, when it differs from the one requested, so a
 # stable alias (``local``) is reported as the model that answered this request.
