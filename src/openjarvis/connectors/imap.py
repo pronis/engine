@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import imaplib
 import ipaddress
+import re
 import socket
 import ssl
 from datetime import datetime
@@ -182,6 +183,47 @@ class _PinnedIMAP4SSL(imaplib.IMAP4_SSL):
         return self.ssl_context.wrap_socket(sock, server_hostname=self.host)
 
 
+_LIST_RE = re.compile(
+    r'\((?P<attrs>[^)]*)\)\s+(?:"(?:[^"\\]|\\.)*"|NIL)\s+(?P<name>.+)', re.DOTALL
+)
+
+
+def _drafts_folder(imap: imaplib.IMAP4) -> str:
+    """The folder whose LIST carries SPECIAL-USE ``\\Drafts``, else one named Drafts.
+
+    The name stays as the server wrote it (modified UTF-7, e.g. ``Entw&APw-rfe``),
+    unquoted but not decoded: the server wants the same bytes back.
+    """
+    status, data = imap.list()
+    if status != "OK":
+        raise imaplib.IMAP4.error("LIST refused")
+    folders: list[tuple[set[str], str]] = []
+    for item in data or []:
+        literal = ""
+        if isinstance(item, tuple):  # name sent as a {n} literal
+            line, literal = item[0], item[1].decode("ascii", "replace")
+        else:
+            line = item
+        if not isinstance(line, bytes):
+            continue
+        m = _LIST_RE.match(line.decode("ascii", "replace"))
+        if not m:
+            continue
+        name = m["name"].strip()
+        if literal:
+            name = literal
+        elif name.startswith('"'):
+            name = re.sub(r"\\(.)", r"\1", name[1:-1])
+        folders.append(({a.lower() for a in m["attrs"].split()}, name))
+    for attrs, name in folders:
+        if "\\drafts" in attrs and "\\noselect" not in attrs:
+            return name
+    for _, name in folders:
+        if re.split(r"[./]", name)[-1].lower() == "drafts":
+            return name
+    raise RuntimeError("No Drafts folder found on this mailbox")
+
+
 def resolve_imap_host(email_address: str) -> str:
     """Resolve the IMAP host for an email address from its domain."""
     domain = email_address.rsplit("@", 1)[-1].lower() if "@" in email_address else ""
@@ -276,6 +318,29 @@ class IMAPConnector(GmailIMAPConnector):
             # A generic mailbox must not link every result to Gmail.
             doc.url = ""
             yield doc
+
+    def append_draft(self, raw: bytes) -> str:
+        """APPEND *raw* (an RFC 5322 message) with ``\\Draft`` to this account's
+        Drafts folder and return the folder name as the server lists it.
+
+        Never sends: the only commands issued are LOGIN, LIST, APPEND, LOGOUT.
+        """
+        em, pw, host, port, security, _ = self._resolve_connection()
+        if not em or not pw or not host:
+            raise ValueError("Complete IMAP credentials are required")
+        imap = self._make_imap_client(host, port, security)
+        try:
+            status, _ = imap.login(em, pw)
+            if status != "OK":
+                raise imaplib.IMAP4.error("IMAP login rejected")
+            name = _drafts_folder(imap)
+            quoted = '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+            status, data = imap.append(quoted, r"(\Draft)", None, raw)
+            if status != "OK":
+                raise imaplib.IMAP4.error(f"APPEND refused: {data}")
+            return name
+        finally:
+            self._close_imap(imap)
 
     def mcp_tools(self) -> list:
         """Do not expose Gmail-branded live tools for non-Gmail mailboxes."""
