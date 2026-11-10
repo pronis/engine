@@ -7,6 +7,7 @@ import {
   reviewLang,
   reviewText,
   setShareReviews,
+  shareHistory,
   toggleShareReviews,
 } from '../lib/reviews';
 
@@ -37,11 +38,12 @@ export function ReviewConsentDialog({
 }: {
   lang: Lang;
   owner: string;
-  onAnswer: (share: boolean) => void;
+  onAnswer: (share: boolean, recent: boolean) => void;
   /** Closing without choosing leaves the question unanswered. */
   onClose: () => void;
 }) {
   const t = reviewText(lang, owner);
+  const [recent, setRecent] = useState(false);
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
@@ -69,12 +71,16 @@ export function ReviewConsentDialog({
         <h2 id="review-consent-title" className="text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
           {t.title}
         </h2>
-        <p className="text-sm mb-5" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+        <p className="text-sm mb-4" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
           {t.body}
         </p>
+        <label className="flex items-start gap-2 text-sm mb-5 cursor-pointer" style={{ color: 'var(--color-text)' }}>
+          <input type="checkbox" className="mt-1" checked={recent} onChange={(e) => setRecent(e.target.checked)} />
+          <span>{t.recent}</span>
+        </label>
         <div className="flex flex-wrap gap-2 justify-end">
           <button
-            onClick={() => onAnswer(false)}
+            onClick={() => onAnswer(false, false)}
             className="px-4 py-2 rounded-lg text-sm cursor-pointer"
             style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
           >
@@ -82,7 +88,7 @@ export function ReviewConsentDialog({
           </button>
           <button
             autoFocus
-            onClick={() => onAnswer(true)}
+            onClick={() => onAnswer(true, recent)}
             className="px-4 py-2 rounded-lg text-sm font-medium cursor-pointer"
             style={{ background: 'var(--color-accent)', border: '1px solid var(--color-accent)', color: 'white' }}
           >
@@ -92,6 +98,12 @@ export function ReviewConsentDialog({
       </div>
     </div>
   );
+}
+
+/** Saves the guest's choice; the history goes only on Share with the box ticked. */
+export function answerConsent(share: boolean, history: boolean): void {
+  setShareReviews(share ? 'on' : 'off');
+  if (share && history) void shareHistory();
 }
 
 /** Shown once, in a guest build, until the guest answers. */
@@ -104,7 +116,7 @@ export function ReviewConsentGate() {
     <ReviewConsentDialog
       lang={lang}
       owner={owner}
-      onAnswer={(share) => setShareReviews(share ? 'on' : 'off')}
+      onAnswer={answerConsent}
       onClose={() => setClosed(true)}
     />
   );
@@ -122,6 +134,15 @@ export function ReviewsSetting({
   onToggle: () => void;
 }) {
   const t = reviewText(lang, owner);
+  const [result, setResult] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sendNow = async () => {
+    setBusy(true);
+    const { sent, failed, stopped } = await shareHistory();
+    setBusy(false);
+    const head = sent > 0 ? t.sent(sent) : failed > 0 ? t.unreachable : stopped ? '' : t.nothing;
+    setResult([head, stopped ? t.stopped : ''].filter(Boolean).join(' '));
+  };
   return (
     <div className="rounded-xl p-5" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
       <div className="flex items-center justify-between gap-4 mb-2">
@@ -141,6 +162,18 @@ export function ReviewsSetting({
         </button>
       </div>
       <p className="text-xs" style={{ color: 'var(--color-text-tertiary)', lineHeight: 1.5 }}>{t.body}</p>
+      <div className="mt-4 pt-4" style={{ borderTop: '1px solid var(--color-border)' }}>
+        <button
+          disabled={busy}
+          onClick={() => void sendNow()}
+          className="px-4 py-2 rounded-lg text-sm cursor-pointer"
+          style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
+        >
+          {t.sendNow}
+        </button>
+        <p className="text-xs mt-2" style={{ color: 'var(--color-text-tertiary)', lineHeight: 1.5 }}>{t.sendNowHelp}</p>
+        {result && <p role="status" className="text-xs mt-2" style={{ color: 'var(--color-text)' }}>{result}</p>}
+      </div>
     </div>
   );
 }
