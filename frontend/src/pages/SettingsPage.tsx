@@ -680,7 +680,7 @@ export function SettingsPage() {
               </select>
             </SettingRow>
             {guestMode === true && (
-              <SettingRow label="Show advanced pages" description="Bring back Agents, Cockpit and Get Started in the sidebar">
+              <SettingRow label="Show advanced pages" description="Bring back Agents and Cockpit in the sidebar">
                 <button
                   role="switch"
                   aria-checked={settings.showAdvancedPages}

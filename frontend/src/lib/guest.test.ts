@@ -24,6 +24,8 @@ import {
   setGuestMode,
   shouldOpenOptIn,
   visiblePages,
+  usesGoogleSignIn,
+  GOOGLE_SIGN_IN_SOURCES,
   isNarrow,
   panelStartsOpen,
   sourceHiddenInGuest,
@@ -143,15 +145,27 @@ describe('sidebar pages in guest mode', () => {
   const pages = ['/', '/agents', '/data-sources', '/cockpit', '/settings', '/get-started'].map((path) => ({ path }));
   const paths = (g: boolean | null, advanced: boolean) => visiblePages(pages, g, advanced).map((p) => p.path);
 
-  it('hides Agents, Cockpit and Get Started for a guest until the switch is on', () => {
-    expect([...GUEST_HIDDEN_PAGES]).toEqual(['/agents', '/cockpit', '/get-started']);
-    expect(paths(true, false)).toEqual(['/', '/data-sources', '/settings']);
+  it('hides Agents and Cockpit for a guest until the switch is on, and keeps the guide', () => {
+    expect([...GUEST_HIDDEN_PAGES]).toEqual(['/agents', '/cockpit']);
+    expect(paths(true, false)).toEqual(['/', '/data-sources', '/settings', '/get-started']);
     expect(paths(true, true)).toEqual(pages.map((p) => p.path));
   });
 
   it('hides nothing outside guest mode, or while it is not known yet', () => {
     expect(paths(false, false)).toEqual(pages.map((p) => p.path));
     expect(paths(null, false)).toEqual(pages.map((p) => p.path));
+  });
+});
+
+describe('Google cards in guest mode', () => {
+  it('are one sign-in for a guest and the original steps for everyone else', () => {
+    expect(GOOGLE_SIGN_IN_SOURCES.length).toBeGreaterThan(0);
+    for (const id of GOOGLE_SIGN_IN_SOURCES) {
+      expect(usesGoogleSignIn(id, true)).toBe(true);
+      expect(usesGoogleSignIn(id, false)).toBe(false);
+      expect(usesGoogleSignIn(id, null)).toBe(false);
+    }
+    expect(usesGoogleSignIn('obsidian', true)).toBe(false);
   });
 });
 
