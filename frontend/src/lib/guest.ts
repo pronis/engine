@@ -58,6 +58,13 @@ export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean, leader
 /** Sources whose "not configured" chips and offline notices a guest is not shown. */
 export const GUEST_HIDDEN_SOURCES: readonly string[] = ['speech', 'gateway', 'agents-ws'];
 
+/** The cards whose sign-in is Google's: a guest build embeds the owner's Google app, so a guest only signs in. */
+export const GOOGLE_SIGN_IN_SOURCES: readonly string[] = ['gmail_imap', 'gmail', 'gdrive', 'gcalendar', 'gcontacts'];
+
+export function usesGoogleSignIn(id: string, guestMode: boolean | null): boolean {
+  return guestMode === true && GOOGLE_SIGN_IN_SOURCES.includes(id);
+}
+
 /** Offline notices wait for guest mode and a backend that has answered once, so nothing fires while the engine boots. */
 export function sourceNoticesReady(guestMode: boolean | null, apiSeenOk: boolean): boolean {
   // the first probes answer 'offline' for the minutes the engine takes to start; that is not an outage
@@ -92,8 +99,8 @@ export function hiddenInGuestMode<T extends { id: string }>(
   return guestMode === true ? items.filter((i) => !GUEST_HIDDEN_SOURCES.includes(i.id)) : items;
 }
 
-/** Sidebar pages a guest has no use for; Settings → "Show advanced pages" brings them back. */
-export const GUEST_HIDDEN_PAGES: readonly string[] = ['/agents', '/cockpit', '/get-started'];
+/** Sidebar pages a guest has no use for; Settings → "Show advanced pages" brings them back. `/get-started` stays: for a guest it is the guide. */
+export const GUEST_HIDDEN_PAGES: readonly string[] = ['/agents', '/cockpit'];
 
 export function visiblePages<T extends { path: string }>(
   items: readonly T[],

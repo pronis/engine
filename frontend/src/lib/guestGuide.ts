@@ -1,0 +1,463 @@
+/**
+ * Text of the guest guide (the Getting started page in guest mode), in both
+ * languages. Kept apart from the page so the words can be read and changed
+ * without touching the layout. No name, address or account belongs here: the
+ * door's address is set when the app is built.
+ */
+export type Lang = 'en' | 'fr';
+export type TabId = 'guide' | 'technical';
+
+export interface Prompt {
+  title: string;
+  /** The part in `[brackets]` is the one the reader replaces. */
+  text: string;
+}
+
+export interface Section {
+  id: string;
+  title: string;
+  paragraphs?: string[];
+  /** Ordered steps. */
+  steps?: string[];
+  bullets?: string[];
+  prompts?: Prompt[];
+  /** Highlighted line under the section's text. */
+  note?: string;
+}
+
+export interface GuideText {
+  title: string;
+  subtitle: string;
+  tabs: Record<TabId, string>;
+  langLabel: string;
+  copy: string;
+  copied: string;
+  tabIntro: Record<TabId, string>;
+  sections: Record<TabId, Section[]>;
+}
+
+const EN: GuideText = {
+  title: 'Your AI assistant',
+  subtitle: 'A short guide to this app: what it is, what it can do, and how to connect your own notes and files.',
+  tabs: { guide: 'Guide', technical: 'Technical' },
+  langLabel: 'Language',
+  copy: 'Copy',
+  copied: 'Copied',
+  tabIntro: {
+    guide: 'Plain words, no jargon. Read it once; come back whenever you want an idea or a step.',
+    technical: 'For the curious and for anyone who has to fix something: how the pieces fit, where your words go, and what to check when it stops working.',
+  },
+  sections: {
+    guide: [
+      {
+        id: 'what',
+        title: 'What this app is',
+        paragraphs: [
+          'This is an AI assistant you chat with, much like the ones you may already know. You can ask it to write, summarise, translate, search the web or think a problem through with you.',
+          'The difference is who answers. The AI does not run in a company’s cloud: it runs on a computer that belongs to the person who lent it to you, called the host. Your laptop reaches it through a private, encrypted connection that only people on the host’s list can use.',
+        ],
+        note: 'The host’s computer keeps a count of how much you used each day, never what you wrote or what it answered.',
+      },
+      {
+        id: 'can',
+        title: 'What it can and cannot do',
+        bullets: [
+          'It can write, rewrite, summarise and translate, and read a document you attach to the chat.',
+          'It can search the web for you.',
+          'Once you connect them, it can read your notes, your Gmail, your Google Drive, your calendar and your contacts, and write drafts and new documents for you.',
+          'It never sends an email, and it never deletes anything. Every email it writes waits in your Drafts folder until you send it yourself.',
+          'It cannot run programs on your laptop or change your files.',
+          'It can be wrong, and sound sure of itself. Check every name, figure and date before anything leaves your hands.',
+          'You have a daily share. When it is used up, the assistant says so and your share comes back the next day. The host’s own work goes first, so it is sometimes slow.',
+        ],
+      },
+      {
+        id: 'prompts',
+        title: 'First things to ask',
+        paragraphs: ['Copy one, replace the part in [brackets] with your own words, paste it into the chat and press Enter.'],
+        prompts: [
+          {
+            title: 'Grant application',
+            text: 'Draft a one-page summary for a grant application to [the funder’s name] from our project notes below: the problem, what we do, and the result we expect. Plain language, no jargon. Our notes: [paste your notes]',
+          },
+          {
+            title: 'Finding funders (uses web search)',
+            text: 'Search the web for foundations that fund [our field] in [Belgium]. List each with its next deadline and a link to the call. Mark anything you could not confirm.',
+          },
+          {
+            title: 'Summarising a report',
+            text: 'Summarise this report in five points for our board, then give the three figures that matter most: [paste the text]',
+          },
+          {
+            title: 'Translating',
+            text: 'Translate this letter into [English], keeping a warm and formal tone. Point out any sentence you were unsure about: [paste the letter]',
+          },
+          {
+            title: 'Thanking a donor (needs Gmail)',
+            text: 'Find the latest email from [the donor’s name] and write a short, warm thank-you reply. Save it as a draft in my Gmail; I will check it and send it myself.',
+          },
+          {
+            title: 'Tidying the inbox (needs Gmail)',
+            text: 'Find this week’s newsletters in my inbox and move them to my [Newsletters] folder. Tell me what you moved.',
+          },
+        ],
+      },
+      {
+        id: 'never',
+        title: 'What never to paste',
+        paragraphs: [
+          'The AI runs on the host’s computer, not in a cloud, but that computer still reads everything you send. Keep these out of the chat, and out of any notes you connect:',
+        ],
+        bullets: [
+          'Records about the people you help: names with case notes, addresses, files, identity documents.',
+          'Anyone’s health, religion, ethnic origin, sexual orientation or political opinions. European data-protection law (GDPR, article 9) protects these most strictly.',
+          'Passwords, access codes, bank details, and anything covered by a confidentiality agreement.',
+        ],
+        note: 'If a task needs such a document, remove the names first, or do it without AI.',
+      },
+      {
+        id: 'connect',
+        title: 'Connect your notes and files',
+        paragraphs: [
+          'Everything below is optional, and you can do it any time. Open Data Sources in the left menu: each source is a card with a “+ Add” button. Once a source is connected, the assistant can look things up in it when you ask a question.',
+          'Only the parts of your notes that match your question travel to the host’s computer, together with the question. Connect what you are happy for the assistant to read, not everything you own.',
+        ],
+      },
+      {
+        id: 'obsidian',
+        title: 'Obsidian notes',
+        paragraphs: ['If you keep notes in Obsidian, the assistant can read them. It only needs to know where the vault (the folder of your notes) is on your computer.'],
+        steps: [
+          'In Obsidian, click the name of your vault at the bottom left and choose “Manage vaults”. The folder’s location is shown under the vault’s name. In your file manager, you can also right-click the vault folder and copy its location.',
+          'In this app, open Data Sources, find the Obsidian card and click “+ Add”.',
+          'Paste the full location into the box. It looks like C:\\Users\\you\\Documents\\MyVault on Windows, /home/you/Documents/MyVault on Linux, or /Users/you/Documents/MyVault on a Mac.',
+          'Click Connect and wait while your notes are read. A big vault takes a few minutes, once.',
+        ],
+        note: 'Only text notes are read (.md and .txt). Pictures, PDFs and hidden folders are skipped. The notes stay on your laptop; only the passages relevant to a question are sent along with it.',
+      },
+      {
+        id: 'google',
+        title: 'Google: Gmail, Drive, Calendar, Contacts',
+        paragraphs: [
+          'This lets the assistant search your mail, read your Docs, look at your calendar and find a contact. You sign in to Google in your own web browser, and your Google login stays on your laptop.',
+        ],
+        steps: [
+          'First, send the host the email address of the Google account you want to use. During this pilot Google only lets listed accounts sign in, so the host has to add yours. Wait for their go-ahead.',
+          'In the app, open Data Sources. Gmail, Google Drive, Google Calendar and Google Contacts each have a card. Open the one you want and click “Continue with Google”.',
+          'Your browser opens. Choose your account. Google may warn that the app is not verified: that is expected during the pilot, so choose “Advanced” and then “Continue”.',
+          'If Google shows a list of boxes, tick only the services you want the assistant to use. It cannot reach the others.',
+          'Go back to the app. The card now says it is connected.',
+        ],
+        note: 'During the pilot, Google asks you to sign in again every 7 days. When the assistant says it cannot reach Google, open the card and sign in again.',
+      },
+      {
+        id: 'paste',
+        title: 'Upload or paste',
+        paragraphs: ['The Upload / Paste card on the same page adds a single document or a piece of text to what the assistant knows, with nothing to sign in to. It reads .txt, .md, .pdf, .docx and .csv files.'],
+      },
+      {
+        id: 'others',
+        title: 'The other cards',
+        paragraphs: [
+          'Slack, Notion, Outlook, Dropbox, WhatsApp, Granola and the Apple apps appear on the same page, but they were made for people running their own setup: they ask for keys or developer accounts you do not have, or only work on a Mac. Leave them alone. If you need one of them, ask the host.',
+        ],
+      },
+      {
+        id: 'help',
+        title: 'If something goes wrong',
+        paragraphs: ['Open the Technical tab and read “Cannot reach the AI”. If that does not solve it, write down what you saw and the time, and send it to the host.'],
+      },
+    ],
+    technical: [
+      {
+        id: 'door',
+        title: 'How the app reaches the AI: the door',
+        paragraphs: [
+          'The model does not run on your laptop. The host runs a small gateway on their computer, called the door, and publishes it on a private Tailscale network. Your app sends its chat requests to the door over an encrypted tunnel, and the door passes them to the host’s model server. The door’s address was set when your app was built; you never type it.',
+          'The door knows who you are from your Tailscale account, and only accepts accounts on the host’s list. Each person has a daily token limit and a daily number of web searches. The host’s own requests go first: while the host is using the model, the door makes you wait or, if the host chose that setting, stops your answer and asks you to retry.',
+          'To use it you need Tailscale signed in with the account that accepted the host’s sharing link. The host’s computer should appear in the list of devices (on Linux, run “tailscale status”).',
+        ],
+      },
+      {
+        id: 'tools',
+        title: 'Which tools run where',
+        paragraphs: ['The assistant can only use a fixed list of tools. The app’s own engine runs on your laptop; it calls these:'],
+        bullets: [
+          'On your laptop: reading an attached document, a calculator, a “think” step, and your connected sources (your Obsidian vault is read from disk here, and your Google sign-in is kept here).',
+          'On the host’s computer: the model that writes the answers, and web search, which goes through the host’s own search service via the door. The door also offers read-only access to the pages the host has shared (writing and research methods) and to the web.',
+          'In your Google account, through your sign-in: Gmail search, read, move to a label or archive, and write a draft (no sending, no deleting, no new labels). Drive, Docs, Calendar and Contacts can be read; a few writes are allowed, none of which can delete: save a new Doc, add to or replace one passage in a Doc, move a file to an “Assistant bin” folder, add a calendar event with no guests.',
+          'Nowhere: there is no shell, and nothing can write files on your laptop.',
+        ],
+        note: 'After the assistant reads something from outside (an email, a shared Doc, a web page), it asks you in an Approvals panel before any step that could carry text to someone else. Approve only what you asked for.',
+      },
+      {
+        id: 'data',
+        title: 'What leaves your laptop, and what the host keeps',
+        bullets: [
+          'Leaves your laptop: your messages, the passages of attached documents, notes or emails that the assistant retrieves to answer, and the words of a web search. All of it travels encrypted to the host’s computer.',
+          'Stays on your laptop: your files, your Obsidian vault, and your Google sign-in. The host never receives your Google password or token.',
+          'The host’s computer keeps the number of tokens you used each day and how many searches you ran, never the words. The door writes no log line per request, and the search service runs with its logging off.',
+          'What remains: while an answer is written, and for a while after, your conversation sits in the memory of the host’s computer, because the model needs it. So the honest statement is “nothing on the host’s computer records it”, not “the host cannot look”. Keep to the list in “What never to paste” in the Guide tab.',
+        ],
+      },
+      {
+        id: 'google-tech',
+        title: 'Google sign-in during the pilot',
+        bullets: [
+          'The sign-in runs in your own browser, using a Google app owned by the host and set to “testing” mode.',
+          'Because of that mode, the host must add your Google account as a test user before you can sign in, and Google shows an “unverified app” warning.',
+          'Google ends a testing-mode sign-in after 7 days, so you reconnect every week. Open the source’s card in Data Sources and sign in again.',
+          'If you get an “access blocked” or “not a test user” page, your account is not on the host’s test list yet. Send the host the exact address.',
+        ],
+      },
+      {
+        id: 'obsidian-tech',
+        title: 'The Obsidian connector',
+        bullets: [
+          'It reads the vault folder you typed on the Data Sources page, directly from your disk.',
+          'It indexes .md, .markdown and .txt files, and skips the .obsidian, .git and .trash folders.',
+          'The index is built and kept on your laptop. Text retrieved from it for a question is placed in the prompt that goes to the host’s model.',
+          'Changed or new notes are picked up on the next sync, which you can start from the card.',
+        ],
+      },
+      {
+        id: 'advanced',
+        title: 'Advanced pages',
+        paragraphs: [
+          'Settings has a “Show advanced pages” switch. It brings back the Agents and Cockpit pages, which are meant for experienced users and are left out here to keep the app simple. The assistant is meant to use only the tools listed above; if you are not sure what an advanced page does, ask the host first.',
+        ],
+      },
+      {
+        id: 'trouble',
+        title: 'Cannot reach the AI',
+        paragraphs: ['Go through these in order and stop at the first that explains it:'],
+        steps: [
+          'Is Tailscale running and signed in? On Windows, click the Tailscale icon near the clock; on Linux run “tailscale status”. If it says you are logged out, sign in with the account that accepted the host’s link (on Linux, “sudo tailscale up”).',
+          'Is the host’s computer in the list of devices? If not, the sharing link was not accepted, or it was accepted with a different account from the one on this laptop.',
+          'Is the host’s computer on? It may be off, asleep, or busy with the host’s own work. Try again later.',
+          'Does the app mention a daily limit? Your share for today is used and comes back tomorrow. A web search that no longer works also means a daily limit, or the host’s computer being off.',
+          'Is your account on the host’s list? If the computer shows in Tailscale but the app is still refused, send the host the email address of your Tailscale account.',
+          'Does Google say it cannot connect? Reconnect: it has probably been 7 days.',
+        ],
+        note: 'Still stuck: write down what the app said and the time, and send it to the host.',
+      },
+    ],
+  },
+};
+
+const FR: GuideText = {
+  title: 'Votre assistant d’IA',
+  subtitle: 'Un court guide de cette application : ce que c’est, ce qu’elle sait faire, et comment y brancher vos notes et vos fichiers.',
+  tabs: { guide: 'Guide', technical: 'Technique' },
+  langLabel: 'Langue',
+  copy: 'Copier',
+  copied: 'Copié',
+  tabIntro: {
+    guide: 'En mots simples, sans jargon. Lisez-le une fois ; revenez-y quand il vous faut une idée ou une étape.',
+    technical: 'Pour les curieux et pour qui doit réparer quelque chose : comment les pièces s’assemblent, où vont vos mots, et quoi vérifier quand ça ne marche plus.',
+  },
+  sections: {
+    guide: [
+      {
+        id: 'what',
+        title: 'Ce qu’est cette application',
+        paragraphs: [
+          'C’est un assistant d’IA avec lequel vous discutez, comme ceux que vous connaissez peut-être déjà. Vous pouvez lui demander de rédiger, résumer, traduire, chercher sur le web ou réfléchir à un problème avec vous.',
+          'La différence, c’est qui répond. L’IA ne tourne pas dans le cloud d’une entreprise : elle tourne sur l’ordinateur de la personne qui vous la prête, l’hôte. Votre portable l’atteint par une connexion privée et chiffrée que seules les personnes de la liste de l’hôte peuvent utiliser.',
+        ],
+        note: 'L’ordinateur de l’hôte garde un compte de ce que vous avez utilisé chaque jour, jamais ce que vous avez écrit ni ce qu’il a répondu.',
+      },
+      {
+        id: 'can',
+        title: 'Ce qu’elle sait faire, et ce qu’elle ne fait pas',
+        bullets: [
+          'Elle rédige, reformule, résume et traduit, et elle lit un document que vous joignez à la discussion.',
+          'Elle peut chercher sur le web pour vous.',
+          'Une fois branchés, elle peut lire vos notes, votre Gmail, votre Google Drive, votre agenda et vos contacts, et écrire des brouillons et de nouveaux documents.',
+          'Elle n’envoie jamais d’e-mail et ne supprime jamais rien. Chaque e-mail qu’elle écrit attend dans vos Brouillons jusqu’à ce que vous l’envoyiez vous-même.',
+          'Elle ne peut pas lancer de programmes sur votre portable ni modifier vos fichiers.',
+          'Elle peut se tromper, et avec aplomb. Vérifiez chaque nom, chiffre et date avant que quoi que ce soit parte.',
+          'Vous avez une part quotidienne. Quand elle est épuisée, l’assistant le dit et elle revient le lendemain. Le travail de l’hôte passe en premier : c’est parfois lent.',
+        ],
+      },
+      {
+        id: 'prompts',
+        title: 'Premières demandes',
+        paragraphs: ['Copiez-en une, remplacez la partie entre [crochets] par vos propres mots, collez-la dans la discussion et appuyez sur Entrée.'],
+        prompts: [
+          {
+            title: 'Demande de subvention',
+            text: 'Rédige un résumé d’une page pour une demande de subvention auprès de [nom du bailleur], à partir des notes de notre projet ci-dessous : le problème, ce que nous faisons, le résultat attendu. Langage simple, sans jargon. Nos notes : [collez vos notes]',
+          },
+          {
+            title: 'Trouver des bailleurs (utilise la recherche web)',
+            text: 'Cherche sur le web des fondations qui financent [notre domaine] en [Belgique]. Donne pour chacune la prochaine date limite et le lien vers l’appel. Signale ce que tu n’as pas pu vérifier.',
+          },
+          {
+            title: 'Résumer un rapport',
+            text: 'Résume ce rapport en cinq points pour notre conseil d’administration, puis donne les trois chiffres les plus importants : [collez le texte]',
+          },
+          {
+            title: 'Traduire',
+            text: 'Traduis cette lettre en [anglais], sur un ton chaleureux et formel. Signale les phrases dont tu n’es pas sûr : [collez la lettre]',
+          },
+          {
+            title: 'Remercier un donateur (demande Gmail)',
+            text: 'Trouve le dernier e-mail de [nom du donateur] et rédige une réponse de remerciement courte et chaleureuse. Enregistre-la comme brouillon dans mon Gmail ; je la relirai et l’enverrai moi-même.',
+          },
+          {
+            title: 'Ranger la boîte de réception (demande Gmail)',
+            text: 'Trouve les newsletters de cette semaine dans ma boîte de réception et range-les dans mon dossier [Newsletters]. Dis-moi ce que tu as déplacé.',
+          },
+        ],
+      },
+      {
+        id: 'never',
+        title: 'Ce qu’il ne faut jamais coller',
+        paragraphs: [
+          'L’IA tourne sur l’ordinateur de l’hôte, pas dans un cloud, mais cet ordinateur lit quand même tout ce que vous envoyez. N’y mettez pas, ni dans la discussion ni dans les notes que vous branchez :',
+        ],
+        bullets: [
+          'Les dossiers des personnes que vous aidez : noms avec notes de cas, adresses, fichiers, pièces d’identité.',
+          'La santé, la religion, l’origine ethnique, l’orientation sexuelle ou les opinions politiques de quiconque. Le droit européen de la protection des données (RGPD, article 9) les protège le plus strictement.',
+          'Les mots de passe, codes d’accès, coordonnées bancaires, et tout ce qui est couvert par un accord de confidentialité.',
+        ],
+        note: 'Si une tâche demande un tel document, retirez d’abord les noms, ou faites-la sans IA.',
+      },
+      {
+        id: 'connect',
+        title: 'Brancher vos notes et vos fichiers',
+        paragraphs: [
+          'Tout ce qui suit est facultatif, et vous pouvez le faire quand vous voulez. Ouvrez Data Sources dans le menu de gauche : chaque source est une carte avec un bouton « + Add ». Une fois la source branchée, l’assistant peut y chercher des réponses quand vous posez une question.',
+          'Seuls les passages de vos notes qui correspondent à votre question voyagent vers l’ordinateur de l’hôte, avec la question. Branchez ce que vous acceptez de laisser lire, pas tout ce que vous possédez.',
+        ],
+      },
+      {
+        id: 'obsidian',
+        title: 'Notes Obsidian',
+        paragraphs: ['Si vous tenez vos notes dans Obsidian, l’assistant peut les lire. Il lui suffit de savoir où se trouve le coffre (le dossier de vos notes) sur votre ordinateur.'],
+        steps: [
+          'Dans Obsidian, cliquez sur le nom de votre coffre en bas à gauche et choisissez « Gérer les coffres ». L’emplacement du dossier est affiché sous le nom du coffre. Dans votre gestionnaire de fichiers, vous pouvez aussi faire un clic droit sur le dossier et copier son emplacement.',
+          'Dans cette application, ouvrez Data Sources, trouvez la carte Obsidian et cliquez sur « + Add ».',
+          'Collez l’emplacement complet dans la zone. Il ressemble à C:\\Users\\vous\\Documents\\MonCoffre sous Windows, /home/vous/Documents/MonCoffre sous Linux, ou /Users/vous/Documents/MonCoffre sur un Mac.',
+          'Cliquez sur Connect et patientez pendant la lecture de vos notes. Un gros coffre prend quelques minutes, une seule fois.',
+        ],
+        note: 'Seules les notes en texte sont lues (.md et .txt). Les images, les PDF et les dossiers cachés sont ignorés. Les notes restent sur votre portable ; seuls les passages utiles à une question partent avec elle.',
+      },
+      {
+        id: 'google',
+        title: 'Google : Gmail, Drive, Agenda, Contacts',
+        paragraphs: [
+          'Cela permet à l’assistant de chercher dans vos e-mails, lire vos Docs, consulter votre agenda et retrouver un contact. Vous vous connectez à Google dans votre propre navigateur, et votre connexion Google reste sur votre portable.',
+        ],
+        steps: [
+          'D’abord, envoyez à l’hôte l’adresse e-mail du compte Google à utiliser. Pendant ce projet pilote, Google ne laisse entrer que les comptes d’une liste : l’hôte doit ajouter le vôtre. Attendez son feu vert.',
+          'Dans l’application, ouvrez Data Sources. Gmail, Google Drive, Google Calendar et Google Contacts ont chacun une carte. Ouvrez celle que vous voulez et cliquez sur « Continue with Google ».',
+          'Votre navigateur s’ouvre. Choisissez votre compte. Google peut avertir que l’application n’est pas validée : c’est normal pendant le pilote, choisissez « Avancé » puis « Continuer ».',
+          'Si Google affiche une liste de cases, cochez seulement les services que l’assistant peut utiliser. Il ne peut pas atteindre les autres.',
+          'Revenez à l’application. La carte indique maintenant qu’elle est connectée.',
+        ],
+        note: 'Pendant le pilote, Google vous demande de vous reconnecter tous les 7 jours. Quand l’assistant dit qu’il ne joint plus Google, ouvrez la carte et reconnectez-vous.',
+      },
+      {
+        id: 'paste',
+        title: 'Envoyer ou coller',
+        paragraphs: ['La carte Upload / Paste, sur la même page, ajoute un seul document ou un bout de texte à ce que l’assistant connaît, sans rien à connecter. Elle lit les fichiers .txt, .md, .pdf, .docx et .csv.'],
+      },
+      {
+        id: 'others',
+        title: 'Les autres cartes',
+        paragraphs: [
+          'Slack, Notion, Outlook, Dropbox, WhatsApp, Granola et les applications Apple figurent sur la même page, mais elles ont été faites pour des personnes qui gèrent leur propre installation : elles demandent des clés ou des comptes de développeur que vous n’avez pas, ou ne marchent que sur un Mac. Laissez-les de côté. Si vous en avez besoin d’une, demandez à l’hôte.',
+        ],
+      },
+      {
+        id: 'help',
+        title: 'Si quelque chose ne marche pas',
+        paragraphs: ['Ouvrez l’onglet Technique et lisez « Impossible de joindre l’IA ». Si cela ne règle rien, notez ce que vous avez vu et l’heure, et envoyez-le à l’hôte.'],
+      },
+    ],
+    technical: [
+      {
+        id: 'door',
+        title: 'Comment l’application joint l’IA : la porte',
+        paragraphs: [
+          'Le modèle ne tourne pas sur votre portable. L’hôte fait tourner une petite passerelle sur son ordinateur, la porte, publiée sur un réseau privé Tailscale. Votre application envoie ses demandes de discussion à la porte par un tunnel chiffré, et la porte les transmet au serveur de modèle de l’hôte. L’adresse de la porte a été fixée à la construction de votre application ; vous ne la tapez jamais.',
+          'La porte vous reconnaît par votre compte Tailscale et n’accepte que les comptes de la liste de l’hôte. Chaque personne a une limite quotidienne de jetons et un nombre quotidien de recherches web. Les demandes de l’hôte passent d’abord : tant que l’hôte utilise le modèle, la porte vous fait attendre ou, si l’hôte a choisi ce réglage, interrompt votre réponse et vous demande de réessayer.',
+          'Pour l’utiliser, il faut Tailscale connecté avec le compte qui a accepté le lien de partage de l’hôte. L’ordinateur de l’hôte doit figurer dans la liste des appareils (sous Linux, lancez « tailscale status »).',
+        ],
+      },
+      {
+        id: 'tools',
+        title: 'Quels outils tournent où',
+        paragraphs: ['L’assistant ne peut utiliser qu’une liste fixe d’outils. Le moteur de l’application tourne sur votre portable ; il appelle ceux-ci :'],
+        bullets: [
+          'Sur votre portable : la lecture d’un document joint, une calculatrice, une étape de « réflexion », et vos sources branchées (votre coffre Obsidian est lu sur le disque ici, et votre connexion Google est gardée ici).',
+          'Sur l’ordinateur de l’hôte : le modèle qui écrit les réponses, et la recherche web, qui passe par le service de recherche de l’hôte via la porte. La porte donne aussi un accès en lecture seule aux pages que l’hôte a partagées (méthodes d’écriture et de recherche) et au web.',
+          'Dans votre compte Google, via votre connexion : Gmail permet de chercher, lire, déplacer vers un libellé ou archiver, et écrire un brouillon (pas d’envoi, pas de suppression, pas de nouveau libellé). Drive, Docs, Agenda et Contacts se lisent ; quelques écritures sont permises, aucune ne supprime : enregistrer un nouveau Doc, ajouter à un Doc ou y remplacer un passage, déplacer un fichier dans un dossier « Assistant bin », ajouter un événement sans invités.',
+          'Nulle part : il n’y a pas de ligne de commande, et rien ne peut écrire de fichier sur votre portable.',
+        ],
+        note: 'Après avoir lu quelque chose venu de l’extérieur (un e-mail, un Doc partagé, une page web), l’assistant vous demande, dans un panneau Approvals, avant toute étape qui pourrait faire sortir du texte vers quelqu’un d’autre. N’approuvez que ce que vous avez demandé.',
+      },
+      {
+        id: 'data',
+        title: 'Ce qui quitte votre portable, et ce que l’hôte garde',
+        bullets: [
+          'Quitte votre portable : vos messages, les passages de documents joints, de notes ou d’e-mails que l’assistant récupère pour répondre, et les mots d’une recherche web. Tout voyage chiffré vers l’ordinateur de l’hôte.',
+          'Reste sur votre portable : vos fichiers, votre coffre Obsidian et votre connexion Google. L’hôte ne reçoit jamais votre mot de passe ni votre jeton Google.',
+          'L’ordinateur de l’hôte garde le nombre de jetons que vous avez utilisés chaque jour et le nombre de recherches, jamais les mots. La porte n’écrit aucune ligne de journal par requête, et le service de recherche tourne sans journal.',
+          'Ce qui reste : pendant qu’une réponse s’écrit, et un moment après, votre conversation est dans la mémoire de l’ordinateur de l’hôte, parce que le modèle en a besoin. L’affirmation honnête est donc « rien sur l’ordinateur de l’hôte ne l’enregistre », pas « l’hôte ne peut pas regarder ». Respectez la liste « Ce qu’il ne faut jamais coller » de l’onglet Guide.',
+        ],
+      },
+      {
+        id: 'google-tech',
+        title: 'La connexion Google pendant le pilote',
+        bullets: [
+          'La connexion se fait dans votre propre navigateur, avec une application Google appartenant à l’hôte et réglée en mode « test ».',
+          'À cause de ce mode, l’hôte doit ajouter votre compte Google comme testeur avant que vous puissiez vous connecter, et Google affiche un avertissement « application non validée ».',
+          'Google met fin à une connexion en mode test après 7 jours : vous vous reconnectez chaque semaine. Ouvrez la carte de la source dans Data Sources et reconnectez-vous.',
+          'Si vous voyez une page « accès bloqué » ou « pas un testeur », votre compte n’est pas encore sur la liste de test de l’hôte. Envoyez-lui l’adresse exacte.',
+        ],
+      },
+      {
+        id: 'obsidian-tech',
+        title: 'Le connecteur Obsidian',
+        bullets: [
+          'Il lit le dossier de coffre saisi sur la page Data Sources, directement sur votre disque.',
+          'Il indexe les fichiers .md, .markdown et .txt, et ignore les dossiers .obsidian, .git et .trash.',
+          'L’index est construit et gardé sur votre portable. Le texte qui en est tiré pour une question est placé dans la requête envoyée au modèle de l’hôte.',
+          'Les notes modifiées ou nouvelles sont reprises à la synchronisation suivante, que vous pouvez lancer depuis la carte.',
+        ],
+      },
+      {
+        id: 'advanced',
+        title: 'Pages avancées',
+        paragraphs: [
+          'Les réglages (Settings) ont un interrupteur « Show advanced pages ». Il ramène les pages Agents et Cockpit, destinées aux utilisateurs expérimentés et laissées de côté ici pour garder l’application simple. L’assistant est censé n’utiliser que les outils listés plus haut ; si vous ne savez pas ce que fait une page avancée, demandez d’abord à l’hôte.',
+        ],
+      },
+      {
+        id: 'trouble',
+        title: 'Impossible de joindre l’IA',
+        paragraphs: ['Passez ces points dans l’ordre et arrêtez-vous au premier qui explique le problème :'],
+        steps: [
+          'Tailscale tourne-t-il et est-il connecté ? Sous Windows, cliquez sur l’icône Tailscale près de l’horloge ; sous Linux, lancez « tailscale status ». S’il indique que vous êtes déconnecté, connectez-vous avec le compte qui a accepté le lien de l’hôte (sous Linux, « sudo tailscale up »).',
+          'L’ordinateur de l’hôte est-il dans la liste des appareils ? Sinon, le lien de partage n’a pas été accepté, ou il l’a été avec un autre compte que celui de ce portable.',
+          'L’ordinateur de l’hôte est-il allumé ? Il peut être éteint, en veille ou occupé par le travail de l’hôte. Réessayez plus tard.',
+          'L’application parle-t-elle d’une limite quotidienne ? Votre part du jour est utilisée et revient demain. Une recherche web qui ne marche plus signale aussi une limite quotidienne, ou l’ordinateur de l’hôte éteint.',
+          'Votre compte est-il sur la liste de l’hôte ? Si l’ordinateur apparaît dans Tailscale mais que l’application est refusée, envoyez à l’hôte l’adresse e-mail de votre compte Tailscale.',
+          'Google dit-il qu’il ne peut pas se connecter ? Reconnectez-vous : cela fait probablement 7 jours.',
+        ],
+        note: 'Toujours bloqué : notez ce que l’application a dit et l’heure, et envoyez-le à l’hôte.',
+      },
+    ],
+  },
+};
+
+export const GUIDE_TEXT: Record<Lang, GuideText> = { en: EN, fr: FR };
+
+/** The saved choice, else the browser's language (anything French gives French). */
+export function pickLang(saved: string | null, browser: string | undefined): Lang {
+  if (saved === 'en' || saved === 'fr') return saved;
+  return (browser ?? '').toLowerCase().startsWith('fr') ? 'fr' : 'en';
+}
