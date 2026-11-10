@@ -535,3 +535,101 @@ def test_grant_without_configured_servers_skips_the_digest_check(
 
     assert [tool.spec.name for tool in resolved.instances] == ["mcp_only"]
     assert approval_store.list_permissions() == []
+
+
+def _cfg(enabled: str = "", agent_tools: str = ""):
+    from openjarvis.core.config import JarvisConfig
+
+    cfg = JarvisConfig()
+    cfg.tools.enabled = enabled
+    cfg.agent.tools = agent_tools
+    return cfg
+
+
+def test_tools_enabled_fences_a_managed_agents_own_tool_list() -> None:
+    """An agent's explicit tools cannot widen past ``[tools] enabled``."""
+
+    ToolRegistry.register_value("alpha", _AlphaTool)
+    ToolRegistry.register_value("beta", _BetaTool)
+    resolved = tool_resolver.resolve_agent_tools(
+        {"agent_type": "simple", "config": {"tools": ["alpha", "beta"]}},
+        engine=object(),
+        model="m",
+        app_config=_cfg(enabled="alpha"),
+    )
+    assert [t.spec.name for t in resolved.instances] == ["alpha"]
+
+
+def test_tools_enabled_fences_mcp_tools_like_the_chat_path() -> None:
+    resolved = tool_resolver.resolve_agent_tools(
+        {"agent_type": "simple", "config": {}},
+        engine=object(),
+        model="m",
+        mcp_tools=[_MCPOnlyTool(), _MCPLateTool()],
+        app_config=_cfg(enabled="mcp_only"),
+    )
+    assert [t.spec.name for t in resolved.instances] == ["mcp_only"]
+
+
+def test_no_tools_enabled_list_keeps_every_agent_tool() -> None:
+    ToolRegistry.register_value("alpha", _AlphaTool)
+    ToolRegistry.register_value("beta", _BetaTool)
+    for cfg in (None, _cfg()):
+        resolved = tool_resolver.resolve_agent_tools(
+            {"agent_type": "simple", "config": {"tools": ["alpha", "beta"]}},
+            engine=object(),
+            model="m",
+            mcp_tools=[_MCPOnlyTool()],
+            app_config=cfg,
+        )
+        assert [t.spec.name for t in resolved.instances] == [
+            "alpha",
+            "beta",
+            "mcp_only",
+        ]
+
+
+def test_executor_and_routes_hand_the_config_to_the_resolver() -> None:
+    """Both managed-agent paths pass the config, so neither skips the fence."""
+
+    import inspect
+
+    from openjarvis.agents import executor
+    from openjarvis.server import agent_manager_routes
+
+    for module in (executor, agent_manager_routes):
+        src = inspect.getsource(module)
+        call = src[src.index("resolve_agent_tools(\n") :].split(")\n", 1)[0]
+        assert "app_config=" in call, module.__name__
+
+
+def test_tools_enabled_fence_spares_deep_research_grants(tmp_path) -> None:
+    """The type's fixed read-only grants stay; a configured shell_exec goes."""
+
+    class _ShellTool(BaseTool):
+        tool_id = "shell_exec"
+
+        @property
+        def spec(self) -> ToolSpec:
+            return ToolSpec(name="shell_exec", description="shell")
+
+        def execute(self, **params) -> ToolResult:
+            return ToolResult(tool_name="shell_exec", content="", success=True)
+
+    ToolRegistry.register_value("shell_exec", _ShellTool)
+    db_path = tmp_path / "knowledge.db"
+    with KnowledgeStore(db_path=db_path):
+        pass
+    resolved = tool_resolver.resolve_agent_tools(
+        {"agent_type": "deep_research", "config": {"tools": ["shell_exec"]}},
+        engine=object(),
+        model="m",
+        knowledge_db_path=db_path,
+        app_config=_cfg(enabled="think"),
+    )
+    try:
+        names = {t.spec.name for t in resolved.instances}
+        assert {"knowledge_sql", "scan_chunks", "think"} <= names
+        assert "shell_exec" not in names
+    finally:
+        resolved.by_name["knowledge_sql"]._store.close()
