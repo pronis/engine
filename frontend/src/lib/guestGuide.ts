@@ -89,6 +89,10 @@ const EN: GuideText = {
             text: 'Summarise this report in five points for our board, then give the three figures that matter most: [paste the text]',
           },
           {
+            title: 'Comparing two versions',
+            text: 'I attached two versions of the same document. What changed between [first file] and [second file]? List what was added, removed and reworded.',
+          },
+          {
             title: 'Translating',
             text: 'Translate this letter into [English], keeping a warm and formal tone. Point out any sentence you were unsure about: [paste the letter]',
           },
@@ -183,7 +187,7 @@ const EN: GuideText = {
         title: 'Which tools run where',
         paragraphs: ['The assistant can only use a fixed list of tools. The app’s own engine runs on your laptop; it calls these:'],
         bullets: [
-          'On your laptop: reading an attached document, a calculator, a “think” step, and your connected sources (your Obsidian vault is read from disk here, and your Google sign-in is kept here).',
+          'On your laptop: reading an attached document, comparing two versions of one, a calculator, a “think” step, and your connected sources (your Obsidian vault is read from disk here, and your Google sign-in is kept here).',
           'On the host’s computer: the model that writes the answers, and web search, which goes through the host’s own search service via the door. The door also offers read-only access to the pages the host has shared (writing and research methods) and to the web.',
           'In your Google account, through your sign-in: Gmail search, read, move to a label or archive, and write a draft (no sending, no deleting, no new labels). Drive, Docs, Calendar and Contacts can be read; a few writes are allowed, none of which can delete: save a new Doc, add to or replace one passage in a Doc, move a file to an “Assistant bin” folder, add a calendar event with no guests.',
           'Nowhere: there is no shell, and nothing can write files on your laptop.',
@@ -298,6 +302,10 @@ const FR: GuideText = {
             text: 'Résume ce rapport en cinq points pour notre conseil d’administration, puis donne les trois chiffres les plus importants : [collez le texte]',
           },
           {
+            title: 'Comparer deux versions',
+            text: 'J’ai joint deux versions du même document. Qu’est-ce qui a changé entre [premier fichier] et [deuxième fichier] ? Liste ce qui a été ajouté, supprimé et reformulé.',
+          },
+          {
             title: 'Traduire',
             text: 'Traduis cette lettre en [anglais], sur un ton chaleureux et formel. Signale les phrases dont tu n’es pas sûr : [collez la lettre]',
           },
@@ -392,7 +400,7 @@ const FR: GuideText = {
         title: 'Quels outils tournent où',
         paragraphs: ['L’assistant ne peut utiliser qu’une liste fixe d’outils. Le moteur de l’application tourne sur votre portable ; il appelle ceux-ci :'],
         bullets: [
-          'Sur votre portable : la lecture d’un document joint, une calculatrice, une étape de « réflexion », et vos sources branchées (votre coffre Obsidian est lu sur le disque ici, et votre connexion Google est gardée ici).',
+          'Sur votre portable : la lecture d’un document joint, la comparaison de deux versions d’un document, une calculatrice, une étape de « réflexion », et vos sources branchées (votre coffre Obsidian est lu sur le disque ici, et votre connexion Google est gardée ici).',
           'Sur l’ordinateur de l’hôte : le modèle qui écrit les réponses, et la recherche web, qui passe par le service de recherche de l’hôte via la porte. La porte donne aussi un accès en lecture seule aux pages que l’hôte a partagées (méthodes d’écriture et de recherche) et au web.',
           'Dans votre compte Google, via votre connexion : Gmail permet de chercher, lire, déplacer vers un libellé ou archiver, et écrire un brouillon (pas d’envoi, pas de suppression, pas de nouveau libellé). Drive, Docs, Agenda et Contacts se lisent ; quelques écritures sont permises, aucune ne supprime : enregistrer un nouveau Doc, ajouter à un Doc ou y remplacer un passage, déplacer un fichier dans un dossier « Assistant bin », ajouter un événement sans invités.',
           'Nulle part : il n’y a pas de ligne de commande, et rien ne peut écrire de fichier sur votre portable.',

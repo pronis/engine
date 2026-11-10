@@ -16,6 +16,8 @@ EXPECTED_TOOLS = {
     "think",
     # read_document.py
     "read_document",
+    # compare_documents.py
+    "compare_documents",
     # retrieval.py
     "retrieval",
     # llm_tool.py
