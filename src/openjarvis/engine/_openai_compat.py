@@ -21,7 +21,12 @@ from openjarvis.engine._http_async import (
     STREAM_TRANSPORT_ERRORS,
     AsyncHTTPEngineMixin,
 )
-from openjarvis.engine._stubs import QueueStatus, StreamChunk, queue_listener
+from openjarvis.engine._stubs import (
+    QueueStatus,
+    StreamChunk,
+    note_answered_model,
+    queue_listener,
+)
 from openjarvis.intelligence.model_catalog import resolve_model_id_for_engine
 
 logger = logging.getLogger(__name__)
@@ -228,6 +233,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 f"{exc.response.status_code}{detail_suffix}"
             ) from exc
         data = resp if isinstance(resp, dict) else resp.json()
+        note_answered_model(model, data.get("model"))
         choices = data.get("choices", [])
         if not choices:
             return {
@@ -319,6 +325,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         break
                     if chunk is None:
                         continue
+                    note_answered_model(model, chunk.get("model"))
                     # A usage frame carries ``"choices": []``: nothing to index.
                     delta = (chunk.get("choices") or [{}])[0].get("delta", {})
                     content = delta.get("content")

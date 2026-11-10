@@ -17,7 +17,7 @@ from fastapi.responses import StreamingResponse
 from openjarvis.agents import turn_stop
 from openjarvis.core.paths import get_config_dir
 from openjarvis.core.types import Message, Role, ToolCall
-from openjarvis.engine._stubs import QueueStatus, queue_listener
+from openjarvis.engine._stubs import QueueStatus, answered_model, queue_listener
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -746,8 +746,13 @@ def _telemetry_engine(engine: Any, model: str, use_cloud: bool) -> str:
     return _engine_key_for_model(engine, model) or "ollama"
 
 
-async def _telemetry_model_name(engine: Any, model: str) -> dict[str, str]:
-    """``model_name`` for the finish chunk, only when the backend names *model*."""
+async def _telemetry_model_name(
+    engine: Any, model: str, answered: list[str] | None = None
+) -> dict[str, str]:
+    """``model_name`` for the finish chunk: the model the response named, else
+    the one the backend lists for *model*, else nothing."""
+    if answered:
+        return {"model_name": answered[0]}
     try:
         name = await asyncio.to_thread(engine.model_name, model)
     except Exception:  # a naming failure must never break a finished answer
@@ -1052,8 +1057,10 @@ async def _handle_agent_stream(
         # through this listener; the thread's own context copy holds it.
         loop = asyncio.get_running_loop()
         positions: asyncio.Queue[int] = asyncio.Queue()
+        answered: list[str] = []
 
         def _run_agent():
+            answered_model.set(answered)
             queue_listener.set(
                 lambda ahead: loop.call_soon_threadsafe(positions.put_nowait, ahead)
             )
@@ -1126,7 +1133,7 @@ async def _handle_agent_stream(
             }
             if not use_cloud:
                 finish_data["telemetry"].update(
-                    await _telemetry_model_name(engine, model)
+                    await _telemetry_model_name(engine, model, answered)
                 )
         if complexity_info is not None:
             finish_data["complexity"] = complexity_info.model_dump()
@@ -1317,6 +1324,8 @@ async def _handle_stream(
     async def generate():
         started_at = time.time()
         full_content = ""
+        answered: list[str] = []
+        answered_model.set(answered)
         # Start with the configured route, then correct it below if the
         # MultiEngine safety path deliberately bypasses that route.
         actual_telemetry_engine = telemetry_engine
@@ -1459,7 +1468,7 @@ async def _handle_stream(
         finish_dict["telemetry"]["engine"] = actual_telemetry_engine
         if not use_cloud:
             finish_dict["telemetry"].update(
-                await _telemetry_model_name(engine, model)
+                await _telemetry_model_name(engine, model, answered)
             )
 
         if complexity_info is not None:
