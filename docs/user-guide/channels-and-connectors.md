@@ -502,6 +502,14 @@ Same as Apple Notes — requires Full Disk Access.
 
 ---
 
+## Email (IMAP): drafts
+
+Any mailbox connected as **Email (IMAP)** (GMX, Fastmail, a self-hosted server, ...) can receive drafts from the assistant through the `imap_draft` tool: recipients, subject, plain-text body and optional file attachments (local paths, 20 MB in total). The draft is saved with the `\Draft` flag in the folder the server marks as Drafts (SPECIAL-USE `\Drafts`, whatever its language: "Entwürfe", "Brouillons", ...). Nothing is sent: the tool only logs in, lists folders and appends the message, and it never speaks SMTP. You open the draft in your mail client, review it and send it yourself. Like `gmail_draft`, it asks you first when a recipient is neither typed by you nor in your contacts.
+
+**Setup (once):** connect the mailbox in the Channels tab (Agents, Channels, Email (IMAP): address, an app password or IMAP password, and for GMX host `imap.gmx.com`, port 993, security TLS; IMAP access must be switched on in the provider's mail settings), then add `"imap_draft"` to `[tools] enabled` in `config.toml`, because a configured list replaces the defaults. With several mailboxes connected, the assistant passes the `account` address to pick one.
+
+---
+
 ## Outlook / Microsoft 365
 
 **What it indexes:** Email messages via IMAP.
