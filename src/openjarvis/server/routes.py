@@ -1098,7 +1098,9 @@ async def _handle_agent_stream(
                 kind, value = waiter.result()
                 if kind == "token":
                     streamed.append(value)
-                    yield _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
+                    yield _chunk_frame(
+                        chunk_id, model, DeltaMessage(content=value), None
+                    )
                 else:
                     yield _sse_event("status", {"message": queue_message(value)})
             response = await work
