@@ -5,7 +5,7 @@ import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import 'katex/dist/katex.min.css';
-import { Copy, Check } from 'lucide-react';
+import { Copy, Check, Pencil, RotateCcw } from 'lucide-react';
 import { AudioPlayer } from './AudioPlayer';
 import { ToolCallCard } from './ToolCallCard';
 import { ResearchTimeline } from './ResearchTimeline';
@@ -15,10 +15,15 @@ import { UiBlocks } from '../../lib/a2ui/render';
 import { SpeakMessageButton } from './SpeakMessageButton';
 import type { ChatMessage } from '../../types';
 import { stripThinkTags } from '../../lib/message-text';
+import { splitComposed } from '../../lib/attachments';
 
 interface Props {
   message: ChatMessage;
   isLive?: boolean;
+  /** Ask again: drops this answer and sends the question before it once more. */
+  onRegenerate?: () => void;
+  /** Send an edited question in place of this one, dropping everything after it. */
+  onEdit?: (content: string) => void;
 }
 
 function getTextContent(node: any): string {
@@ -76,6 +81,83 @@ function CodeBlockPre({ children, ...props }: any) {
   );
 }
 
+const footerButton =
+  'p-1 rounded opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity cursor-pointer';
+
+function RegenerateButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className={footerButton}
+      style={{ color: 'var(--color-text-tertiary)' }}
+      title="Regenerate answer"
+      aria-label="Regenerate answer"
+    >
+      <RotateCcw size={14} />
+    </button>
+  );
+}
+
+// Only the typed part is edited; attached documents go again unchanged.
+function UserMessageEditor({
+  content,
+  onSend,
+  onCancel,
+}: {
+  content: string;
+  onSend: (content: string) => void;
+  onCancel: () => void;
+}) {
+  const { typed, attached } = splitComposed(content);
+  const [draft, setDraft] = useState(typed);
+  const ready = draft.trim().length > 0;
+  return (
+    <div className="flex justify-end mb-4">
+      <div className="w-full max-w-[85%] flex flex-col gap-2">
+        <textarea
+          autoFocus
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onCancel();
+          }}
+          rows={Math.min(8, Math.max(2, draft.split('\n').length))}
+          aria-label="Edit your question"
+          className="w-full px-4 py-2.5 text-sm leading-relaxed resize-y outline-none"
+          style={{
+            background: 'var(--color-bg-secondary)',
+            color: 'var(--color-text)',
+            border: '1px solid var(--color-accent)',
+            borderRadius: 'var(--radius-xl)',
+          }}
+        />
+        {attached && (
+          <div className="text-xs text-right" style={{ color: 'var(--color-text-tertiary)' }}>
+            Attached documents are sent again unchanged.
+          </div>
+        )}
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={onCancel}
+            className="px-3 py-1 text-xs rounded cursor-pointer"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => ready && onSend(draft.trim() + attached)}
+            disabled={!ready}
+            className="px-3 py-1 text-xs rounded cursor-pointer disabled:opacity-50 disabled:cursor-default"
+            style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)' }}
+          >
+            Send
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function CopyMessageButton({ content }: { content: string }) {
   const [copied, setCopied] = useState(false);
 
@@ -97,8 +179,9 @@ function CopyMessageButton({ content }: { content: string }) {
   );
 }
 
-export function MessageBubble({ message, isLive = false }: Props) {
+export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }: Props) {
   const isUser = message.role === 'user';
+  const [editing, setEditing] = useState(false);
 
   const cleanContent = useMemo(() => stripThinkTags(message.content), [message.content]);
 
@@ -118,9 +201,22 @@ export function MessageBubble({ message, isLive = false }: Props) {
     return base;
   }, [sourcesMap]);
 
+  if (isUser && editing && onEdit) {
+    return (
+      <UserMessageEditor
+        content={message.content}
+        onCancel={() => setEditing(false)}
+        onSend={(content) => {
+          setEditing(false);
+          onEdit(content);
+        }}
+      />
+    );
+  }
+
   if (isUser) {
     return (
-      <div className="flex justify-end mb-4">
+      <div className="group flex flex-col items-end mb-4">
         <div
           className="max-w-[85%] px-4 py-2.5 text-sm leading-relaxed"
           style={{
@@ -133,6 +229,17 @@ export function MessageBubble({ message, isLive = false }: Props) {
         >
           {message.content}
         </div>
+        {onEdit && (
+          <button
+            onClick={() => setEditing(true)}
+            className={`${footerButton} mt-1`}
+            style={{ color: 'var(--color-text-tertiary)' }}
+            title="Edit message"
+            aria-label="Edit message"
+          >
+            <Pencil size={14} />
+          </button>
+        )}
       </div>
     );
   }
@@ -184,6 +291,7 @@ export function MessageBubble({ message, isLive = false }: Props) {
         style={{ borderTop: '1px solid var(--color-border-subtle)' }}
       >
         <CopyMessageButton content={cleanContent} />
+        {!isLive && onRegenerate && <RegenerateButton onClick={onRegenerate} />}
         {!isUser && !isLive && (
           <SpeakMessageButton messageId={message.id} content={cleanContent} />
         )}
