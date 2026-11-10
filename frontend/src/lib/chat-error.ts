@@ -1,0 +1,106 @@
+import { savedLang, type Lang } from './guestGuide';
+
+/** A chat request the door refused, or an error frame it sent mid-stream. */
+export class ChatError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    readonly detail: string,
+  ) {
+    super(`Chat request failed: ${status}`);
+  }
+}
+
+/** The door answers `{"error": {"message", "type", "code"}}`; anything else yields an empty code. */
+export function chatErrorFromBody(status: number, body: unknown): ChatError {
+  const e = (body as { error?: { message?: unknown; code?: unknown; type?: unknown } } | null)?.error;
+  const text = (v: unknown) => (typeof v === 'string' ? v : '');
+  return new ChatError(status, text(e?.code) || text(e?.type), text(e?.message));
+}
+
+export async function chatErrorFromResponse(res: Response): Promise<ChatError> {
+  return chatErrorFromBody(res.status, await res.json().catch(() => null));
+}
+
+type Text = Record<Lang, string>;
+
+const TRY_AGAIN: Text = {
+  en: 'The assistant is not reachable right now (the owner’s computer may be restarting). Try again in a minute.',
+  fr: 'L’assistant est injoignable pour le moment (l’ordinateur de l’hôte redémarre peut-être). Réessayez dans une minute.',
+};
+const GENERIC = (status: number): Text => ({
+  en: `The assistant could not answer (error ${status}). Try again.`,
+  fr: `L\u2019assistant n\u2019a pas pu r\u00e9pondre (erreur ${status}). R\u00e9essayez.`,
+});
+const BY_CODE: Record<string, Text> = {
+  model_not_shared: {
+    en: 'The model is not available right now. Try again in a minute.',
+    fr: 'Le modèle n’est pas disponible pour le moment. Réessayez dans une minute.',
+  },
+  model_not_found: {
+    en: 'The model is not available right now. Try again in a minute.',
+    fr: 'Le modèle n’est pas disponible pour le moment. Réessayez dans une minute.',
+  },
+  owner_priority: {
+    en: 'The owner is using the model. Try again in a minute.',
+    fr: 'L’hôte utilise le modèle. Réessayez dans une minute.',
+  },
+  owner_busy: {
+    en: 'The owner is using the model. Try again in a minute.',
+    fr: 'L’hôte utilise le modèle. Réessayez dans une minute.',
+  },
+  queue_timeout: {
+    en: 'The model stayed busy too long. Try again in a few minutes.',
+    fr: 'Le modèle est resté occupé trop longtemps. Réessayez dans quelques minutes.',
+  },
+  daily_cap: {
+    en: 'Your daily limit is reached. It comes back tomorrow.',
+    fr: 'Votre limite quotidienne est atteinte. Elle revient demain.',
+  },
+  rate_limited: {
+    en: 'Too many requests. Wait a moment and try again.',
+    fr: 'Trop de requêtes. Patientez un instant et réessayez.',
+  },
+  busy: {
+    en: 'Too many requests. Wait a moment and try again.',
+    fr: 'Trop de requêtes. Patientez un instant et réessayez.',
+  },
+  unauthenticated: {
+    en: 'You are signed out. Sign in again (Tailscale) and retry.',
+    fr: 'Vous êtes déconnecté. Reconnectez-vous (Tailscale) puis réessayez.',
+  },
+  not_a_guest: {
+    en: 'This account is not on the owner’s guest list.',
+    fr: 'Ce compte n’est pas sur la liste des invités de l’hôte.',
+  },
+  sharing_off: {
+    en: 'The owner is not sharing the assistant right now. Try again later.',
+    fr: 'L’hôte ne partage pas l’assistant pour le moment. Réessayez plus tard.',
+  },
+};
+const BY_STATUS: Record<number, Text> = {
+  401: BY_CODE.unauthenticated,
+  403: BY_CODE.not_a_guest,
+  429: BY_CODE.rate_limited,
+  503: BY_CODE.owner_priority,
+  502: TRY_AGAIN,
+  504: TRY_AGAIN,
+};
+
+/**
+ * The text a guest reads for a failed chat. A code the door sends gets our own wording in the
+ * guest's language (the door's messages are English-only); an unknown code shows the door's
+ * message when it is plain text; else the status decides. A fetch TypeError means the door is
+ * restarting or unreachable. The raw detail stays out of the message (the log keeps it).
+ */
+export function describeChatError(err: unknown, lang: Lang = savedLang()): string {
+  if (err instanceof ChatError) {
+    const known = BY_CODE[err.code] ?? (err.code ? undefined : BY_STATUS[err.status]);
+    if (known) return known[lang];
+    const msg = err.detail.trim();
+    if (msg && msg.length <= 200 && !msg.includes('<')) return msg;
+    return (BY_STATUS[err.status] ?? GENERIC(err.status))[lang];
+  }
+  if (err instanceof TypeError) return TRY_AGAIN[lang];
+  return err instanceof Error ? err.message : String(err);
+}
