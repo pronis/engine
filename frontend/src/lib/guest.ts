@@ -1,3 +1,4 @@
+import { LEADERBOARD_ENABLED } from './supabase';
 import { useSyncExternalStore } from 'react';
 
 /**
@@ -49,9 +50,9 @@ export function remoteGuestMode(env: { VITE_REMOTE_AGENT?: string; VITE_GUEST_MO
   return !!env.VITE_REMOTE_AGENT && env.VITE_GUEST_MODE !== '0';
 }
 
-/** Upstream's "Share your savings" pop-up: first visit only, never for a guest. */
-export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean): boolean {
-  return guestMode === false && !seen;
+/** Upstream's "Share your savings" pop-up: first visit only, never for a guest, and only in a build that carries the leaderboard key. */
+export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean, leaderboard: boolean = LEADERBOARD_ENABLED): boolean {
+  return leaderboard && guestMode === false && !seen;
 }
 
 /** Sources whose "not configured" chips and offline notices a guest is not shown. */
