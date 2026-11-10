@@ -12,6 +12,11 @@
       to OUT/latest.json, which Tauri's updater reads. A manifest for another version is
       replaced, so OUT holds one version for every platform built for it.
 
+  guest-updates.py android VERSION DOOR APK OUT
+      Copies the phone app's APK into OUT as HAI-OS_VERSION.apk and writes OUT/android.json
+      ({version, url}), which the phone app reads (Tauri's updater has no Android support, so
+      the APK is not signed with the updater key; Android checks its own signature on install).
+
   guest-updates.py verify PUB MANIFEST PLATFORM ARTIFACT
       Checks the signature MANIFEST holds for PLATFORM against ARTIFACT and the public key file
       PUB, as the installed app's updater will, before the files are published. Needs
@@ -65,6 +70,17 @@ def manifest(version: str, door: str, platform: str, artifact: str, out: str) ->
         json.dump(current, tmp, indent=2)
     os.replace(tmp.name, path)
     return current
+
+
+def android(version: str, door: str, apk: str, out: str) -> dict:
+    os.makedirs(out, exist_ok=True)
+    name = f"HAI-OS_{version}.apk"
+    shutil.copyfile(apk, os.path.join(out, name))
+    entry = {"version": version, "url": f"{door}/updates/{name}"}
+    with tempfile.NamedTemporaryFile("w", dir=out, delete=False, suffix=".tmp") as tmp:
+        json.dump(entry, tmp, indent=2)
+    os.replace(tmp.name, os.path.join(out, "android.json"))  # the APK is in place before it is named
+    return entry
 
 
 def verify(pub: str, manifest_path: str, platform: str, artifact: str) -> str:
@@ -145,6 +161,16 @@ def _selfcheck() -> None:
         off = json.loads(config("1.0.6", "", "", ["a=b"]))
         assert off["plugins"]["updater"] == {"active": False}
         assert not off["bundle"]["createUpdaterArtifacts"]
+        apk = os.path.join(d, "app-universal-debug.apk")
+        with open(apk, "wb") as f:
+            f.write(b"PK-apk")
+        entry = android("1.0.9", "https://door:1", apk, out)
+        assert entry == {"version": "1.0.9", "url": "https://door:1/updates/HAI-OS_1.0.9.apk"}, entry
+        with open(os.path.join(out, "android.json")) as f:
+            assert json.load(f) == entry
+        with open(os.path.join(out, "HAI-OS_1.0.9.apk"), "rb") as f:
+            assert f.read() == b"PK-apk"
+        assert os.path.exists(os.path.join(out, "latest.json")), "android must leave latest.json alone"
         _selfcheck_verify(d)
     print("guest-updates selfcheck ok")
 
@@ -155,6 +181,8 @@ if __name__ == "__main__":
         print(config(args[0], args[1], args[2], args[3:]))
     elif cmd == "manifest":
         manifest(*args)
+    elif cmd == "android":
+        android(*args)
     elif cmd == "verify":
         print("OK", verify(*args))
     elif cmd == "selfcheck":
