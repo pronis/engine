@@ -11,6 +11,7 @@ import {
   ATTACH_ACCEPT,
   addAttachment,
   composeMessage,
+  deepResearchFits,
   exceedsPasteLimit,
   readAttachment,
   removeAttachment,
@@ -125,6 +126,8 @@ export function InputArea() {
   const deepResearch = useAppStore((s) => s.deepResearch);
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
   const corpusSync = useResearchCorpusSync(deepResearch);
+  // Only a first question goes to Deep Research (`deepResearchFits`); later the chat answers.
+  const researchShown = deepResearch && messages.length === 0;
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
 
   const {
@@ -223,6 +226,8 @@ export function InputArea() {
       setAttachments([]);
     }
 
+    const researching =
+      deepResearch && deepResearchFits(content, activeId ? useAppStore.getState().messages.length : 0);
     let convId = activeId;
     if (!convId) {
       convId = createConversation(selectedModel);
@@ -252,7 +257,7 @@ export function InputArea() {
       role: 'assistant',
       content: '',
       timestamp: Date.now(),
-      isResearch: deepResearch || undefined,
+      isResearch: researching || undefined,
     };
     addMessage(convId, assistantMsg);
 
@@ -283,7 +288,7 @@ export function InputArea() {
     setStreamState({
       conversationId: convId,
       isStreaming: true,
-      phase: deepResearch ? 'Researching...' : 'Generating...',
+      phase: researching ? 'Researching...' : 'Generating...',
       elapsedMs: 0,
       activeToolCalls: [],
       content: '',
@@ -292,14 +297,14 @@ export function InputArea() {
       timestamp: Date.now(),
       level: 'info',
       category: 'chat',
-      message: deepResearch
+      message: researching
         ? `Research: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}"`
         : `Request: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}" → ${selectedModel}`,
     });
 
     let answered = true;
     try {
-      if (deepResearch) {
+      if (researching) {
         for await (const ev of streamResearch(
           content,
           selectedModel,
@@ -624,7 +629,7 @@ export function InputArea() {
       // `done` event's usage payload — re-fetching here would overwrite
       // it with a potentially stale snapshot if the server's research
       // telemetry hasn't been merged into /v1/savings yet.
-      if (!deepResearch) {
+      if (!researching) {
         fetchSavings()
           .then((data) => useAppStore.getState().setSavings(data))
           .catch(() => {});
@@ -686,15 +691,19 @@ export function InputArea() {
           <button
             type="button"
             onClick={() => setDeepResearch(!deepResearch)}
-            disabled={streamState.isStreaming}
-            aria-pressed={deepResearch}
+            disabled={streamState.isStreaming || messages.length > 0}
+            aria-pressed={researchShown}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
             style={{
-              background: deepResearch ? 'var(--color-accent-subtle)' : 'transparent',
-              border: `1px solid ${deepResearch ? 'var(--color-accent)' : 'var(--color-border)'}`,
-              color: deepResearch ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
+              background: researchShown ? 'var(--color-accent-subtle)' : 'transparent',
+              border: `1px solid ${researchShown ? 'var(--color-accent)' : 'var(--color-border)'}`,
+              color: researchShown ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
             }}
-            title={deepResearch ? 'Deep Research: on' : 'Deep Research: off'}
+            title={
+              messages.length > 0
+                ? 'Deep Research reads only your question: start a new conversation to use it'
+                : deepResearch ? 'Deep Research: on' : 'Deep Research: off'
+            }
           >
             <Search size={12} />
             Deep Research

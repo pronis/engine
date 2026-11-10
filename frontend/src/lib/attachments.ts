@@ -110,6 +110,13 @@ export function splitComposed(content: string): { typed: string; attached: strin
     : { typed: content.slice(0, at), attached: content.slice(at) };
 }
 
+// Deep Research sends only the typed question, never the conversation or its
+// documents: a follow-up ("redo the comparison") or a message with documents goes
+// to the chat instead, whose agent sees both and can still call `research`.
+export function deepResearchFits(content: string, earlierMessages: number): boolean {
+  return earlierMessages === 0 && !splitComposed(content).attached;
+}
+
 // The file names of a sent message, read back from its text, for messages
 // stored without `attachmentNames`. shortcut: a document line that itself reads
 // `--- text` after a blank line adds a false name; the names stored on new

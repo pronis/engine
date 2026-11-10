@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   attachedNames,
+  deepResearchFits,
   DEFAULT_DOCUMENT_INSTRUCTION,
   DEFAULT_RECORDING_INSTRUCTION,
   TRANSCRIBING_STATUS,
@@ -168,5 +169,26 @@ describe('paste limit', () => {
 
   it('a limit of zero turns the hint off', () => {
     expect(exceedsPasteLimit('x'.repeat(100000), 0)).toBe(false);
+  });
+});
+
+describe('deepResearchFits', () => {
+  // Deep Research sends only the typed question, so a follow-up such as "redo the
+  // comparison" lost the conversation and its documents and searched the word instead.
+  const composed = composeMessage('compare these', [
+    { name: 'v1.docx', text: 'one', kind: 'document' },
+  ]);
+
+  it('takes a first question with nothing attached', () => {
+    expect(deepResearchFits('what changed in Belgian VAT?', 0)).toBe(true);
+  });
+
+  it('leaves a follow-up to the chat, which sees the conversation', () => {
+    expect(deepResearchFits('redo the comparison in French', 2)).toBe(false);
+  });
+
+  it('leaves a message with documents to the chat, which reads them', () => {
+    expect(composed).toContain('--- v1.docx');
+    expect(deepResearchFits(composed, 0)).toBe(false);
   });
 });
