@@ -135,6 +135,8 @@ interface Settings {
   voiceAutoplay: boolean;
   // Guest mode hides Agents, Cockpit and Get Started unless this is on.
   showAdvancedPages: boolean;
+  // Anonymous reviews (guest builds): unanswered until the guest picks; only then may anything be sent.
+  shareReviews: 'unset' | 'on' | 'off';
 }
 
 function loadSettings(): Settings {
@@ -152,6 +154,7 @@ function loadSettings(): Settings {
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     showAdvancedPages: false,
+    shareReviews: 'unset',
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
