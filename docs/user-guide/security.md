@@ -385,7 +385,7 @@ a short description of a risky target or `None`:
 |------|-----------|
 | `gdocs_append`, `gdocs_replace` | the Doc is owned by someone else, or shared |
 | `gdrive_save` | the target folder is shared |
-| `gmail_draft` | a recipient is neither typed by the user nor in their contacts |
+| `gmail_draft`, `imap_draft` | a recipient is neither typed by the user nor in their contacts |
 | `web_search` | the query holds a URL the user did not type |
 
 A tool that cannot decide raises, and the call is asked about (fail closed).

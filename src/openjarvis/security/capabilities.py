@@ -256,6 +256,7 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     "gdocs_append": [Capability.NETWORK_FETCH],
     "gdocs_replace": [Capability.NETWORK_FETCH],
     "gmail_draft": [Capability.NETWORK_FETCH],
+    "imap_draft": [Capability.NETWORK_FETCH, Capability.FILE_READ],
     "gmail_get_thread": [Capability.NETWORK_FETCH],
     "gmail_list_unread": [Capability.NETWORK_FETCH],
     "gmail_move": [Capability.NETWORK_FETCH],
