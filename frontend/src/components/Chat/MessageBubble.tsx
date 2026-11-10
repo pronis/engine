@@ -15,7 +15,8 @@ import { UiBlocks } from '../../lib/a2ui/render';
 import { SpeakMessageButton } from './SpeakMessageButton';
 import type { ChatMessage } from '../../types';
 import { stripThinkTags } from '../../lib/message-text';
-import { splitComposed } from '../../lib/attachments';
+import { attachedNames, classifyFile, splitComposed } from '../../lib/attachments';
+import { AttachmentChip } from './AttachmentBar';
 
 interface Props {
   message: ChatMessage;
@@ -215,10 +216,25 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
   }
 
   if (isUser) {
+    // Only what was typed shows; the attached documents show as chips. Copy and
+    // edit still work on the full content.
+    const names = message.attachmentNames ?? attachedNames(message.content);
+    const shown = names.length ? splitComposed(message.content).typed : message.content;
     return (
-      <div className="group flex flex-col items-end mb-4">
+      <div className="group flex items-center justify-end gap-2 mb-4">
+        {onEdit && (
+          <button
+            onClick={() => setEditing(true)}
+            className="shrink-0 p-1 rounded opacity-50 hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+            style={{ color: 'var(--color-text-tertiary)' }}
+            title="Edit message"
+            aria-label="Edit message"
+          >
+            <Pencil size={14} />
+          </button>
+        )}
         <div
-          className="max-w-[85%] px-4 py-2.5 text-sm leading-relaxed"
+          className="max-w-[85%] min-w-0 px-4 py-2.5 text-sm leading-relaxed"
           style={{
             background: 'var(--color-user-bubble)',
             color: 'var(--color-user-bubble-text)',
@@ -227,19 +243,20 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
             wordBreak: 'break-word',
           }}
         >
-          {message.content}
+          {shown}
+          {names.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-2" style={{ whiteSpace: 'normal' }}>
+              {names.map((name, i) => (
+                <AttachmentChip
+                  key={`${i}-${name}`}
+                  attachment={{ name, kind: classifyFile(name) ?? 'document' }}
+                  className=""
+                  onBubble
+                />
+              ))}
+            </div>
+          )}
         </div>
-        {onEdit && (
-          <button
-            onClick={() => setEditing(true)}
-            className={`${footerButton} mt-1`}
-            style={{ color: 'var(--color-text-tertiary)' }}
-            title="Edit message"
-            aria-label="Edit message"
-          >
-            <Pencil size={14} />
-          </button>
-        )}
       </div>
     );
   }
