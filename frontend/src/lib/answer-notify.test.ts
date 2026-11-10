@@ -1,19 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const send = vi.fn();
+const granted = vi.fn(async () => true);
+const ask = vi.fn(async () => 'granted');
 vi.mock('@tauri-apps/plugin-notification', () => ({
-  isPermissionGranted: vi.fn(async () => true),
-  requestPermission: vi.fn(async () => 'granted'),
+  isPermissionGranted: () => granted(),
+  requestPermission: () => ask(),
   sendNotification: (...a: unknown[]) => send(...a),
 }));
 
 import { notifyAnswerReady, previewText } from './answer-notify';
 
 const setTauri = (on: boolean) => vi.stubGlobal('window', on ? { __TAURI_INTERNALS__: {} } : {});
-const setFocus = (v: boolean) => vi.stubGlobal('document', { hasFocus: () => v });
+const setFocus = (v: boolean, visibility: 'visible' | 'hidden' = 'visible') =>
+  vi.stubGlobal('document', { hasFocus: () => v, visibilityState: visibility });
 
 describe('notifyAnswerReady', () => {
-  beforeEach(() => send.mockClear());
+  beforeEach(() => {
+    send.mockClear();
+    ask.mockClear();
+    granted.mockClear();
+    granted.mockImplementation(async () => true);
+    ask.mockImplementation(async () => 'granted');
+  });
   afterEach(() => vi.unstubAllGlobals());
 
   it('notifies once with a truncated plain body when unfocused', async () => {
@@ -32,6 +41,53 @@ describe('notifyAnswerReady', () => {
     setTauri(true);
     setFocus(true);
     await notifyAnswerReady('hello');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('notifies when the page is hidden, even if focus is reported', async () => {
+    setTauri(true);
+    setFocus(true, 'hidden');
+    await notifyAnswerReady('hello');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('on the Android build (remote agent) a visible page stays silent despite no focus, a hidden one notifies', async () => {
+    vi.stubEnv('VITE_REMOTE_AGENT', 'https://door');
+    setTauri(true);
+    setFocus(false, 'visible');
+    await notifyAnswerReady('hello');
+    expect(send).not.toHaveBeenCalled();
+    setFocus(false, 'hidden');
+    await notifyAnswerReady('hello');
+    expect(send).toHaveBeenCalledTimes(1);
+    vi.unstubAllEnvs();
+  });
+
+  it('asks for permission once when it is not granted, then sends', async () => {
+    setTauri(true);
+    setFocus(false, 'hidden');
+    granted.mockImplementation(async () => false);
+    await notifyAnswerReady('hello');
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the permission is denied', async () => {
+    setTauri(true);
+    setFocus(false, 'hidden');
+    granted.mockImplementation(async () => false);
+    ask.mockImplementation(async () => 'denied');
+    await notifyAnswerReady('hello');
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('does not throw when the plugin rejects', async () => {
+    setTauri(true);
+    setFocus(false, 'hidden');
+    granted.mockImplementation(async () => {
+      throw new Error('plugin missing');
+    });
+    await expect(notifyAnswerReady('hello')).resolves.toBeUndefined();
     expect(send).not.toHaveBeenCalled();
   });
 
