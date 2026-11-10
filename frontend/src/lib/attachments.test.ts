@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  attachedNames,
   DEFAULT_DOCUMENT_INSTRUCTION,
   DEFAULT_RECORDING_INSTRUCTION,
   TRANSCRIBING_STATUS,
@@ -74,6 +75,21 @@ describe('splitComposed', () => {
 
   it('a message without documents is all typed text, even with a --- line in it', () => {
     expect(splitComposed('a\n\n---\n\nb')).toEqual({ typed: 'a\n\n---\n\nb', attached: '' });
+  });
+});
+
+describe('attachedNames', () => {
+  it('reads each file name back from an old-style sent message', () => {
+    const v2: Attachment = { name: 'v2.pdf', kind: 'document', text: 'Two.' };
+    expect(attachedNames(composeMessage('Compare them', [doc, v2]))).toEqual([
+      'report.pdf',
+      'v2.pdf',
+    ]);
+  });
+
+  it('a message without documents has none, even with a --- line in it', () => {
+    expect(attachedNames('a\n\n---\n\nb')).toEqual([]);
+    expect(attachedNames('plain')).toEqual([]);
   });
 });
 

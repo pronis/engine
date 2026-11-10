@@ -109,3 +109,12 @@ export function splitComposed(content: string): { typed: string; attached: strin
     ? { typed: content, attached: '' }
     : { typed: content.slice(0, at), attached: content.slice(at) };
 }
+
+// The file names of a sent message, read back from its text, for messages
+// stored without `attachmentNames`. shortcut: a document line that itself reads
+// `--- text` after a blank line adds a false name; the names stored on new
+// messages are exact, so this only ever serves old history.
+export function attachedNames(content: string): string[] {
+  const { attached } = splitComposed(content);
+  return [...attached.matchAll(/\n\n--- (.+)/g)].map((m) => m[1].trim());
+}
