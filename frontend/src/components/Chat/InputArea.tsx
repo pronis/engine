@@ -430,7 +430,15 @@ export function InputArea() {
         const eventName = sseEvent.event;
 
         const notice = readNotice(sseEvent);
-        if (notice?.kind === 'error') {
+        if (eventName === 'restart') {
+          // The app was backgrounded mid-answer and the request is sent again:
+          // the new answer starts over, so the cut one is dropped.
+          accumulatedContent = '';
+          toolCalls.length = 0;
+          uiBlocks.length = 0;
+          setStreamState({ content: '', phase: 'Reconnecting...', activeToolCalls: [] });
+          updateLastAssistant(convId, '');
+        } else if (notice?.kind === 'error') {
           throw new Error(notice.message);
         } else if (notice) {
           setStreamState({ phase: notice.message });
