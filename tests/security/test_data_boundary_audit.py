@@ -85,6 +85,9 @@ EXPLICITLY_EXEMPT_TOOLS = {
     # Rereads text already in the request's own messages; no file, network,
     # or credential access.
     "read_document",
+    # Compares text already in the request's own messages; no file, network,
+    # or credential access.
+    "compare_documents",
     # Routes through the configured intelligence stack already audited via
     # provider/engine/model findings; classifying here would double-count.
     "llm",

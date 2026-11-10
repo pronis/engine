@@ -31,6 +31,7 @@ _TOOL_ANNOTATIONS: Dict[str, Dict[str, Any]] = {
     "calculator": {"readOnlyHint": True, "destructiveHint": False},
     "think": {"readOnlyHint": True, "destructiveHint": False},
     "read_document": {"readOnlyHint": True, "destructiveHint": False},
+    "compare_documents": {"readOnlyHint": True, "destructiveHint": False},
     "retrieval": {"readOnlyHint": True, "destructiveHint": False},
     "llm": {"readOnlyHint": False, "destructiveHint": False},
     "file_read": {"readOnlyHint": True, "destructiveHint": False},
