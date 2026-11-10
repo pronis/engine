@@ -37,6 +37,22 @@ queue_listener: ContextVar[Callable[[int], None] | None] = ContextVar(
     "queue_listener", default=None
 )
 
+# A handler sets this to an empty list before a chat; the engine puts the model
+# the response itself names there, when it differs from the one requested, so a
+# stable alias (``local``) is reported as the model that answered this request.
+answered_model: ContextVar[list[str] | None] = ContextVar(
+    "answered_model", default=None
+)
+
+
+def note_answered_model(requested: str, answered: object) -> None:
+    """Record the response's ``model`` for the handler, when it names another."""
+    slot = answered_model.get()
+    if slot is None or not isinstance(answered, str):
+        return
+    if answered not in ("", requested):
+        slot[:] = [answered]
+
 
 @dataclass(slots=True)
 class StreamChunk:
