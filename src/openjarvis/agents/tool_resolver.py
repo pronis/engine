@@ -417,8 +417,9 @@ def resolve_agent_tools(
     """Resolve the effective live toolkit for a managed agent.
 
     When ``app_config`` carries a ``[tools] enabled`` (or ``agent.tools``)
-    list, no tool outside it is offered, whatever the agent record or its
-    type grants: the same allow-list ``SystemBuilder`` applies to chat. No
+    list, no tool outside it is offered from the agent record or MCP (the
+    type's own read-only grants pass): the allow-list ``SystemBuilder``
+    applies to chat. No
     list, or no ``app_config``, keeps every tool.
 
     Resolution is stable and first-wins: agent-type grants take precedence
