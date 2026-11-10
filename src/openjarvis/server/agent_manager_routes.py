@@ -991,6 +991,7 @@ async def _stream_managed_agent(
             getattr(getattr(app_config, "tools", None), "mcp", None), "servers", ""
         ),
         knowledge_db_path=getattr(app_state, "knowledge_db_path", None),
+        app_config=app_config,
     )
 
     # Load prior conversation context (DESC order, reverse for chronological).
