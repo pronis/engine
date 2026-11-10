@@ -40,7 +40,8 @@ function getTextContent(node: any): string {
   return '';
 }
 
-function CodeBlockPre({ children, ...props }: any) {
+// `live`: the answer is still streaming, so the block is not complete and offers no copy.
+function CodeBlockPre({ children, live, ...props }: any) {
   const [copied, setCopied] = useState(false);
   const codeElement = Array.isArray(children) ? children[0] : children;
   const className = codeElement?.props?.className || '';
@@ -64,6 +65,7 @@ function CodeBlockPre({ children, ...props }: any) {
         style={{ background: 'var(--color-bg-tertiary)', color: 'var(--color-text-tertiary)' }}
       >
         <span className="font-mono">{lang || 'code'}</span>
+        {!live && (
         <button
           onClick={handleCopy}
           className="flex items-center gap-1 px-2 py-0.5 rounded transition-colors cursor-pointer"
@@ -74,6 +76,7 @@ function CodeBlockPre({ children, ...props }: any) {
           {copied ? <Check size={12} /> : <Copy size={12} />}
           {copied ? 'Copied' : 'Copy'}
         </button>
+        )}
       </div>
       <pre {...props} style={{ margin: 0, borderRadius: 0 }}>
         {children}
@@ -202,6 +205,12 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
     return base;
   }, [sourcesMap]);
 
+  // Stable identity per streaming state, so blocks don't remount on every token.
+  const mdComponents = useMemo(
+    () => ({ pre: (p: any) => <CodeBlockPre {...p} live={isLive} /> }),
+    [isLive],
+  );
+
   if (isUser && editing && onEdit) {
     return (
       <UserMessageEditor
@@ -293,9 +302,7 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
           <ReactMarkdown
             remarkPlugins={[remarkGfm, remarkMath]}
             rehypePlugins={rehypePlugins}
-            components={{
-              pre: CodeBlockPre,
-            }}
+            components={mdComponents}
           >
             {cleanContent}
           </ReactMarkdown>
@@ -307,7 +314,7 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
         className="flex items-start gap-2 mt-1.5"
         style={{ borderTop: '1px solid var(--color-border-subtle)' }}
       >
-        <CopyMessageButton content={cleanContent} />
+        {!isLive && <CopyMessageButton content={cleanContent} />}
         {!isLive && onRegenerate && <RegenerateButton onClick={onRegenerate} />}
         {!isUser && !isLive && (
           <SpeakMessageButton messageId={message.id} content={cleanContent} />
