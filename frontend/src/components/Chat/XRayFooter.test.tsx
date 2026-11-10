@@ -9,8 +9,9 @@ describe('XRayFooter model', () => {
     const html = renderToStaticMarkup(
       <XRayFooter telemetry={{ engine: 'lmstudio', model_id: 'local', model_name: NAME }} />,
     );
-    expect(html).toContain(`lmstudio - ${NAME}`);
+    expect(html).toContain('lmstudio - Nemotron-4B');
     expect(html).not.toContain('- local');
+    expect(html).not.toContain('Q4_K_XL');
   });
 
   it('falls back to model_id without a name', () => {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { TokenUsage, MessageTelemetry } from '../../types';
+import { shortModelName } from '../../lib/chat-telemetry';
 
 interface Props {
   usage?: TokenUsage;
@@ -25,7 +26,7 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
     if (telemetry?.engine) parts.push(telemetry.engine);
     // The backend's own name for the model, when it gives one, over the alias.
     const model = telemetry?.model_name || telemetry?.model_id;
-    if (model) parts.push(model);
+    if (model) parts.push(shortModelName(model));
   }
   if (telemetry?.complexity_tier) parts.push(telemetry.complexity_tier);
   if (telemetry?.total_ms) parts.push(formatMs(telemetry.total_ms));

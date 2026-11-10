@@ -76,3 +76,27 @@ describe('modelNameFromCompletionChunk', () => {
     expect(modelNameFromCompletionChunk({ telemetry: { model_name: ' ' } })).toBeUndefined();
   });
 });
+
+import { shortModelName } from './chat-telemetry';
+
+describe('shortModelName', () => {
+  it.each([
+    ['NVIDIA-Nemotron-3-Nano-4B-UD-Q4_K_XL', 'Nemotron-4B'],
+    ['Qwen/Qwen3.6-35B-A3B', 'Qwen3.6-35B'],
+    ['Qwen3.6-35B-A3B', 'Qwen3.6-35B'],
+    ['Qwen3-0.6B-Q8_0', 'Qwen3-0.6B'],
+    ['gemma-3-4b-it', 'gemma-4b'],
+    ['meta-llama/Llama-3.1-8B-Instruct', 'Llama-8B'],
+    ['GLM-4-9B', 'GLM-9B'],
+    ['local', 'local'],
+    ['claude-sonnet-4-5', 'claude-sonnet-4-5'],
+    ['anthropic/claude-opus-4.1', 'claude-opus-4.1'],
+    ['Mistral-Nemo-Instruct-Q4_K_M.gguf', 'Mistral-Nemo-Instruct'],
+    ['Foo-bar-UD-Q4_K_XL', 'Foo-bar'],
+    ['Foo-bar-BF16', 'Foo-bar'],
+    ['Q8_0', 'Q8_0'],
+    ['', ''],
+  ])('%s -> %s', (input, expected) => {
+    expect(shortModelName(input)).toBe(expected);
+  });
+});
