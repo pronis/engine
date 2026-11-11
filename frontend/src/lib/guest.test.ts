@@ -156,6 +156,17 @@ describe('sidebar pages in guest mode', () => {
     expect(paths(false, false)).toEqual(pages.map((p) => p.path));
     expect(paths(null, false)).toEqual(pages.map((p) => p.path));
   });
+
+  it("drops Data Sources on a guest's phone, whatever the switch says: its door refuses every connect", () => {
+    vi.stubEnv('VITE_REMOTE_AGENT', '1');
+    try {
+      expect(paths(true, true)).toEqual(['/', '/agents', '/cockpit', '/settings', '/get-started']);
+      // the owner's own phone app: the door lets the owner's writes through
+      expect(paths(false, false)).toEqual(pages.map((p) => p.path));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });
 
 describe('Google cards in guest mode', () => {

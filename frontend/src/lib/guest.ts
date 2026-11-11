@@ -103,12 +103,18 @@ export function hiddenInGuestMode<T extends { id: string }>(
 /** Sidebar pages a guest has no use for; Settings → "Show advanced pages" brings them back. `/get-started` stays: for a guest it is the guide. */
 export const GUEST_HIDDEN_PAGES: readonly string[] = ['/agents', '/cockpit'];
 
+/** Pages a guest's phone cannot use at all: the door refuses a guest's engine every connector
+ * sign-in and knowledge-base upload (`guest_engines.GUEST_WRITES`; the owner's own phone passes),
+ * so advanced pages do not bring them back. */
+export const PHONE_HIDDEN_PAGES: readonly string[] = ['/data-sources'];
+
 export function visiblePages<T extends { path: string }>(
   items: readonly T[],
   guestMode: boolean | null,
   showAdvanced: boolean,
 ): readonly T[] {
-  return guestMode === true && !showAdvanced ? items.filter((i) => !GUEST_HIDDEN_PAGES.includes(i.path)) : items;
+  const shown = phoneBuild() && guestMode === true ? items.filter((i) => !PHONE_HIDDEN_PAGES.includes(i.path)) : items;
+  return guestMode === true && !showAdvanced ? shown.filter((i) => !GUEST_HIDDEN_PAGES.includes(i.path)) : shown;
 }
 
 /** Below this CSS width (Tailwind's `md`) the sidebar and dock overlay the chat instead of sitting beside it. */
