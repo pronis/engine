@@ -237,6 +237,116 @@ def test_a_remembered_rule_for_one_class_does_not_cover_another(on, store):
 
 
 # ---------------------------------------------------------------------------
+# A call naming a secret path asks in every context
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    from openjarvis.security import approval_policy as ap
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    yield tmp_path
+    ap.configure_secret_paths(None)
+
+
+def _decide(client, tool, tool_input, context="interactive"):
+    return client.post("/v1/policy/decide", json={
+        "tool": tool, "input": tool_input, "context": context,
+    }).json()
+
+
+def test_a_secret_path_asks_below_the_bar(store, home):
+    client = _client(_config(enabled=True, interactive="write", autonomous="write"))
+    cases = (
+        ("bash", {"command": "cat ~/.config/hai/tokens/cockpit"}),
+        ("read", {"path": f"{home}/.config/hai/tokens/cockpit"}),
+    )
+    for tool, tool_input in cases:
+        for context in ("interactive", "autonomous"):
+            body = _decide(client, tool, tool_input, context)
+            assert body["decision"] == "ask", (tool, context)
+            assert "secret" in body["reason"]
+            assert store.get_action(body["approval"]["action_id"]).payload["secret"]
+    assert _decide(client, "bash", {"command": "cat README.md"}) == {
+        "decision": "allow", "class": "read",
+    }
+
+
+def test_a_secret_path_asks_in_a_sandbox_with_the_highest_bar(store, home):
+    client = _client(_config(enabled=True, sandboxed="destructive"))
+    body = _decide(client, "bash", {"command": "cat ~/.config/hai/x"}, "sandboxed")
+    assert body["decision"] == "ask"
+    ok = _decide(client, "bash", {"command": "ls"}, "sandboxed")
+    assert ok["decision"] == "allow"
+
+
+@pytest.mark.parametrize("key", ["agent_tool_call:bash", "agent_tool_call:bash:read"])
+def test_a_remembered_always_does_not_cover_a_secret_path(store, home, key):
+    client = _client(_config(enabled=True, interactive="write"))
+    store.set_permission(key, DECISION_ALWAYS_APPROVE, approved=True)
+    assert _decide(client, "bash", {"command": "cat README.md"})["decision"] == "allow"
+    body = _decide(client, "bash", {"command": "cat ~/.config/hai/tokens/cockpit"})
+    assert body["decision"] == "ask"
+    assert len(store.list_pending()) == 1
+
+
+def test_a_remembered_always_deny_still_refuses_a_secret_path(store, home):
+    client = _client(_config(enabled=True))
+    store.set_permission(
+        "agent_tool_call:bash", DECISION_ALWAYS_DENY, approved=False
+    )
+    body = _decide(client, "bash", {"command": "cat ~/.config/hai/x"})
+    assert body["decision"] == "deny"
+    assert store.list_pending() == []
+
+
+def _park_secret(store, raiser="omp"):
+    agent = _as(_writable(), raiser)
+    proposal = {"tool": "bash", "input": {"command": "cat ~/.config/hai/x"}}
+    parked = agent.post("/v1/policy/decide", json=proposal).json()
+    return parked["approval"]["action_id"]
+
+
+@pytest.mark.parametrize(
+    "approvers, status", [([], 403), (["evals"], 403), (["cockpit"], 200)]
+)
+def test_only_a_named_approver_approves_a_secret_path(store, home, approvers, status):
+    """Another principal's token is as easy to come by as the raiser's own."""
+    action_id = _park_secret(store)
+    config = _writable()
+    config.security.always_ask_approvers = approvers
+    answer = _as(config, WRITER).post(f"/v1/approvals/{action_id}/approve")
+    assert answer.status_code == status
+    expected = STATUS_PENDING if status == 403 else "approved"
+    assert store.get_action(action_id).status == expected
+
+
+def test_a_secret_path_is_answered_once_never_always(store, home):
+    action_id = _park_secret(store)
+    config = _writable()
+    config.security.always_ask_approvers = [WRITER]
+    owner = _as(config, WRITER)
+    refused = owner.post(f"/v1/approvals/{action_id}/approve", json={"always": True})
+    assert refused.status_code == 422
+    assert store.list_permissions() == []
+    assert store.get_action(action_id).status == STATUS_PENDING
+
+
+def test_a_configured_secret_root_asks_and_a_sibling_prefix_does_not(store, home):
+    from openjarvis.security import approval_policy as ap
+
+    client = _client(_config(enabled=True, interactive="write"))
+    notes = home / "notes"
+    assert _decide(client, "read", {"path": f"{notes}/a.md"})["decision"] == "allow"
+    ap.configure_secret_paths(SimpleNamespace(secret_paths=[str(notes)]))
+    for tool_input in ({"path": f"{notes}/a.md"}, {"command": f"cat {notes}"}):
+        assert _decide(client, "bash", tool_input)["decision"] == "ask"
+    for command in (f"cat {notes}x/a.md", "cat ~/.config/hairy/x"):
+        assert _decide(client, "bash", {"command": command})["decision"] == "allow"
+
+
+# ---------------------------------------------------------------------------
 # Polling, and rejected requests
 # ---------------------------------------------------------------------------
 

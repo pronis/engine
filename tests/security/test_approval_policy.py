@@ -8,6 +8,7 @@ answers typed on the originating channel.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import threading
@@ -507,6 +508,97 @@ class TestThresholds:
 
 
 # ---------------------------------------------------------------------------
+# A call naming a secret path asks in every context
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    yield tmp_path
+    ap.configure_secret_paths(None)
+
+
+class TestNamesSecret:
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"command": "cat ~/.config/hai/tokens/cockpit"},
+            {"command": "tool --file=~/.config/hai/x"},
+            {"command": "echo hi 2>~/.config/hai/log"},
+            {"command": "echo hi >> ~/.config/hai/log"},
+            {"command": "cat < ~/.config/hai/x"},
+            {"command": "cat $HOME/.config/hai"},
+            {"command": 'cat "${HOME}/.config/hai/x"'},
+            {"command": "echo $(cat ~/.config/hai/x)"},
+            {"command": "cat ~/.config/foo/../hai/x"},
+            {"path": "{home}/.config/hai/tokens/cockpit"},
+            {"a": {"b": [1, {"c": "{home}/.config/hai/x"}]}},
+            {"edits": ["ok", ["~/.config/hai/x"]]},
+            "{'command': 'cat ~/.config/hai/x'}",
+            "{'a': [{'path': '$HOME/.config/hai/x'}]}",
+            "not a literal ~/.config/hai/x",
+        ],
+    )
+    def test_names(self, home, arguments) -> None:
+        text = repr(arguments).replace("{home}", str(home))
+        if not isinstance(arguments, str):
+            arguments = ast.literal_eval(text)
+        assert ap.names_secret(arguments) is True
+
+    @pytest.mark.parametrize(
+        "arguments",
+        [
+            {"command": "cat README.md"},
+            {"command": "cat ~/.config/hairy/x"},
+            {"command": "cat ~/.config/hai-other"},
+            {"command": "cat ~/.config"},
+            {"command": "ls /etc"},
+            {"n": 3, "flag": None},
+            "{'command': 'ls'}",
+            "",
+            None,
+        ],
+    )
+    def test_does_not_name(self, home, arguments) -> None:
+        assert ap.names_secret(arguments) is False
+
+    def test_roots_are_a_parameter_and_configurable(self, home) -> None:
+        notes = home / "notes"
+        assert ap.names_secret({"p": f"{notes}/a.md"}) is False
+        assert ap.names_secret({"p": f"{notes}/a.md"}, [str(notes)]) is True
+        ap.configure_secret_paths(SecurityConfig(secret_paths=[str(notes)]))
+        assert ap.names_secret({"p": f"{notes}/a.md"}) is True
+        assert ap.names_secret({"p": f"{notes}x/a.md"}) is False
+        assert ap.names_secret({"p": "~/.config/hai"}) is True
+        ap.configure_secret_paths(None)
+        assert ap.names_secret({"p": f"{notes}/a.md"}) is False
+
+    def test_spawn_session_always_asks(self) -> None:
+        assert ap.always_asks("spawn_session", ap.READ) is True
+
+
+class TestSecretGate:
+    def test_asks_below_every_bar_and_ignores_a_remembered_rule(
+        self, store, home
+    ) -> None:
+        store.set_permission(
+            "tool_call:shell_exec", DECISION_ALWAYS_APPROVE, approved=True
+        )
+        gate = _gate(store, ap.INTERACTIVE, interactive="destructive")
+        assert gate.confirm(_shell_prompt("cat README.md")) is True
+        assert gate.confirm(_shell_prompt("cat ~/.config/hai/tokens/cockpit")) is False
+        (action,) = _all_actions(store)
+        assert action.payload["secret"] is True
+        assert action.payload["class"] == ap.READ
+
+    def test_asks_sandboxed_too(self, store, home) -> None:
+        gate = _gate(store, ap.SANDBOXED, sandboxed="destructive")
+        assert gate.confirm(_shell_prompt("cat README.md")) is True
+        assert gate.confirm(_shell_prompt("cat ~/.config/hai/x")) is False
+
+
+# ---------------------------------------------------------------------------
 # (4) One broker
 # ---------------------------------------------------------------------------
 
@@ -569,14 +661,14 @@ class TestParseAnswer:
 
 
 class TestAnswerFromChannel:
-    def _park(self, store, channel="fake", sender="alice"):
+    def _park(self, store, channel="fake", sender="alice", command="touch x"):
         gate = _gate(store, autonomous="none")
 
         def _lane() -> None:
             # The origin is thread-local: set on the lane's own thread, as the
             # bridge and the ChannelAgent do around the agent run.
             with ap.channel_origin(channel, sender):
-                gate.confirm(_shell_prompt("touch x"))
+                gate.confirm(_shell_prompt(command))
 
         t = threading.Thread(target=_lane)
         t.start()
@@ -608,6 +700,15 @@ class TestAnswerFromChannel:
         assert store.get_permission(action.permission_key).decision == (
             DECISION_ALWAYS_APPROVE
         )
+
+    def test_always_on_a_secret_path_approves_once(self, store, home) -> None:
+        action, t = self._park(store, command="cat ~/.config/hai/x")
+        assert ap.answer_from_channel(
+            store, channel="fake", sender="alice", text="always"
+        ) == "Approved shell_exec."
+        t.join()
+        assert store.get_action(action.id).status == STATUS_APPROVED
+        assert store.get_permission(action.permission_key) is None
 
     def test_other_channel_or_sender_is_not_an_answer(self, store) -> None:
         action, t = self._park(store)

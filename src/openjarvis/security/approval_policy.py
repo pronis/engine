@@ -12,6 +12,9 @@ gated call unchanged. On:
   highest class approved without asking; ``install`` always asks, whatever
   the bar, and a remembered "always allow" does not cover it either; so does
   every tool in :data:`ALWAYS_ASK`, whatever its class;
+- a call whose input names a path under a secret root (``~/.config/hai`` and
+  ``security.secret_paths``) asks in every context, ``sandboxed`` included, and
+  no remembered "always allow" answers it either (:func:`names_secret`);
 - a typed yes / always / no on the channel a request came from answers it.
 
 One broker: every decision is a row in the ApprovalStore. There is no
@@ -23,11 +26,12 @@ MCP-side auto-approve in this tree — an MCP ``destructiveHint`` only sets
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shlex
 import threading
 from contextlib import contextmanager
-from typing import Any, Dict, FrozenSet, Iterator, Optional
+from typing import Any, Dict, FrozenSet, Iterable, Iterator, Optional
 
 READ = "read"
 WRITE = "write"
@@ -58,7 +62,12 @@ TOOL_CLASSES: Dict[str, str] = {
 #: Tools that park for the owner on every call, in every context: neither a bar
 #: nor a remembered "always allow" answers them, and with confirmation off they
 #: are denied. A constant, not a setting: loosening it is a code change.
-ALWAYS_ASK: FrozenSet[str] = frozenset({"research_private"})
+ALWAYS_ASK: FrozenSet[str] = frozenset({"research_private", "spawn_session"})
+
+#: Always a secret root: it holds the owner's cockpit token, and whoever holds
+#: that approves their own cards. ``security.secret_paths`` adds to it.
+SECRET_ROOT = "~/.config/hai"
+_configured_secret_paths: tuple[str, ...] = ()
 
 _READ_CMDS = frozenset(
     """ls cat head tail less more grep egrep fgrep rg ag fd pwd echo printf wc
@@ -382,6 +391,81 @@ def classify_tool_call(tool: str, arguments: Any) -> str:
     return classify_command(command) if isinstance(command, str) else WRITE
 
 
+def configure_secret_paths(security: Any) -> None:
+    """Read ``security.secret_paths``; called once per process from ``load_config``.
+
+    ``None`` (or anything without a real list) clears it, the upstream state.
+    """
+    global _configured_secret_paths
+    paths = getattr(security, "secret_paths", None)
+    _configured_secret_paths = (
+        tuple(p for p in paths if isinstance(p, str) and p.strip())
+        if isinstance(paths, (list, tuple))
+        else ()
+    )
+
+
+def secret_roots() -> tuple[str, ...]:
+    return (SECRET_ROOT, *_configured_secret_paths)
+
+
+def _expand(path: str) -> str:
+    home = os.path.expanduser("~")
+    for var in ("${HOME}", "$HOME"):
+        path = path.replace(var, home)
+    return os.path.normpath(os.path.expanduser(path))
+
+
+# A word is also read as the pieces a shell would split it into around a
+# redirect, an ``=``, a quote, a subshell or a list separator.
+_PATH_BREAKS = re.compile(r"[<>|;&()`'\",{}\[\]=:]+")
+
+
+def _words(text: str) -> Iterator[str]:
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        words = text.split()
+    for word in words:
+        yield word
+        yield from (part for part in _PATH_BREAKS.split(word) if part)
+
+
+def names_secret(arguments: Any, roots: Optional[Iterable[str]] = None) -> bool:
+    """True when any string in *arguments* names a path under a secret root.
+
+    Pure: it never touches the filesystem, so a path is matched by its spelling
+    (``~``, ``$HOME`` and ``..`` resolved) and a glob or a relative path from a
+    changed directory is not seen. *roots* defaults to :func:`secret_roots`.
+    """
+    resolved = [_expand(r) for r in (secret_roots() if roots is None else roots) if r]
+    if not resolved:
+        return False
+
+    def under(word: str) -> bool:
+        path = _expand(word)
+        return any(path == r or path.startswith(r.rstrip("/") + "/") for r in resolved)
+
+    def walk(value: Any) -> bool:
+        if isinstance(value, dict):
+            return any(walk(v) for v in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(walk(v) for v in value)
+        if not isinstance(value, str):
+            return False
+        # The gate hands arguments over as the repr of a dict.
+        if value.lstrip()[:1] in ("{", "["):
+            try:
+                parsed = ast.literal_eval(value)
+            except (ValueError, SyntaxError):
+                parsed = None
+            if isinstance(parsed, (dict, list, tuple)):
+                return walk(parsed)
+        return any(under(word) for word in _words(value))
+
+    return walk(arguments)
+
+
 def always_asks(tool: str, cls: Optional[str]) -> bool:
     """True when neither a bar nor a remembered rule may answer this call."""
     return cls == INSTALL or tool in ALWAYS_ASK
@@ -485,6 +569,10 @@ def answer_from_channel(
         if decision == DENY:
             store.update_status(action.id, STATUS_DENIED)
             return f"Denied {tool}."
+        # A secret-path call is answered once: its rule would allow every
+        # other call of its kind, and never this one.
+        if decision == ALWAYS and payload.get("secret"):
+            decision = APPROVE
         if decision == ALWAYS:
             store.set_permission(
                 action.permission_key, DECISION_ALWAYS_APPROVE, approved=True
@@ -522,9 +610,12 @@ __all__ = [
     "channel_origin",
     "classify_command",
     "classify_tool_call",
+    "configure_secret_paths",
     "current_origin",
     "is_policy_on",
+    "names_secret",
     "parse_answer",
     "rank",
+    "secret_roots",
     "threshold",
 ]

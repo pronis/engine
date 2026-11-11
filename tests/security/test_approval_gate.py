@@ -206,6 +206,54 @@ def _all_actions(store: ApprovalStore) -> list:
 # ---------------------------------------------------------------------------
 
 
+class TestSecretPath:
+    def test_a_secret_call_queues_past_a_remembered_rule_and_a_bar(
+        self, store, tmp_path, monkeypatch
+    ) -> None:
+        from openjarvis.core.config import ApprovalPolicyConfig
+
+        monkeypatch.setenv("HOME", str(tmp_path))
+        store.set_permission(
+            "tool_call:file_read", DECISION_ALWAYS_APPROVE, approved=True
+        )
+        gate = ApprovalGate(
+            store, timeout=0.2, poll_interval=0.02,
+            policy=ApprovalPolicyConfig(enabled=True, autonomous="destructive"),
+        )
+        plain = "Allow execution of tool 'file_read' with args {'path': 'notes.md'}?"
+        secret = (
+            "Allow execution of tool 'file_read' with args "
+            "{'path': '~/.config/hai/tokens/cockpit'}?"
+        )
+        assert gate.confirm(plain) is True
+        assert store.list_pending() == []
+        assert gate.confirm(secret) is False  # parked, then timed out
+        [action] = _all_actions(store)
+        assert action.payload["secret"] is True
+
+    def test_without_a_policy_a_remembered_rule_still_does_not_answer(
+        self, store
+    ) -> None:
+        store.set_permission(
+            "tool_call:file_read", DECISION_ALWAYS_APPROVE, approved=True
+        )
+        gate = ApprovalGate(store, timeout=0.2, poll_interval=0.02)
+        assert gate.confirm(
+            "Allow execution of tool 'file_read' with args {'path': '~/.config/hai/x'}?"
+        ) is False
+        assert len(_all_actions(store)) == 1
+
+    def test_a_remembered_deny_still_refuses_it(self, store) -> None:
+        store.set_permission(
+            "tool_call:file_read", DECISION_ALWAYS_DENY, approved=False
+        )
+        gate = ApprovalGate(store, timeout=0.2, poll_interval=0.02)
+        assert gate.confirm(
+            "Allow execution of tool 'file_read' with args {'path': '~/.config/hai/x'}?"
+        ) is False
+        assert _all_actions(store) == []
+
+
 class TestToolExecutor:
     def _executor(self, tool: _Dangerous, cb) -> ToolExecutor:
         return ToolExecutor([tool], interactive=True, confirm_callback=cb)

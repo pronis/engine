@@ -24,6 +24,7 @@ from openjarvis.security.approval_policy import (
     classify_tool_call,
     current_origin,
     is_policy_on,
+    names_secret,
 )
 from openjarvis.tools.approval_store import (
     DECISION_ALWAYS_APPROVE,
@@ -150,6 +151,12 @@ class ApprovalGate:
             # confirmation of the same call.
             payload["taint"] = labels
 
+        # A call naming a secret path asks whatever the bar; of what was
+        # remembered, only a deny answers it.
+        secret = names_secret(arguments)
+        if secret:
+            payload["secret"] = True
+
         cls = None
         if self._policy is not None:
             cls = classify_tool_call(tool, arguments)
@@ -160,14 +167,19 @@ class ApprovalGate:
         # remembered rule covers it.
         # Neither the bar nor a remembered rule answers a taint ask put to the
         # chat: it exists because outside content drove the call.
+        # A secret call still takes a remembered "always deny": refusing never
+        # loosens it.
         if not (always_asks(tool, cls) or uncovered_taint_ask):
             rule = store.get_permission(permission_key)
-            if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
-                return True
             if rule is not None and rule.decision == DECISION_ALWAYS_DENY:
                 return False
-            if cls is not None and auto_approved(self._policy, self._context, cls):
-                return True
+            if not secret:
+                if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
+                    return True
+                if cls is not None and auto_approved(
+                    self._policy, self._context, cls
+                ):
+                    return True
 
         action = store.queue_action(
             action_type=ACTION_TYPE,
