@@ -73,11 +73,39 @@ const BY_CODE: Record<string, Text> = {
     en: 'This account is not on the owner’s guest list.',
     fr: 'Ce compte n’est pas sur la liste des invités de l’hôte.',
   },
+  box_locked: {
+    en: 'The model box is starting up or locked. Try again in a minute.',
+    fr: 'Le boîtier du modèle démarre ou est verrouillé. Réessayez dans une minute.',
+  },
+  box_busy: {
+    en: 'The model is busy with another request. Try again in a minute.',
+    fr: 'Le modèle traite une autre demande. Réessayez dans une minute.',
+  },
+  box_unreachable: TRY_AGAIN,
+  unreachable: TRY_AGAIN,
+  box_load_timeout: {
+    en: 'The model took too long to load. Try again in a minute.',
+    fr: 'Le modèle a mis trop de temps à se charger. Réessayez dans une minute.',
+  },
+  gpu_timeout: {
+    en: 'The model took too long to answer. Try again with a shorter message.',
+    fr: 'Le modèle a mis trop de temps à répondre. Réessayez avec un message plus court.',
+  },
+  too_large: {
+    en: 'This conversation is too long for the model. Start a new chat or send less text.',
+    fr: 'Cette conversation est trop longue pour le modèle. Commencez une nouvelle conversation ou envoyez moins de texte.',
+  },
+  budget_exhausted: {
+    en: 'The owner’s budget for this model is used up. Try again later.',
+    fr: 'Le budget de l’hôte pour ce modèle est épuisé. Réessayez plus tard.',
+  },
   sharing_off: {
     en: 'The owner is not sharing the assistant right now. Try again later.',
     fr: 'L’hôte ne partage pas l’assistant pour le moment. Réessayez plus tard.',
   },
 };
+BY_CODE.box_key = BY_CODE.model_not_shared;
+
 const BY_STATUS: Record<number, Text> = {
   401: BY_CODE.unauthenticated,
   403: BY_CODE.not_a_guest,

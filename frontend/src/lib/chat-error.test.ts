@@ -15,6 +15,17 @@ describe('describeChatError', () => {
     ['503 owner_priority (type only)', chatErrorFromBody(503, { error: { message: 'the owner needs the model now; retry shortly', type: 'owner_priority' } }), /owner is using the model/],
     ['503 queue_timeout', door(503, 'queue_timeout'), /busy too long/],
     ['mid-stream frame', chatErrorFromBody(0, { error: { message: 'm', type: 'owner_priority' } }), /owner is using/],
+    ['402 budget_exhausted', door(402, 'budget_exhausted'), /budget/],
+    ['503 box_locked', door(503, 'box_locked'), /starting up or locked/],
+    ['502 box_unreachable', door(502, 'box_unreachable'), /not reachable/],
+    ['503 box_busy', door(503, 'box_busy'), /busy with another request/],
+    ['503 box_key', door(503, 'box_key'), /model is not available/],
+    ['413 too_large', door(413, 'too_large'), /too long for the model/],
+    ['504 gpu_timeout', door(504, 'gpu_timeout'), /too long to answer/],
+    ['504 box_load_timeout', door(504, 'box_load_timeout'), /too long to load/],
+    // the engine relays a door refusal as {error: {code, status, message}} before its own text
+    ['engine frame, owner_busy', chatErrorFromBody(503, { error: { code: 'owner_busy', status: 503, message: 'Sorry, an error occurred: …' } }), /owner is using/],
+    ['engine frame, unreachable', chatErrorFromBody(0, { error: { code: 'unreachable', status: null, message: 'm' } }), /not reachable/],
     ['no code, 401', new ChatError(401, '', ''), /signed out/],
     ['no code, 500', new ChatError(500, '', ''), /error 500/],
   ];
