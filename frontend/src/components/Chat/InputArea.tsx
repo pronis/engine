@@ -516,8 +516,8 @@ export function InputArea() {
         } else {
           try {
             const data = JSON.parse(sseEvent.data);
-            // the door ends a queued or pre-empted chat with an error frame, not a status
-            if (data.error) throw chatErrorFromBody(0, data);
+            // the door (or the engine, relaying its refusal) ends a chat with an error frame
+            if (data.error) throw chatErrorFromBody(Number(data.error.status) || 0, data);
             const delta = data.choices?.[0]?.delta;
             if (data.usage) usage = data.usage;
             if (data.complexity) complexity = data.complexity;
