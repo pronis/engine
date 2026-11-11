@@ -38,6 +38,8 @@ export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
 export TAURI_APP_PATH=src-tauri-android
 cd "$root/frontend"
 [ -d node_modules ] || npm ci
+# Packaging over a previous APK left it 251 MB for 137 MB of entries (1.0.13, 1.0.17); a fresh one is 129 MB.
+rm -f "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk
 args=(--apk --target aarch64 --debug --config "{\"version\":\"$version\"}")
 npx tauri android build "${args[@]}"
 ls -l "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk
