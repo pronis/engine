@@ -765,6 +765,15 @@ async def _telemetry_model_name(
     return {"model_name": name} if isinstance(name, str) and name else {}
 
 
+def _display_name(engine: Any, model: str) -> str | None:
+    """The backend's display name for *model*; a naming failure never breaks a list."""
+    try:
+        name = engine.model_name(model)
+    except Exception:
+        return None
+    return name if isinstance(name, str) and name else None
+
+
 def _uses_direct_cloud_router(engine: Any, model: str) -> bool:
     """Whether *model* should bypass the configured engine for direct cloud."""
     from openjarvis.server.cloud_router import is_cloud_model
@@ -1554,6 +1563,7 @@ async def list_models(request: Request) -> ModelListResponse:
                     if _engine_key_for_model(engine, mid) == "litellm"
                     else "openjarvis"
                 ),
+                name=_display_name(engine, mid),
             )
             for mid in model_ids
         ],

@@ -900,7 +900,7 @@ function LaunchWizard({
               >
                 {models.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.id}{m.id === recommendedModel ? ' (recommended)' : ''}
+                    {m.name || m.id}{m.id === recommendedModel ? ' (recommended)' : ''}
                   </option>
                 ))}
               </select>

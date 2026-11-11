@@ -124,7 +124,7 @@ export function CommandPalette() {
 
   const filtered = tab === 'installed'
     ? (query
-        ? models.filter((m) => m.id.toLowerCase().includes(query.toLowerCase()))
+        ? models.filter((m) => `${m.id} ${m.name ?? ''}`.toLowerCase().includes(query.toLowerCase()))
         : models)
     : tab === 'catalogue'
     ? CATALOGUE_MODELS.filter((m) =>
@@ -386,7 +386,7 @@ export function CommandPalette() {
                       )}
                       <div className="flex-1 min-w-0">
                         <div className="text-sm truncate" style={{ color: isActive ? 'var(--color-accent)' : 'var(--color-text)', fontWeight: isActive ? 500 : 400 }}>
-                          {model.id}
+                          {model.name || model.id}
                         </div>
                       </div>
                       {isActive && (

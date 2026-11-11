@@ -25,6 +25,7 @@ import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
 import {
   engineFromCompletionChunk,
+  modelDisplayName,
   modelNameFromCompletionChunk,
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
@@ -618,7 +619,8 @@ export function InputArea() {
       const telemetry: MessageTelemetry = {
         engine: engineLabel,
         model_id: selectedModel,
-        model_name: modelName,
+        // Deep Research streams carry no model: use the picker's name for it.
+        model_name: modelName ?? modelDisplayName(appState.models, selectedModel),
         total_ms: totalMs,
         ttft_ms: ttftMs,
         tokens_per_sec: usage?.completion_tokens

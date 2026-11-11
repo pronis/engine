@@ -1709,6 +1709,24 @@ class TestModelsEndpoint:
         data = resp.json()
         assert len(data["data"]) == 3
 
+    def test_the_backend_display_name_rides_along(self):
+        engine = _make_engine(models=["local", "plain"])
+        engine.model_name.side_effect = lambda m: (
+            "Qwen3.6-35B-A3B" if m == "local" else None
+        )
+        app = create_app(engine, "local", config=_test_config())
+        rows = {m["id"]: m for m in TestClient(app).get("/v1/models").json()["data"]}
+        assert rows["local"]["name"] == "Qwen3.6-35B-A3B"
+        assert rows["plain"]["name"] is None
+
+    def test_a_naming_failure_never_breaks_the_list(self):
+        engine = _make_engine(models=["local"])
+        engine.model_name.side_effect = RuntimeError("box asleep")
+        app = create_app(engine, "local", config=_test_config())
+        resp = TestClient(app).get("/v1/models")
+        assert resp.status_code == 200
+        assert resp.json()["data"][0]["name"] is None
+
     def test_the_served_model_is_listed_first(self):
         # The chat picker defaults to the first model; a guest app whose engine
         # serves the second model the door lists still opened on the first.

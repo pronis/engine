@@ -49,6 +49,23 @@ def test_name_is_read_from_the_list_and_listed_once():
 
 
 @respx.mock
+def test_a_model_missing_from_the_list_is_listed_again():
+    # The box changed model since the first listing: the new id must be found.
+    first = {"data": [{"id": "old", "hai_own": {"name": "Old-Model"}}]}
+    second = {"data": [{"id": "local", "hai_own": {"name": NAME}}]}
+    listing = respx.get(MODELS).mock(
+        side_effect=[httpx.Response(200, json=first), httpx.Response(200, json=second)]
+    )
+    engine = LemonadeEngine(host="http://testhost:13305")
+    try:
+        assert engine.model_name("old") == "Old-Model"
+        assert engine.model_name("local") == NAME
+        assert listing.call_count == 2
+    finally:
+        engine.close()
+
+
+@respx.mock
 def test_name_passes_through_the_wrappers():
     respx.get(MODELS).mock(return_value=httpx.Response(200, json=ROWS))
     inner = LemonadeEngine(host="http://testhost:13305")

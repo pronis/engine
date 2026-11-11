@@ -114,6 +114,8 @@ class ModelObject(BaseModel):
     object: str = "model"
     created: int = Field(default_factory=lambda: int(time.time()))
     owned_by: str = "openjarvis"
+    # The backend's display name for the id (``local`` -> the model behind it).
+    name: str | None = None
 
 
 class ModelListResponse(BaseModel):
