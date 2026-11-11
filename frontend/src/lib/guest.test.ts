@@ -32,6 +32,7 @@ import {
   emptyChatCardsShown,
   emptyChatHint,
   agentStreamWanted,
+  toasterPlacement,
 } from './guest';
 import { SOURCES } from './sources';
 import { reduceNotifications } from './notifications';
@@ -208,5 +209,12 @@ describe('narrow screens and the phone build', () => {
     expect(emptyChatHint(false)).toContain('locally');
     expect(agentStreamWanted(true)).toBe(false);
     expect(agentStreamWanted(false)).toBe(true);
+  });
+});
+
+describe('toasterPlacement', () => {
+  it('puts the phone toasts under the 48 px top bar, the desktop ones bottom right', () => {
+    expect(toasterPlacement(true)).toEqual({ position: 'top-center', offset: { top: 56 }, mobileOffset: { top: 56 } });
+    expect(toasterPlacement(false)).toEqual({ position: 'bottom-right' });
   });
 });
