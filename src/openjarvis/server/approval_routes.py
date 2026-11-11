@@ -45,6 +45,7 @@ from openjarvis.security.approval_policy import (
     WRITE,
     auto_approved,
     classify_tool_call,
+    names_secret,
     threshold,
 )
 from openjarvis.tools.approval_store import (
@@ -129,6 +130,13 @@ async def approve_action(
         raise HTTPException(
             status_code=422,
             detail="a relayed prompt is answered once; its agent keeps its own rules",
+        )
+    if always and action.payload.get("secret"):
+        # Its rule would be the plain one for the tool and class, so it would
+        # allow every other call of that kind, and never this one.
+        raise HTTPException(
+            status_code=422,
+            detail="a call naming a secret path is answered once",
         )
     if always and action.action_type == POLICY_ACTION_TYPE:
         _require_writer(request)
@@ -230,13 +238,17 @@ def _refuse_own_row(request: Request, action: PendingAction) -> None:
 
 
 def _require_always_ask_approver(request: Request, action: PendingAction) -> None:
-    """An always-ask call is approved only by a principal the owner named.
+    """An always-ask call, or one naming a secret path, is approved only by a
+    principal the owner named.
 
     Its row records no raiser, so ``_refuse_own_row`` cannot stop the chat that
     parked it, nor any other token holder, from approving it; a denial needs no
     such check. ``security.always_ask_approvers``: empty is nobody.
     """
-    if action.action_type != TOOL_CALL or action.payload.get("tool") not in ALWAYS_ASK:
+    always_ask = (
+        action.action_type == TOOL_CALL and action.payload.get("tool") in ALWAYS_ASK
+    )
+    if not (always_ask or action.payload.get("secret")):
         return
     config = getattr(request.app.state, "config", None)
     security = getattr(config, "security", None)
@@ -409,7 +421,10 @@ async def decide_tool_call(
 
     cls = classify_proposal(tool, tool_input or {})
     policy = getattr(request.app.state.config.security, "approval_policy", None)
-    if auto_approved(policy, context, cls):
+    # A call naming a secret path asks in every context: no bar and no
+    # remembered "always" allows it; a remembered deny still refuses it.
+    secret = names_secret(tool_input)
+    if not secret and auto_approved(policy, context, cls):
         return {"decision": "allow", "class": cls}
 
     # Coarse then fine, as the ACP bridge checks them: an "always" answered on
@@ -422,7 +437,7 @@ async def decide_tool_call(
         rule = store.get_permission(key)
         if rule is None:
             continue
-        if rule.decision == DECISION_ALWAYS_APPROVE:
+        if rule.decision == DECISION_ALWAYS_APPROVE and not secret:
             return {"decision": "allow", "class": cls}
         if rule.decision == DECISION_ALWAYS_DENY:
             return {
@@ -431,7 +446,11 @@ async def decide_tool_call(
                 "reason": f"a remembered rule denies {key}",
             }
 
-    reason = f"{cls} is above the {context} bar"
+    reason = (
+        "the input names a secret path, which asks in every context"
+        if secret
+        else f"{cls} is above the {context} bar"
+    )
     action = store.queue_action(
         action_type=POLICY_ACTION_TYPE,
         description=f"{agent or 'an external agent'} asks to run {tool}",
@@ -441,6 +460,7 @@ async def decide_tool_call(
             "arguments": tool_input,
             "class": cls,
             "context": context,
+            **({"secret": True} if secret else {}),
             **({"principal": caller} if caller else {}),
             **_terminal_of(body),
         },

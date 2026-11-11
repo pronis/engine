@@ -446,7 +446,7 @@ class TestAlwaysAskTools:
         from openjarvis.tools.approval_store import DECISION_ALWAYS_APPROVE
 
         assert ALWAYS_ASK and CONTEXTS and CLASSES
-        for tool in sorted(ALWAYS_ASK):
+        for done, tool in enumerate(sorted(ALWAYS_ASK), start=1):
             store.set_permission(
                 f"tool_call:{tool}", DECISION_ALWAYS_APPROVE, approved=True
             )
@@ -461,7 +461,9 @@ class TestAlwaysAskTools:
                             bar,
                             policy,
                         )
-            assert len(_queued_tools(store)) == len(CONTEXTS) * len(CLASSES) * 2
+            assert len(_queued_tools(store)) == (
+                done * len(CONTEXTS) * len(CLASSES) * 2
+            )
 
     def test_a_human_yes_still_runs_it(self, store) -> None:
         _approver(store)

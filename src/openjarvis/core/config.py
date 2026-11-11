@@ -1641,6 +1641,10 @@ class SecurityConfig:
     # asked included. Only a principal named here may approve one; anyone may
     # deny. Empty = nobody, so the tool never runs.
     always_ask_approvers: list[str] = field(default_factory=list)
+    # Paths whose mention in a tool call's input asks the owner in every
+    # context, on top of ~/.config/hai, which is always one: no bar and no
+    # remembered "always allow" answers it. Empty = only ~/.config/hai.
+    secret_paths: list[str] = field(default_factory=list)
     # POST /v1/memory/wrap/{prepare,save,cancel} land an anneal wrap through the
     # anneal server this process already holds — the one way a scheduled job
     # closes a session on that store without opening it a second time, which
@@ -2387,6 +2391,10 @@ def load_config(path: Optional[Path] = None) -> JarvisConfig:
 
     configure_detector(cfg.security)
 
+    from openjarvis.security.approval_policy import configure_secret_paths
+
+    configure_secret_paths(cfg.security)
+
     return cfg
 
 
@@ -2655,6 +2663,7 @@ secret_scanner = true
 pii_scanner = true
 enforce_tool_confirmation = true
 ssrf_protection = true
+# secret_paths = ["~/notes"]   # also ask for any call naming a path under these
 # rate_limit_enabled = false
 # rate_limit_rpm = 60
 # rate_limit_burst = 10
