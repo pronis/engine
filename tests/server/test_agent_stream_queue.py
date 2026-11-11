@@ -139,3 +139,92 @@ def test_agent_stream_sends_the_whole_answer_when_no_token_streamed():
 
 def test_agent_stream_sends_the_tail_the_tokens_did_not_cover():
     assert _contents(_TokenAgent(["Hello"], "Hello there")) == ["Hello", " there"]
+
+
+class _DrawingAgent:
+    """Agent whose tool runs on a pool thread with the request's context, as the
+    orchestrator runs it, while another request's tool publishes on the same bus."""
+
+    _model = "configured-model"
+
+    def __init__(self, bus):
+        self.bus = bus
+
+    def run(self, input_text, context=None):  # noqa: ARG002
+        import contextvars
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+
+        from openjarvis.core.events import EventType
+
+        def tool():
+            self.bus.publish(
+                EventType.TOOL_CALL_START,
+                {"tool": "image_generate", "arguments": {"prompt": "a cat"}},
+            )
+            self.bus.publish(
+                EventType.TOOL_CALL_END,
+                {
+                    "tool": "image_generate",
+                    "success": True,
+                    "result": "shown",
+                    "metadata": {"image": "a" * 32 + ".png"},
+                },
+            )
+
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(contextvars.copy_context().run, tool).result()
+        other = threading.Thread(
+            target=self.bus.publish,
+            args=(EventType.TOOL_CALL_END, {"tool": "shell_exec", "success": True}),
+        )
+        other.start()
+        other.join()
+        return AgentResult(content="Here it is.", tool_results=[], metadata={})
+
+
+def test_agent_stream_sends_this_turns_tool_events():
+    from openjarvis.core.events import EventBus
+
+    bus = EventBus()
+    request = ChatCompletionRequest(
+        model="m", messages=[{"role": "user", "content": "draw"}], stream=True
+    )
+
+    async def collect() -> list[str]:
+        response = await _handle_agent_stream(
+            _DrawingAgent(bus),
+            "m",
+            request,
+            None,
+            bus=bus,
+            app_config=SimpleNamespace(server=SimpleNamespace(stream_events=False)),
+        )
+        return [f async for f in response.body_iterator]
+
+    frames = asyncio.run(collect())
+    events = [
+        (f.split("\n", 1)[0][len("event: ") :], json.loads(f.split("data: ", 1)[1]))
+        for f in frames
+        if f.startswith("event: tool_call")
+    ]
+    # The app shows the picture from the end event's name; another request's tool
+    # on the same bus never reaches this chat.
+    assert events == [
+        (
+            "tool_call_start",
+            {"tool": "image_generate", "arguments": '{"prompt": "a cat"}'},
+        ),
+        (
+            "tool_call_end",
+            {
+                "tool": "image_generate",
+                "success": True,
+                "result": "shown",
+                "metadata": {"image": "a" * 32 + ".png"},
+            },
+        ),
+    ]
+    answer = next(i for i, f in enumerate(frames) if "Here it is." in f)
+    end = next(i for i, f in enumerate(frames) if f.startswith("event: tool_call_end"))
+    assert end < answer

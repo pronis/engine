@@ -1101,6 +1101,38 @@ async def _handle_agent_stream(
                 bus=bus,
             )
 
+        # The turn's tool calls go to the client as the named events the app reads
+        # (a made picture's name rides tool_call_end). The bus is shared by every
+        # request; only this turn's threads carry `answered` in their context.
+        from openjarvis.core.events import EventType
+
+        def _tool_event(name: str):
+            def _cb(event) -> None:
+                if answered_model.get() is answered:
+                    loop.call_soon_threadsafe(
+                        positions.put_nowait, (name, dict(event.data))
+                    )
+
+            return _cb
+
+        tool_events = [
+            (EventType.TOOL_CALL_START, _tool_event("tool_call_start")),
+            (EventType.TOOL_CALL_END, _tool_event("tool_call_end")),
+        ]
+        for event_type, cb in tool_events if bus is not None else []:
+            bus.subscribe(event_type, cb)
+
+        def _frame(kind: str, value) -> str:
+            if kind == "token":
+                streamed.append(value)
+                return _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
+            if kind == "status":
+                return _sse_event("status", {"message": queue_message(value)})
+            args = value.get("arguments")
+            if kind == "tool_call_start" and not isinstance(args, str):
+                value["arguments"] = json.dumps(args)
+            return _sse_event(kind, value)
+
         try:
             work = asyncio.ensure_future(asyncio.to_thread(_run_agent))
             while True:
@@ -1109,14 +1141,7 @@ async def _handle_agent_stream(
                 if not waiter.done():
                     waiter.cancel()
                     break
-                kind, value = waiter.result()
-                if kind == "token":
-                    streamed.append(value)
-                    yield _chunk_frame(
-                        chunk_id, model, DeltaMessage(content=value), None
-                    )
-                else:
-                    yield _sse_event("status", {"message": queue_message(value)})
+                yield _frame(*waiter.result())
             response = await work
         except Exception as exc:
             logging.getLogger("openjarvis.server").error(
@@ -1140,12 +1165,16 @@ async def _handle_agent_stream(
             yield "data: [DONE]\n\n"
             return
 
-        # Tokens still queued when the loop ended arrive before the final frames.
+        finally:
+            for event_type, cb in tool_events if bus is not None else []:
+                bus.unsubscribe(event_type, cb)
+
+        # Tokens and tool events still queued when the loop ended arrive before
+        # the final frames.
         while not positions.empty():
             kind, value = positions.get_nowait()
-            if kind == "token":
-                streamed.append(value)
-                yield _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
+            if kind != "status":
+                yield _frame(kind, value)
         content = _response_content(response)
         # Only what the client has not already seen: all of it when nothing streamed
         # (a reasoning model, a non-streaming engine), the tail when the answer
