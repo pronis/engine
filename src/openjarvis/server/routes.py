@@ -12,7 +12,7 @@ from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 
 from openjarvis.agents import turn_stop
 from openjarvis.core.paths import get_config_dir
@@ -1806,6 +1806,18 @@ async def server_info(request: Request):
         "agent": agent_id,
         "engine": getattr(request.app.state, "engine_name", ""),
     }
+
+
+@router.get("/v1/images/{name}")
+async def get_image(name: str):
+    """A picture ``image_generate`` saved in this engine's own folder; only the name
+    shape the tool writes is served, so no path from the URL reaches the disk."""
+    from openjarvis.tools.image_tool import IMAGE_NAME, images_dir
+
+    path = images_dir() / name
+    if not IMAGE_NAME.fullmatch(name) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Image not found")
+    return FileResponse(path, media_type="image/png")
 
 
 @router.get("/livez")

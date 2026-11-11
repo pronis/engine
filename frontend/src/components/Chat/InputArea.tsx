@@ -510,6 +510,7 @@ export function InputArea() {
               tc.status = data.success ? 'success' : 'error';
               tc.latency = data.latency;
               tc.result = data.result;
+              if (typeof data.metadata?.image === 'string') tc.image = data.metadata.image;
               // The same id as the start: the row grows from arguments to result.
               useAppStore.getState().pushActivity({ source: 'tool', call: { ...tc } });
             }

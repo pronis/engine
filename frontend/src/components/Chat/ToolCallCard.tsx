@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle } from 'lucide-react';
 import type { ToolCallInfo } from '../../types';
 import { serializeToolCallArguments } from '../../lib/tool-call';
+import { GeneratedImage } from './GeneratedImage';
 
 interface Props {
   toolCall: ToolCallInfo;
@@ -42,6 +43,7 @@ export function ToolCallCard({ toolCall }: Props) {
   const preview = previewArgs(argumentsText);
 
   return (
+    <>
     <div
       className="rounded-md text-xs overflow-hidden"
       style={{
@@ -160,6 +162,8 @@ export function ToolCallCard({ toolCall }: Props) {
         </div>
       )}
     </div>
+    {toolCall.image && <GeneratedImage name={toolCall.image} />}
+    </>
   );
 }
 

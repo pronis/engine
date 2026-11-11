@@ -1,150 +1,116 @@
-"""Tests for the image_generate tool."""
+"""Tests for image_generate: it talks to the door only and keeps the PNG on disk."""
 
 from __future__ import annotations
 
-import builtins
-import sys
-from unittest.mock import MagicMock
+import base64
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
-from openjarvis.tools.image_tool import ImageGenerateTool
+import pytest
+
+from openjarvis.tools.image_tool import IMAGE_NAME, ImageGenerateTool
+
+PNG = b"\x89PNG\r\n\x1a\nfake-image-data"
+
+
+class _Door(BaseHTTPRequestHandler):
+    seen: list[dict] = []
+    status = 200
+    reply: dict = {}
+
+    def do_POST(self):  # noqa: N802
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        type(self).seen.append({"path": self.path, "body": body})
+        data = json.dumps(type(self).reply).encode()
+        self.send_response(type(self).status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def door(tmp_path, monkeypatch):
+    """A fake door on loopback; the engine's home and speech api_base point at it."""
+    _Door.seen, _Door.status = [], 200
+    _Door.reply = {"created": 1, "data": [{"b64_json": base64.b64encode(PNG).decode()}]}
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Door)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
+    api_base = f"http://127.0.0.1:{server.server_port}/as/key/v1"
+    monkeypatch.setattr(
+        "openjarvis.core.config.load_config",
+        lambda *a, **k: SimpleNamespace(speech=SimpleNamespace(api_base=api_base)),
+    )
+    yield _Door
+    server.shutdown()
 
 
 class TestImageGenerateTool:
     def test_spec(self):
-        tool = ImageGenerateTool()
-        assert tool.spec.name == "image_generate"
-        assert tool.spec.category == "media"
-        assert "prompt" in tool.spec.parameters["properties"]
-        assert "prompt" in tool.spec.parameters["required"]
-        assert tool.spec.required_capabilities == ["network:fetch"]
-
-    def test_tool_id(self):
-        tool = ImageGenerateTool()
-        assert tool.tool_id == "image_generate"
+        spec = ImageGenerateTool().spec
+        assert spec.name == "image_generate"
+        assert spec.parameters["required"] == ["prompt"]
+        assert "512x512" in spec.parameters["properties"]["size"]["description"]
+        assert "provider" not in spec.parameters["properties"]
 
     def test_no_prompt(self):
-        tool = ImageGenerateTool()
-        result = tool.execute(prompt="")
+        result = ImageGenerateTool().execute(prompt="")
         assert result.success is False
         assert "No prompt" in result.content
 
-    def test_no_prompt_param(self):
-        tool = ImageGenerateTool()
-        result = tool.execute()
-        assert result.success is False
-        assert "No prompt" in result.content
-
-    def test_invalid_size(self):
-        tool = ImageGenerateTool()
-        result = tool.execute(prompt="a cat", size="999x999")
-        assert result.success is False
-        assert "Invalid size" in result.content
-
-    def test_unsupported_provider(self):
-        tool = ImageGenerateTool()
-        result = tool.execute(prompt="a cat", provider="midjourney")
-        assert result.success is False
-        assert "Unsupported provider" in result.content
-
-    def test_openai_not_installed(self, monkeypatch):
-        """Simulate openai package not being installed."""
-        monkeypatch.delitem(sys.modules, "openai", raising=False)
-        original_import = builtins.__import__
-
-        def _mock_import(name, *args, **kwargs):
-            if name == "openai":
-                raise ImportError("No module named 'openai'")
-            return original_import(name, *args, **kwargs)
-
-        monkeypatch.setattr(builtins, "__import__", _mock_import)
-
-        tool = ImageGenerateTool()
-        result = tool.execute(prompt="a cat")
-        assert result.success is False
-        assert "openai package not installed" in result.content
-
-    def test_no_api_key(self, monkeypatch):
-        monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-        mock_openai = MagicMock()
-        monkeypatch.setitem(sys.modules, "openai", mock_openai)
-
-        tool = ImageGenerateTool()
-        result = tool.execute(prompt="a cat")
-        assert result.success is False
-        assert "No API key" in result.content
-
-    def test_successful_generation(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-        mock_image_data = MagicMock()
-        mock_image_data.url = "https://example.com/image.png"
-
-        mock_response = MagicMock()
-        mock_response.data = [mock_image_data]
-
-        mock_client = MagicMock()
-        mock_client.images.generate.return_value = mock_response
-
-        mock_openai = MagicMock()
-        mock_openai.OpenAI.return_value = mock_client
-        monkeypatch.setitem(sys.modules, "openai", mock_openai)
-
-        tool = ImageGenerateTool()
-        result = tool.execute(prompt="a cat on a mat")
+    def test_success_saves_the_png_and_returns_short_text(self, door, tmp_path):
+        result = ImageGenerateTool().execute(prompt="a cat on a mat")
         assert result.success is True
-        assert result.content == "https://example.com/image.png"
-        assert result.metadata["url"] == "https://example.com/image.png"
-        assert result.metadata["size"] == "1024x1024"
-        assert result.metadata["provider"] == "openai"
+        assert result.content == "The image is generated and shown to the user."
+        name = result.metadata["image"]
+        assert IMAGE_NAME.fullmatch(name)
+        assert (tmp_path / "images" / name).read_bytes() == PNG
+        sent = door.seen[0]
+        assert sent["path"] == "/as/key/v1/images/generations"
+        assert sent["body"] == {
+            "prompt": "a cat on a mat",
+            "size": "512x512",
+            "n": 1,
+            "response_format": "b64_json",
+        }
 
-    def test_save_to_file(self, monkeypatch, tmp_path):
-        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-        mock_image_data = MagicMock()
-        mock_image_data.url = "https://example.com/image.png"
+    def test_size_passes_through(self, door):
+        ImageGenerateTool().execute(prompt="x", size="768x512")
+        assert door.seen[0]["body"]["size"] == "768x512"
 
-        mock_response = MagicMock()
-        mock_response.data = [mock_image_data]
+    def test_door_refusal_surfaces_its_message(self, door, tmp_path):
+        door.status = 403
+        door.reply = {
+            "error": {
+                "message": "the owner does not lend images",
+                "code": "images_not_shared",
+            }
+        }
+        result = ImageGenerateTool().execute(prompt="a cat")
+        assert result.success is False
+        assert result.content == "the owner does not lend images"
+        assert not (tmp_path / "images").exists()
 
-        mock_client = MagicMock()
-        mock_client.images.generate.return_value = mock_response
+    def test_answer_without_an_image_fails(self, door):
+        door.reply = {"data": []}
+        result = ImageGenerateTool().execute(prompt="a cat")
+        assert result.success is False
 
-        mock_openai = MagicMock()
-        mock_openai.OpenAI.return_value = mock_client
-        monkeypatch.setitem(sys.modules, "openai", mock_openai)
-
-        # Mock httpx for downloading
-        import httpx
-
-        mock_http_resp = MagicMock()
-        mock_http_resp.content = b"\x89PNG\r\n\x1a\nfake-image-data"
-        mock_http_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx, "get", MagicMock(return_value=mock_http_resp))
-
-        output_file = tmp_path / "output.png"
-        tool = ImageGenerateTool()
-        result = tool.execute(
-            prompt="a cat",
-            output_path=str(output_file),
+    def test_no_door_configured_never_reaches_a_cloud(self, monkeypatch):
+        monkeypatch.setattr(
+            "openjarvis.core.config.load_config",
+            lambda *a, **k: SimpleNamespace(speech=SimpleNamespace(api_base="")),
         )
-        assert result.success is True
-        assert output_file.exists()
-        assert output_file.read_bytes() == b"\x89PNG\r\n\x1a\nfake-image-data"
-
-    def test_api_error(self, monkeypatch):
-        monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-        mock_client = MagicMock()
-        mock_client.images.generate.side_effect = RuntimeError("Rate limit exceeded")
-
-        mock_openai = MagicMock()
-        mock_openai.OpenAI.return_value = mock_client
-        monkeypatch.setitem(sys.modules, "openai", mock_openai)
-
-        tool = ImageGenerateTool()
-        result = tool.execute(prompt="a cat")
+        result = ImageGenerateTool().execute(prompt="a cat")
         assert result.success is False
-        assert "Image generation error" in result.content
+        assert "api_base" in result.content
 
     def test_to_openai_function(self):
-        tool = ImageGenerateTool()
-        fn = tool.to_openai_function()
-        assert fn["type"] == "function"
+        fn = ImageGenerateTool().to_openai_function()
         assert fn["function"]["name"] == "image_generate"
