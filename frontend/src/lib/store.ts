@@ -133,6 +133,8 @@ interface Settings {
   speechEnabled: boolean;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
+  // Set once the mic-on default has been applied to a saved settings blob.
+  speechDefaultOn?: boolean;
   // Guest mode hides Agents, Cockpit and Get Started unless this is on.
   showAdvancedPages: boolean;
   // Anonymous reviews (guest builds): unanswered until the guest picks; only then may anything be sent.
@@ -150,7 +152,8 @@ function loadSettings(): Settings {
     temperature: 0.7,
     maxTokens: 4096,
     pasteLimitTokens: 6000,
-    speechEnabled: false,
+    speechEnabled: true,
+    speechDefaultOn: true,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     showAdvancedPages: false,
@@ -159,7 +162,11 @@ function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
-    return { ...defaults, ...JSON.parse(raw) };
+    const saved = JSON.parse(raw);
+    // Every save wrote the old `speechEnabled: false` default, so a saved false is not a choice:
+    // the mic turns on once, and a later switch-off sticks.
+    if (!saved.speechDefaultOn) Object.assign(saved, { speechEnabled: true, speechDefaultOn: true });
+    return { ...defaults, ...saved };
   } catch {
     return defaults;
   }
