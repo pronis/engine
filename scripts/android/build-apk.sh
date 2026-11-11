@@ -25,7 +25,7 @@ if [ -z "${JAVA_HOME:-}" ]; then
 fi
 [ -x "${JAVA_HOME:-/nonexistent}/bin/javac" ] || { echo "FAIL: set JAVA_HOME to a JDK 17 or 21 (with javac)" >&2; exit 1; }
 export JAVA_HOME
-rustup target list --installed 2>/dev/null | grep -q aarch64-linux-android \
+rustup target list --installed 2>/dev/null | grep aarch64-linux-android >/dev/null \
   || { echo "FAIL: rustup target add aarch64-linux-android" >&2; exit 1; }
 
 cd "$root/frontend"

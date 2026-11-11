@@ -15,5 +15,5 @@ if command -v maturin >/dev/null; then mat=(maturin); else mat=(uvx maturin); fi
 "${mat[@]}" build --release --compatibility linux --features pyo3/abi3-py310 \
   --manifest-path rust/crates/openjarvis-python/Cargo.toml --out "$out"
 wheel="$(ls -t "$out"/openjarvis_rust-*-abi3-linux_x86_64.whl | head -1)"
-unzip -l "$wheel" | grep -q '\.so$' || { echo "no .so in $wheel" >&2; exit 1; }
+unzip -l "$wheel" | grep '\.so$' >/dev/null || { echo "no .so in $wheel" >&2; exit 1; }
 echo "$wheel"
