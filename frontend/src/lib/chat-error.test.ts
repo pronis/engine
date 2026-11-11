@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChatError, chatErrorFromBody, chatErrorFromResponse, describeChatError } from './chat-error';
+import { ChatError, chatErrorFromBody, chatErrorFromResponse, describeChatError, isOffline } from './chat-error';
 
 const door = (status: number, code: string, message = 'x') =>
   chatErrorFromBody(status, { error: { message, type: code, code } });
@@ -63,5 +63,20 @@ describe('describeChatError', () => {
     expect([ok.status, ok.code, ok.message]).toEqual([429, 'daily_cap', 'Chat request failed: 429']);
     const bad = await chatErrorFromResponse(new Response('<html>', { status: 502 }));
     expect([bad.status, bad.code]).toEqual([502, '']);
+  });
+});
+
+describe('isOffline', () => {
+  const cases: Array<[string, unknown, boolean]> = [
+    ['fetch TypeError', new TypeError('Failed to fetch'), true],
+    ['engine unreachable frame', door(0, 'unreachable'), true],
+    ['HTML 502 from a stopped door', new ChatError(502, '', ''), true],
+    ['502 box_unreachable', door(502, 'box_unreachable'), false],
+    ['503 owner_busy', door(503, 'owner_busy'), false],
+    ['AbortError', new DOMException('aborted', 'AbortError'), false],
+    ['plain Error', new Error('x'), false],
+  ];
+  it.each(cases)('%s', (_n, err, want) => {
+    expect(isOffline(err)).toBe(want);
   });
 });

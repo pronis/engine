@@ -61,3 +61,30 @@ describe('resendFrom', () => {
     expect(useAppStore.getState().takeResend()).toBeNull();
   });
 });
+
+describe('queued messages', () => {
+  it('stay queued across a reload and are taken once, joined, leaving the tail clear', async () => {
+    const { useAppStore, id } = await chatOfFour();
+    const s = useAppStore.getState();
+    s.addMessage(id, { id: 'q1', role: 'user', content: 'one', timestamp: 0 });
+    s.addMessage(id, { id: 'q2', role: 'user', content: 'two', timestamp: 0 });
+    s.markQueued(id, 'q1');
+    s.markQueued(id, 'q2');
+
+    vi.resetModules();
+    const { useAppStore: reloaded } = await import('./store');
+    reloaded.getState().loadMessages(id);
+    expect(reloaded.getState().messages.filter((m) => m.queued).map((m) => m.id)).toEqual(['q1', 'q2']);
+
+    expect(reloaded.getState().takeQueued(id)).toBe('one\n\ntwo');
+    expect(reloaded.getState().messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2', 'a2']);
+    expect(reloaded.getState().takeQueued(id)).toBeNull();
+  });
+
+  it('removeMessage drops one message, saved', async () => {
+    const { useAppStore, id } = await chatOfFour();
+    useAppStore.getState().removeMessage(id, 'a2');
+    useAppStore.getState().loadMessages(id);
+    expect(useAppStore.getState().messages.map((m) => m.id)).toEqual(['u1', 'a1', 'u2']);
+  });
+});

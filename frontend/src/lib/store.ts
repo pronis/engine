@@ -254,6 +254,9 @@ interface AppState {
   resend: string | null;
   resendFrom: (conversationId: string, messageId: string, content: string) => void;
   takeResend: () => string | null;
+  markQueued: (conversationId: string, messageId: string) => void;
+  removeMessage: (conversationId: string, messageId: string) => void;
+  takeQueued: (conversationId: string) => string | null;
 
   // Actions: models & server
   setModels: (models: ModelInfo[]) => void;
@@ -567,6 +570,36 @@ export const useAppStore = create<AppState>((set, get) => {
       const content = get().resend;
       if (content !== null) set({ resend: null });
       return content;
+    },
+
+    markQueued: (conversationId, messageId) => {
+      const store = loadConversations();
+      const msg = store.conversations[conversationId]?.messages.find((m) => m.id === messageId);
+      if (!msg) return;
+      msg.queued = true;
+      saveConversations(store);
+      if (get().activeId === conversationId) set({ messages: [...store.conversations[conversationId].messages] });
+    },
+    removeMessage: (conversationId, messageId) => {
+      const store = loadConversations();
+      const conv = store.conversations[conversationId];
+      if (!conv) return;
+      conv.messages = conv.messages.filter((m) => m.id !== messageId);
+      saveConversations(store);
+      if (get().activeId === conversationId) set({ messages: [...conv.messages] });
+    },
+    takeQueued: (conversationId) => {
+      const store = loadConversations();
+      const conv = store.conversations[conversationId];
+      if (!conv) return null;
+      let from = conv.messages.length;
+      while (from > 0 && conv.messages[from - 1].queued) from--;
+      const taken = conv.messages.slice(from);
+      if (!taken.length) return null;
+      conv.messages = conv.messages.slice(0, from);
+      saveConversations(store);
+      if (get().activeId === conversationId) set({ messages: [...conv.messages] });
+      return taken.map((m) => m.content).join('\n\n');
     },
 
     // ── Models & server ────────────────────────────────────────────

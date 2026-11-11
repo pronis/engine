@@ -1,6 +1,7 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
+import { phoneBuild } from './guest';
 
 // ---------------------------------------------------------------------------
 // Supabase config
@@ -282,6 +283,14 @@ export async function checkHealth(): Promise<boolean> {
     try {
       await tauriInvoke('check_health', { apiUrl: getBase() });
       return true;
+    } catch {
+      return false;
+    }
+  }
+  // The phone's own origin answers any path, so only the server's base can say it is down.
+  if (phoneBuild()) {
+    try {
+      return (await fetch(`${getBase().replace(/\/+$/, '')}/health`, { cache: 'no-store' })).ok;
     } catch {
       return false;
     }
