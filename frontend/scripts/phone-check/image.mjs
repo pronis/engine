@@ -1,4 +1,5 @@
-// Press the Image chip, ask for a picture, and screenshot the answer with the picture in it.
+// Press the Image chip, ask for a picture, and screenshot the answer with the picture in it;
+// then block the engine's image route, load again, and show the device's copy.
 // Usage: node image.mjs <chrome> <url> <outdir> [width]   (the fake door logs the chat it got)
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -42,5 +43,12 @@ try {
   for (let i = 0; i < 30 && !(await ev(`!!document.querySelector('img[alt="Generated image"]')?.naturalWidth`)); i++) await sleep(500);
   console.log('image', await ev(`JSON.stringify([...document.querySelectorAll('img[alt="Generated image"]')].map((i) => [i.naturalWidth, i.naturalHeight, Math.round(i.getBoundingClientRect().width)]))`));
   await shot('image');
+  // The engine out of reach: the picture comes back from the device's copy.
+  await send('Network.enable');
+  await send('Network.setBlockedURLs', { urls: ['*/v1/images/*'] });
+  await send('Page.navigate', { url });
+  await sleep(6000);
+  console.log('image offline', await ev(`JSON.stringify([...document.querySelectorAll('img[alt="Generated image"]')].map((i) => [i.naturalWidth, i.naturalHeight, i.src.slice(0, 22)]))`));
+  await shot('image-offline');
   ws.close();
 } finally { proc.kill(); }

@@ -27,7 +27,16 @@ describe('generated image', () => {
 
   it('a missing file reads as an error, not a broken image', async () => {
     vi.mocked(apiFetch).mockResolvedValue(new Response('', { status: 404 }));
-    await expect(fetchImageUrl(NAME)).rejects.toThrow('image 404');
+    await expect(fetchImageUrl('c'.repeat(32) + '.png')).rejects.toThrow('image 404');
+  });
+
+  it('a picture shown once still shows with the engine out of reach', async () => {
+    const name = 'b'.repeat(32) + '.png';
+    vi.mocked(apiFetch).mockResolvedValue(new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }));
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:made', revokeObjectURL: () => {} });
+    expect(await fetchImageUrl(name)).toBe('blob:made');
+    vi.mocked(apiFetch).mockResolvedValue(new Response('', { status: 502 }));
+    expect(await fetchImageUrl(name)).toBe('data:image/png;base64,cG5n');
   });
 
   it('shows the picture, a loading line, or the gone line', () => {

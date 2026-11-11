@@ -71,9 +71,16 @@ function changed(): void {
   listeners.forEach((l) => l());
 }
 
-// The stored pictures of the messages still in a conversation; the others
-// belong to deleted chats and are dropped.
-export async function loadPictures(liveIds: Set<string>): Promise<void> {
+// The stored pictures of the messages still in a conversation, and the made
+// pictures they show (keyed by file name); the others belong to deleted chats
+// and are dropped.
+let loaded: Promise<void> = Promise.resolve();
+export const picturesLoaded = () => loaded;
+export function loadPictures(liveIds: Set<string>): Promise<void> {
+  return (loaded = load(liveIds));
+}
+
+async function load(liveIds: Set<string>): Promise<void> {
   const s = storeOf();
   if (!s) return;
   try {
