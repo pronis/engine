@@ -202,3 +202,54 @@ class TestStreamableHTTPTransport:
         from openjarvis.mcp.transport import SSETransport, StreamableHTTPTransport
 
         assert SSETransport is StreamableHTTPTransport
+
+
+def test_a_tool_call_hears_each_progress_message_before_its_answer():
+    """The phone app's Deep Research waited minutes in silence on the door's research
+    tool: a call that asks for progress hears each step the server streams."""
+    import httpx
+
+    from openjarvis.mcp.client import MCPClient
+    from openjarvis.mcp.transport import StreamableHTTPTransport
+
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        sent.append(body)
+        token = body["params"]["_meta"]["progressToken"]
+
+        def note(tok, message):
+            return {
+                "jsonrpc": "2.0",
+                "method": "notifications/progress",
+                "params": {"progressToken": tok, "progress": 1, "message": message},
+            }
+
+        frames = [
+            note(token, "Reading https://a.example"),
+            note("other", "not ours"),
+            {
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {
+                    "content": [{"type": "text", "text": "done"}],
+                    "isError": False,
+                },
+            },
+        ]
+        text = "".join(f"event: message\ndata: {json.dumps(f)}\n\n" for f in frames)
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, text=text
+        )
+
+    transport = StreamableHTTPTransport("http://door.example/mcp")
+    transport._client = httpx.Client(transport=httpx.MockTransport(handler))
+    heard = []
+    result = MCPClient(transport).call_tool(
+        "research", {"question": "q"}, on_progress=heard.append
+    )
+
+    assert heard == ["Reading https://a.example"]
+    assert result["content"][0]["text"] == "done"
+    assert sent[0]["params"]["arguments"] == {"question": "q"}

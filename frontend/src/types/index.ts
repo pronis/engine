@@ -85,6 +85,8 @@ export interface ResearchSearchTrace {
   status: 'pending' | 'complete';
   numHits?: number;
   topTitles?: string[];
+  /** A step the research tool streamed (a page read, a source dropped): `query` holds its text. */
+  step?: boolean;
 }
 
 export type ResearchEvent =
@@ -102,6 +104,7 @@ export type ResearchEvent =
       top_titles?: string[];
       sources?: ResearchSource[];
     }
+  | { type: 'step'; text: string }
   | { type: 'synthesis'; text: string }
   | {
       type: 'system_metrics';

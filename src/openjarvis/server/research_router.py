@@ -5,6 +5,7 @@ custom SSE event schema back to the client:
 
 * ``search_call``     — about to invoke ``HybridSearch.search`` (with arguments)
 * ``search_result``   — search returned (num_hits, top_titles)
+* ``step``            — one step a Deep Research tool streamed as it happened (text)
 * ``synthesis``       — final answer, emitted in word-window chunks for an
   incremental UX (the agent itself returns the full string in one shot;
   chunking happens in the router so we don't need to rewire the loop)
@@ -582,14 +583,30 @@ async def _stream_tool_research(
     still need an approval.
     """
     yield _sse({"type": "search_call", "arguments": {"query": query}})
+    loop = asyncio.get_running_loop()
+    steps: asyncio.Queue[str] = asyncio.Queue()
+
+    def on_progress(text: str) -> None:  # on the tool's thread
+        loop.call_soon_threadsafe(steps.put_nowait, text)
+
     call = asyncio.ensure_future(
-        asyncio.to_thread(tool.execute, question=query, depth="extended")
+        asyncio.to_thread(
+            tool.execute, question=query, depth="extended", on_progress=on_progress
+        )
     )
-    while True:
-        done, _ = await asyncio.wait({call}, timeout=KEEPALIVE_S)
-        if done:
-            break
-        yield ": keepalive\n\n"
+    # Each step the tool streams (the door's research: each page read or dropped) is a
+    # ``step`` event as it happens; a quiet stretch still gets its keepalive.
+    while not call.done() or not steps.empty():
+        step = asyncio.ensure_future(steps.get())
+        done, _ = await asyncio.wait(
+            {call, step}, timeout=KEEPALIVE_S, return_when=asyncio.FIRST_COMPLETED
+        )
+        if step in done:
+            yield _sse({"type": "step", "text": step.result()})
+            continue
+        step.cancel()
+        if not done:
+            yield ": keepalive\n\n"
     result = call.result()
     yield _sse({"type": "search_result", "num_hits": None, "top_titles": []})
     if not result.success:

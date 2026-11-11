@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import itertools
 import threading
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 
 from openjarvis.mcp.protocol import MCPError, MCPRequest, MCPResponse
 from openjarvis.mcp.transport import MCPTransport
@@ -25,6 +25,7 @@ class MCPClient:
         self._initialized = False
         self._capabilities: Dict[str, Any] = {}
         self._id_counter = itertools.count(1)
+        self._progress_ids = itertools.count(1)
         # A client may be shared by server, scheduled, and channel agents.
         # Keep each transport request/response exchange atomic so stdio
         # readers cannot consume another thread's JSON-RPC response.
@@ -45,8 +46,14 @@ class MCPClient:
     def _next_id(self) -> int:
         return next(self._id_counter)
 
-    def _send(self, method: str, params: Dict[str, Any] | None = None) -> MCPResponse:
-        """Send a request and check for errors."""
+    def _send(
+        self,
+        method: str,
+        params: Dict[str, Any] | None = None,
+        on_notification: Callable[[Dict[str, Any]], None] | None = None,
+    ) -> MCPResponse:
+        """Send a request and check for errors. ``on_notification`` gets what the
+        server streams before its answer, on a transport that can stream."""
         with self._request_lock:
             self._raise_if_closed()
             request = MCPRequest(
@@ -54,7 +61,11 @@ class MCPClient:
                 params=params or {},
                 id=self._next_id(),
             )
-            response = self._transport.send(request)
+            stream = getattr(self._transport, "send_streaming", None)
+            if on_notification is not None and stream is not None:
+                response = stream(request, on_notification)
+            else:
+                response = self._transport.send(request)
         if response.error is not None:
             raise MCPError(
                 code=response.error.get("code", -1),
@@ -130,16 +141,30 @@ class MCPClient:
         self,
         name: str,
         arguments: Dict[str, Any] | None = None,
+        on_progress: Callable[[str], None] | None = None,
     ) -> Dict[str, Any]:
         """Call a tool on the server.
 
         Returns the result dictionary with ``content`` and ``isError`` fields.
+        ``on_progress`` asks the server for progress notifications and gets each
+        one's message as it arrives (a research run's steps).
         """
-        response = self._send(
-            "tools/call",
-            {"name": name, "arguments": arguments or {}},
-        )
-        return response.result
+        params: Dict[str, Any] = {"name": name, "arguments": arguments or {}}
+        if on_progress is None:
+            return self._send("tools/call", params).result
+        token = f"{name}-{next(self._progress_ids)}"
+        params["_meta"] = {"progressToken": token}
+
+        def notified(message: Dict[str, Any]) -> None:
+            note = message.get("params") or {}
+            if (
+                message.get("method") == "notifications/progress"
+                and note.get("progressToken") == token
+                and isinstance(note.get("message"), str)
+            ):
+                on_progress(note["message"])
+
+        return self._send("tools/call", params, notified).result
 
     def close(self) -> None:
         """Close the transport connection."""
