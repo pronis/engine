@@ -265,7 +265,8 @@ class BaseAgent(ABC):
             )
         if context_messages:
             messages.extend(context_messages)
-        messages.append(Message(role=Role.USER, content=input))
+        images = context.metadata.get("images") if context is not None else None
+        messages.append(Message(role=Role.USER, content=input, images=images or None))
         return messages
 
     def _generate(self, messages: list[Message], **extra_kwargs: Any) -> dict:

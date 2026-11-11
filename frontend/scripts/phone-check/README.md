@@ -10,8 +10,11 @@ node scripts/phone-check/queue.mjs $C http://127.0.0.1:5191/ /tmp/out queue     
 python3 scripts/phone-check/fakedoor.py 18799 /tmp/out/chat.log &                     # the door comes back
 node scripts/phone-check/queue.mjs $C http://127.0.0.1:5191/ /tmp/out flush          # one joined request, answered
 node scripts/phone-check/page.mjs $C http://127.0.0.1:5191/settings /tmp/settings.png  # whole page, sliders, overflow
+node scripts/phone-check/picture.mjs $C http://127.0.0.1:5191/ photo.jpg /tmp/out [1280]  # attach, send, bubble
 ```
 
 `page.mjs` answers the first-run sharing question "no", screenshots the whole scrolling page and prints each slider's size and every element wider than the screen; a fourth argument sets the width (1024 for the desktop layout).
 
 `queue` prints the offline note, the number of "Waiting to send" marks and the send button's state; `flush` waits up to 45 s (the `api` source polls every 30 s) and `chat.log` holds each chat request the fake door got. Kill vite and the fake door by PID afterwards.
+
+`picture` attaches a picture through the file input, sends it with a question and prints the chip's name and each sent picture's natural size (a large photo comes out at 1280 px on its longest side); `composer-<width>.png` and `sent-<width>.png` show the chip and the bubble, and the fake door's log holds the `images` the chat carried.

@@ -12,7 +12,10 @@ import { shareReview } from '../../lib/reviews';
 import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
 import {
   ATTACH_ACCEPT,
+  MAX_PICTURES,
   addAttachment,
+  attachedNames,
+  classifyFile,
   composeMessage,
   deepResearchFits,
   exceedsPasteLimit,
@@ -23,6 +26,7 @@ import {
 } from '../../lib/attachments';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
+import { carryPictures, keepPictures, shrinkPicture, takeCarried, withPictures } from '../../lib/pictures';
 import {
   engineFromCompletionChunk,
   modelDisplayName,
@@ -118,6 +122,8 @@ export function InputArea() {
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const attachmentsRef = useRef(attachments);
+  attachmentsRef.current = attachments;
   const [attachStatus, setAttachStatus] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState(false);
 
@@ -203,11 +209,21 @@ export function InputArea() {
   const attachFiles = useCallback(async (files: File[]) => {
     for (const file of files) {
       try {
+        const pictures = attachmentsRef.current.filter((a) => a.kind === 'picture');
+        if (
+          classifyFile(file.name) === 'picture' &&
+          pictures.length >= MAX_PICTURES &&
+          !pictures.some((a) => a.name === file.name)
+        ) {
+          throw new Error(`At most ${MAX_PICTURES} pictures a message: ${file.name} was left out.`);
+        }
         const read = await readAttachment(file, {
           extract: extractDocumentText,
           transcribe: (f) => transcribeAudio(f, f.name),
+          shrink: shrinkPicture,
           onStatus: setAttachStatus,
         });
+        attachmentsRef.current = addAttachment(attachmentsRef.current, read);
         setAttachments((list) => addAttachment(list, read));
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err));
@@ -239,14 +255,19 @@ export function InputArea() {
       toast.error('Pick a model first (⌘K)');
       return;
     }
+    const pictures =
+      resent === undefined
+        ? attachments.flatMap((a) => (a.kind === 'picture' && a.url ? [{ name: a.name, url: a.url }] : []))
+        : takeCarried();
 
     if (resent === undefined) {
       setInput('');
       setAttachments([]);
     }
 
+    // Deep Research reads text only: a picture goes to the chat, whose model sees it.
     const researching =
-      deepResearch && deepResearchFits(content, activeId ? useAppStore.getState().messages.length : 0);
+      deepResearch && !pictures.length && deepResearchFits(content, activeId ? useAppStore.getState().messages.length : 0);
     let convId = activeId;
     if (!convId) {
       convId = createConversation(selectedModel);
@@ -259,9 +280,12 @@ export function InputArea() {
       // a resent message has none: the bubble reads them from its text
       ...(resent === undefined && attachments.length
         ? { attachmentNames: attachments.map((a) => a.name) }
-        : {}),
+        : resent !== undefined && pictures.length
+          ? { attachmentNames: [...attachedNames(resent), ...pictures.map((p) => p.name)] }
+          : {}),
       timestamp: Date.now(),
     };
+    keepPictures(userMsg.id, pictures);
     addMessage(convId, userMsg);
 
     // Offline: keep it on the device; the flush effect sends it when the server answers.
@@ -272,10 +296,7 @@ export function InputArea() {
 
     // Build API messages before adding assistant placeholder
     const currentMessages = useAppStore.getState().messages;
-    const apiMessages = currentMessages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
+    const apiMessages = withPictures(currentMessages);
 
     const assistantMsg: ChatMessage = {
       id: generateId(),
@@ -706,6 +727,7 @@ export function InputArea() {
     // taken only when sendMessage will send it: it refuses with no model, and the model list loads after health
     if (api.state !== 'ok' || !activeId || !selectedModel || modelLoading || streamState.isStreaming || flushedFor.current === key) return;
     flushedFor.current = key;
+    carryPictures(useAppStore.getState().messages.filter((m) => m.queued).map((m) => m.id));
     const queued = useAppStore.getState().takeQueued(activeId);
     if (queued !== null) void sendMessage(queued);
   }, [api.state, api.since, activeId, selectedModel, modelLoading, streamState.isStreaming, sendMessage]);

@@ -61,6 +61,7 @@ def _to_messages(chat_messages) -> list[Message]:
                 ]
                 or None,
                 tool_call_id=m.tool_call_id,
+                images=m.images or None,
             )
         )
     return messages
@@ -263,6 +264,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                             ]
                             or None,
                             tool_call_id=getattr(msg, "tool_call_id", None),
+                            images=msg.images,
                         )
                     )
                 # Marked out of band, so a caller cannot claim the mark; chat
@@ -941,8 +943,11 @@ def _handle_agent(
         for m in prior:
             ctx.conversation.add(m)
 
-    # Last message is the input
+    # Last message is the input; its pictures ride beside it
+    # (BaseAgent._build_messages).
     input_text = req.messages[-1].content if req.messages else ""
+    if req.messages and req.messages[-1].images:
+        ctx.metadata["images"] = list(req.messages[-1].images)
 
     # Override agent model for this request if the caller specified one.
     # Locked for the full override-run-restore cycle (#759): only the

@@ -18,6 +18,7 @@ import { SpeakMessageButton } from './SpeakMessageButton';
 import type { ChatMessage } from '../../types';
 import { stripThinkTags } from '../../lib/message-text';
 import { attachedNames, classifyFile, splitComposed } from '../../lib/attachments';
+import { picturesOf } from '../../lib/pictures';
 import { AttachmentChip } from './AttachmentBar';
 
 interface Props {
@@ -231,6 +232,9 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
     // edit still work on the full content.
     const names = message.attachmentNames ?? attachedNames(message.content);
     const shown = names.length ? splitComposed(message.content).typed : message.content;
+    // A picture still in memory shows itself; after a restart only its name is left.
+    const pictures = picturesOf(message.id);
+    const chips = names.filter((n) => !pictures.some((p) => p.name === n));
     return (
       <div className="group flex items-center justify-end gap-2 mb-4">
         {onEdit && (
@@ -260,9 +264,23 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
               {WAITING_MARK[savedLang()]}
             </div>
           )}
-          {names.length > 0 && (
+          {pictures.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {pictures.map((p, i) => (
+                <img
+                  key={`${i}-${p.name}`}
+                  data-sent-picture
+                  src={p.url}
+                  alt={p.name}
+                  title={p.name}
+                  className="max-h-40 max-w-full rounded-md object-contain"
+                />
+              ))}
+            </div>
+          )}
+          {chips.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2" style={{ whiteSpace: 'normal' }}>
-              {names.map((name, i) => (
+              {chips.map((name, i) => (
                 <AttachmentChip
                   key={`${i}-${name}`}
                   attachment={{ name, kind: classifyFile(name) ?? 'document' }}

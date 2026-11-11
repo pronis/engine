@@ -1,4 +1,4 @@
-import { FileText, Mic, X } from 'lucide-react';
+import { FileText, Image as ImageIcon, Mic, X } from 'lucide-react';
 import type { Attachment } from '../../lib/attachments';
 
 // The attached file above the input: its name, and a way to take it off.
@@ -15,7 +15,7 @@ export function AttachmentChip({
   /** Sits inside a user bubble: the accent colours would vanish on its accent fill. */
   onBubble?: boolean;
 }) {
-  const Icon = attachment.kind === 'recording' ? Mic : FileText;
+  const Icon = attachment.kind === 'recording' ? Mic : attachment.kind === 'picture' ? ImageIcon : FileText;
   return (
     <div
       data-attachment-chip={attachment.kind}

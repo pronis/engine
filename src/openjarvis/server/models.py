@@ -13,12 +13,19 @@ from pydantic import BaseModel, Field, PrivateAttr
 # ---------------------------------------------------------------------------
 
 
+# The app sends at most 4 pictures a message; the cap bounds a request body.
+MAX_IMAGES = 8
+
+
 class ChatMessage(BaseModel):
     role: str
     content: str = ""
     name: Optional[str] = None
     tool_calls: Optional[List[Dict[str, Any]]] = None
     tool_call_id: Optional[str] = None
+    # Pictures sent with a user message, as `data:image/...;base64,` URLs; the
+    # OpenAI-format engines pass them on as `image_url` parts.
+    images: Optional[List[str]] = Field(default=None, max_length=MAX_IMAGES)
     # Retrieved context the server placed in the turn (memory.context_in_turn);
     # private, so no request body can set it.
     _memory_context: bool = PrivateAttr(default=False)

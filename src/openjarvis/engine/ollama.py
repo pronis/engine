@@ -147,7 +147,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         max_tokens: int = 1024,
         **kwargs: Any,
     ) -> Dict[str, Any]:
-        msg_dicts = messages_to_dicts(messages)
+        msg_dicts = messages_to_dicts(messages, ollama_images=True)
         # Ollama expects tool_call arguments as dicts, not JSON strings
         for md in msg_dicts:
             for tc in md.get("tool_calls", []):
@@ -282,7 +282,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
     ) -> AsyncIterator[str]:
         payload: Dict[str, Any] = {
             "model": model,
-            "messages": messages_to_dicts(messages),
+            "messages": messages_to_dicts(messages, ollama_images=True),
             "stream": True,
             "options": _ollama_request_options(
                 temperature=temperature,
@@ -368,7 +368,7 @@ class OllamaEngine(AsyncHTTPEngineMixin, InferenceEngine):
         response. Falls back to a tools-less retry on 400 (mirrors
         ``generate()``'s behaviour for models that don't support tools).
         """
-        msg_dicts = messages_to_dicts(messages)
+        msg_dicts = messages_to_dicts(messages, ollama_images=True)
         for md in msg_dicts:
             for tc in md.get("tool_calls", []):
                 fn = tc.get("function", {})
