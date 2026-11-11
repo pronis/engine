@@ -339,7 +339,11 @@ const dock = loadDock();
 export const useAppStore = create<AppState>((set, get) => {
   const initial = loadConversations();
   void loadPictures(
-    new Set(Object.values(initial.conversations).flatMap((c) => (c.messages ?? []).map((m) => m.id))),
+    new Set(
+      Object.values(initial.conversations).flatMap((c) =>
+        (c.messages ?? []).flatMap((m) => [m.id, ...(m.toolCalls ?? []).flatMap((t) => (t.image ? [t.image] : []))]),
+      ),
+    ),
   );
   const convList = Object.values(initial.conversations).sort(
     (a, b) => b.updatedAt - a.updatedAt,

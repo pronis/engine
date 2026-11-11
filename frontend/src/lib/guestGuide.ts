@@ -275,7 +275,7 @@ const FR: GuideText = {
         id: 'can',
         title: 'Ce qu’elle sait faire, et ce qu’elle ne fait pas',
         bullets: [
-          'Elle rédige, reformule, résume et traduit, elle lit un document que vous joignez à la discussion regarde une image que vous joignez (une photo, une capture d’écran, un ticket) et, quand l’hôte le permet, en crée une : appuyez sur Image au-dessus de la zone de message et décrivez-la.',
+          'Elle rédige, reformule, résume et traduit, elle lit un document que vous joignez à la discussion, regarde une image que vous joignez (une photo, une capture d’écran, un ticket) et, quand l’hôte le permet, en crée une : appuyez sur Image au-dessus de la zone de message et décrivez-la.',
           'Elle peut chercher sur le web pour vous.',
           'Une fois branchés, elle peut lire vos notes, votre Gmail, votre Google Drive, votre agenda et vos contacts, et écrire des brouillons et de nouveaux documents.',
           'Elle n’envoie jamais d’e-mail et ne supprime jamais rien. Chaque e-mail qu’elle écrit attend dans vos Brouillons jusqu’à ce que vous l’envoyiez vous-même.',
