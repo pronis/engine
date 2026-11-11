@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 const [,, chrome, url, out] = process.argv;
 const port = 9333;
-const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, '--user-data-dir=' + process.argv[5] ?? '/tmp/phone-check-prof', '--window-size=412,915', 'about:blank'], { stdio: 'ignore' });
+const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, '--user-data-dir=' + (process.argv[5] ?? '/tmp/phone-check-prof'), '--window-size=412,915', 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   let target;
