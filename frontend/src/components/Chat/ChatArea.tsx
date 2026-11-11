@@ -114,6 +114,19 @@ export function ChatArea() {
     }
   }, [messages, currentStreamContent, isCurrentChatStreaming]);
 
+  // A picture that loads after its message (a made image, a stored one) grows
+  // the list with no message change; the view follows it while pinned.
+  useEffect(() => {
+    const list = listRef.current;
+    const content = list?.firstElementChild;
+    if (!list || !content || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (shouldAutoScroll.current) list.scrollTop = list.scrollHeight;
+    });
+    ro.observe(content);
+    return () => ro.disconnect();
+  }, [messages.length === 0]);
+
   const handleScroll = () => {
     if (!listRef.current) return;
     const { scrollTop, scrollHeight, clientHeight } = listRef.current;
