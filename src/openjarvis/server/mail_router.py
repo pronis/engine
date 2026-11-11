@@ -13,6 +13,10 @@ Each message carries its plain-text body, cut at ``BODY_CHARS``, so the panel
 can open one without a second login: ``sync`` already fetched it. With it come
 ``uid`` and ``uidvalidity``, which ``POST /v1/mail/seen`` takes back to mark that
 message read on the server once the owner has opened it.
+
+``unseen=true`` answers with the newest unread messages only (IMAP ``SEARCH
+UNSEEN``), for a reader triaging what is left to read: its *limit* may reach
+``UNSEEN_LIMIT``, since a deep pass over the unread is what it is for.
 """
 
 from __future__ import annotations
@@ -33,6 +37,9 @@ logger = logging.getLogger(__name__)
 MAIL_CONNECTORS = ("gmail_imap", "imap")
 #: Body characters kept per message: enough to read a letter, not a newsletter archive.
 BODY_CHARS = 20000
+#: Messages per account a plain read may ask for, and an unread-only one.
+LIMIT = 50
+UNSEEN_LIMIT = 2000
 
 router = APIRouter(prefix="/v1/mail", tags=["mail"])
 
@@ -50,13 +57,17 @@ def _require_reader(request: Request) -> None:
         )
 
 
-def _connector_accounts(connector_id: str, limit: int) -> List[Dict[str, Any]]:
+def _connector_accounts(
+    connector_id: str, limit: int, unseen: bool = False
+) -> List[Dict[str, Any]]:
     """One entry per account of *connector_id*, newest message first."""
     import openjarvis.connectors  # noqa: F401  (registers the connectors)
 
     if not ConnectorRegistry.contains(connector_id):
         return []
-    connector = ConnectorRegistry.get(connector_id)(max_messages=limit)
+    connector = ConnectorRegistry.get(connector_id)(
+        max_messages=limit, unseen_only=unseen
+    )
     if not connector.is_connected():
         return []
     by_account: Dict[str, List[Dict[str, Any]]] = {}
@@ -86,15 +97,21 @@ def _connector_accounts(connector_id: str, limit: int) -> List[Dict[str, Any]]:
 
 @router.get("/recent")
 async def recent_mail(
-    request: Request, limit: int = Query(12, ge=1, le=50)
+    request: Request,
+    limit: int = Query(12, ge=1, le=UNSEEN_LIMIT),
+    unseen: bool = False,
 ) -> Dict[str, Any]:
     """The newest *limit* messages per connected account: headers and body."""
     _require_reader(request)
+    if not unseen and limit > LIMIT:
+        raise HTTPException(
+            status_code=422, detail=f"limit is at most {LIMIT} unless unseen"
+        )
     accounts: List[Dict[str, Any]] = []
     for connector_id in MAIL_CONNECTORS:
         try:
             accounts += await run_in_threadpool(
-                _connector_accounts, connector_id, limit
+                _connector_accounts, connector_id, limit, unseen
             )
         except (OSError, ValueError) as exc:
             # One connector's broken file or network must not hide the others.
