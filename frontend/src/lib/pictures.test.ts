@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
-import { carryPictures, keepPictures, picturesOf, takeCarried, withPictures } from './pictures';
+import { describe, expect, it, vi } from 'vitest';
+import { carryPictures, keepPictures, picturesOf, setPictureStore, takeCarried, withPictures } from './pictures';
+import type { Picture, PictureStore } from './pictures';
 
 const url = (n: number) => `data:image/jpeg;base64,${'a'.repeat(n)}`;
 
@@ -35,5 +36,34 @@ describe('pictures', () => {
     carryPictures(['e1', 'none']);
     expect(takeCarried()).toEqual(picturesOf('e1'));
     expect(takeCarried()).toEqual([]);
+  });
+});
+
+describe('stored pictures', () => {
+  it('come back after a restart, and those of deleted chats are dropped', async () => {
+    const saved = new Map<string, Picture[]>();
+    const store: PictureStore = {
+      put: async (id, p) => void saved.set(id, p),
+      all: async () => [...saved],
+      remove: async (ids) => ids.forEach((id) => saved.delete(id)),
+    };
+    setPictureStore(store);
+    keepPictures('kept', [{ name: 'k.jpg', url: url(3) }]);
+    keepPictures('gone', [{ name: 'g.jpg', url: url(3) }]);
+    await Promise.resolve();
+    expect([...saved.keys()]).toEqual(['kept', 'gone']);
+
+    // A fresh module is the app after a restart: memory empty, the store full.
+    vi.resetModules();
+    const after = await import('./pictures');
+    after.setPictureStore(store);
+    let shown = 0;
+    after.subscribePictures(() => shown++);
+    expect(after.picturesOf('kept')).toEqual([]);
+    await after.loadPictures(new Set(['kept']));
+    expect(after.picturesOf('kept')).toEqual([{ name: 'k.jpg', url: url(3) }]);
+    expect(after.picturesOf('gone')).toEqual([]);
+    expect([...saved.keys()]).toEqual(['kept']);
+    expect(shown).toBe(1);
   });
 });

@@ -17,4 +17,4 @@ node scripts/phone-check/picture.mjs $C http://127.0.0.1:5191/ photo.jpg /tmp/ou
 
 `queue` prints the offline note, the number of "Waiting to send" marks and the send button's state; `flush` waits up to 45 s (the `api` source polls every 30 s) and `chat.log` holds each chat request the fake door got. Kill vite and the fake door by PID afterwards.
 
-`picture` attaches a picture through the file input, sends it with a question and prints the chip's name and each sent picture's natural size (a large photo comes out at 1280 px on its longest side); `composer-<width>.png` and `sent-<width>.png` show the chip and the bubble, and the fake door's log holds the `images` the chat carried.
+`picture` attaches a picture through the file input, sends it with a question and prints the chip's name and each sent picture's natural size (a large photo comes out at 1280 px on its longest side); then loads the page again and prints the pictures still shown (they come back from IndexedDB); `composer-<width>.png`, `sent-<width>.png` and `reloaded-<width>.png` show the chip, the bubble and the bubble after the reload, and the fake door's log holds the `images` the chat carried.
