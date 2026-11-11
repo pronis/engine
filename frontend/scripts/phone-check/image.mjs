@@ -42,6 +42,11 @@ try {
   })()`);
   for (let i = 0; i < 30 && !(await ev(`!!document.querySelector('img[alt="Generated image"]')?.naturalWidth`)); i++) await sleep(500);
   console.log('image', await ev(`JSON.stringify([...document.querySelectorAll('img[alt="Generated image"]')].map((i) => [i.naturalWidth, i.naturalHeight, Math.round(i.getBoundingClientRect().width)]))`));
+  // Save picture, with a stand-in for the Android app's gallery bridge.
+  await ev(`window.HaiGallery = { save: (u, n) => ((window.__saved = [u.slice(0, 22), n]), true) }`);
+  await ev(`document.querySelector('[data-save-picture]').click()`);
+  await sleep(300);
+  console.log('saved', await ev(`JSON.stringify([window.__saved, document.querySelector('[data-save-picture]').textContent])`));
   await shot('image');
   // The engine out of reach: the picture comes back from the device's copy.
   await send('Network.enable');
