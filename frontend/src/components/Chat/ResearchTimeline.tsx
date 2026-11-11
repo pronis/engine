@@ -30,7 +30,8 @@ function formatTimeRange(tr: TimeRange | string | undefined): string | null {
   return null;
 }
 
-function summarizeTraces(traces: ResearchSearchTrace[]): string {
+function summarizeTraces(all: ResearchSearchTrace[]): string {
+  const traces = all.filter((t) => !t.step);
   const n = traces.length;
   const hits = traces.reduce((s, t) => s + (t.numHits ?? 0), 0);
   const searchLabel = `${n} ${n === 1 ? 'search' : 'searches'}`;
@@ -87,14 +88,14 @@ function TimelineStep({
           color: active ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
         }}
       >
-        Search {index}
+        {trace.step ? 'Step' : `Search ${index}`}
       </div>
 
       <div
         className="text-sm"
         style={{ color: 'var(--color-text)', fontWeight: 450 }}
       >
-        “{trace.query}”
+        {trace.step ? trace.query : `“${trace.query}”`}
       </div>
 
       {meta.length > 0 && (

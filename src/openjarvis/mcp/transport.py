@@ -10,7 +10,8 @@ import subprocess
 import threading
 import time
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, Callable, Dict, Iterator, List, Optional
 
 from openjarvis.mcp.protocol import MCPRequest, MCPResponse
 
@@ -392,16 +393,23 @@ class StreamableHTTPTransport(MCPTransport):
 
     def _post(self, request: MCPRequest) -> Any:
         """Post a request and return the raw httpx response."""
-        import httpx
-
-        headers = self._build_headers()
-        try:
+        with self._failures():
             response = self._client.post(
                 self._url,
                 json=request.to_dict(),
-                headers=headers,
+                headers=self._build_headers(),
             )
             response.raise_for_status()
+        self._keep_session(response)
+        return response
+
+    @contextmanager
+    def _failures(self) -> Iterator[None]:
+        """An httpx failure as the RuntimeError the client reports, no URL path."""
+        import httpx
+
+        try:
+            yield
         except httpx.ConnectError as exc:
             raise RuntimeError(
                 f"Failed to connect to MCP server at {self._safe_url()}: {exc}"
@@ -416,11 +424,45 @@ class StreamableHTTPTransport(MCPTransport):
                 f"{exc.response.status_code}"
             ) from exc
 
+    def _keep_session(self, response: Any) -> None:
         # Track session id from the first response
         new_session_id = response.headers.get("mcp-session-id")
         if new_session_id is not None:
             self._session_id = new_session_id
-        return response
+
+    def send_streaming(
+        self, request: MCPRequest, on_notification: Callable[[Dict[str, Any]], None]
+    ) -> MCPResponse:
+        """Like ``send``, but each notification the server streams before its
+        answer (``notifications/progress`` on a long tool call) reaches
+        ``on_notification`` as it arrives, not skipped once the body is read."""
+        answer = ""
+        with self._failures():
+            with self._client.stream(
+                "POST", self._url, json=request.to_dict(), headers=self._build_headers()
+            ) as response:
+                response.raise_for_status()
+                self._keep_session(response)
+                if "text/event-stream" not in response.headers.get("content-type", ""):
+                    return MCPResponse.from_json(response.read().decode())
+                for line in response.iter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[len("data:") :].strip()
+                    message = json.loads(data)
+                    if (
+                        isinstance(message, dict)
+                        and "method" in message
+                        and "id" not in message
+                    ):
+                        on_notification(message)
+                    else:
+                        answer = data
+        if not answer:
+            raise RuntimeError(
+                "SSE response contained no answer — cannot extract JSON-RPC payload"
+            )
+        return MCPResponse.from_json(answer)
 
     @staticmethod
     def _extract_json_from_sse(text: str) -> str:

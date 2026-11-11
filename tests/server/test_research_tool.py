@@ -21,12 +21,16 @@ ANSWER = "Water boils near 85 C on Mont Blanc. (https://a.example/boil)"
 
 
 class _Tool:
-    def __init__(self, result: ToolResult) -> None:
+    def __init__(self, result: ToolResult, steps: tuple[str, ...] = ()) -> None:
         self.spec = SimpleNamespace(name="research")
         self.result = result
+        self.steps = steps
         self.calls: list[dict] = []
 
     def execute(self, **params):
+        on_progress = params.pop("on_progress")
+        for step in self.steps:
+            on_progress(step)
         self.calls.append(params)
         return self.result
 
@@ -153,3 +157,17 @@ def test_a_long_run_keeps_the_stream_alive(monkeypatch):
 
 def _events_of(text: str) -> list[dict]:
     return _events(SimpleNamespace(text=text))
+
+
+def test_each_step_the_tool_streams_is_a_step_event_before_the_answer(monkeypatch):
+    # The app's Deep Research showed nothing for minutes while the door's research ran.
+    steps = ("Searching the web: q", "Dropped https://a.example: timed out")
+    tool = _Tool(ToolResult(tool_name="research", content=ANSWER, success=True), steps)
+    events = _events(
+        _client(monkeypatch, "research", [tool]).post(
+            "/api/research", json={"query": "q"}
+        )
+    )
+    kinds = [e["type"] for e in events]
+    assert [e["text"] for e in events if e["type"] == "step"] == list(steps)
+    assert kinds[:4] == ["search_call", "step", "step", "search_result"]

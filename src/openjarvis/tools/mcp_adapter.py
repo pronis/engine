@@ -52,9 +52,17 @@ class MCPToolAdapter(BaseTool):
         return self._spec
 
     def execute(self, **params: Any) -> ToolResult:
-        """Execute the remote MCP tool and return a ToolResult."""
+        """Execute the remote MCP tool and return a ToolResult. ``on_progress``, when
+        given, is not an argument of the tool: it gets each progress message the server
+        streams (``MCPClient.call_tool``)."""
+        on_progress = params.pop("on_progress", None)
         try:
-            result = self._client.call_tool(self._spec.name, params)
+            if on_progress is None:
+                result = self._client.call_tool(self._spec.name, params)
+            else:
+                result = self._client.call_tool(
+                    self._spec.name, params, on_progress=on_progress
+                )
             content_parts = result.get("content", [])
             text = "\n".join(
                 p.get("text", "") for p in content_parts if isinstance(p, dict)

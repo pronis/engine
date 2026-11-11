@@ -386,6 +386,19 @@ export function InputArea() {
               category: 'tool',
               message: `Search: "${trace.query}"${trace.person ? ` (person: ${trace.person})` : ''}`,
             });
+          } else if (ev.type === 'step') {
+            researchTraces.push({ id: generateId(), query: ev.text, status: 'complete', step: true });
+            setStreamState({ phase: ev.text });
+            updateLastAssistant(
+              convId,
+              accumulatedContent,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              [...researchTraces],
+              flushSources(),
+            );
           } else if (ev.type === 'search_result') {
             const pending = [...researchTraces].reverse().find((t) => t.status === 'pending');
             if (pending) {
