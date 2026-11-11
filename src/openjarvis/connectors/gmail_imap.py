@@ -175,6 +175,7 @@ class GmailIMAPConnector(BaseConnector):
         imap_port: int | None = None,
         imap_security: str = "",
         max_messages: Optional[int] = None,
+        unseen_only: bool = False,
     ) -> None:
         self._email = email_address
         self._password = app_password
@@ -188,6 +189,9 @@ class GmailIMAPConnector(BaseConnector):
         # ``None`` means "no cap" — the full inbox is indexed. A positive
         # value is still honored for tests that want a bounded scan.
         self._max_messages = max_messages
+        # A reader of what is still unread (a mail triage) asks the server with
+        # SEARCH UNSEEN, so its newest N are N unread however many were read.
+        self._unseen_only = unseen_only
         self._items_synced = 0
         self._items_total = 0
         # Set on the per-account connectors `accounts()` builds, so one of them
@@ -408,6 +412,7 @@ class GmailIMAPConnector(BaseConnector):
                 imap_port=other.get("imap_port"),
                 imap_security=str(other.get("imap_security", "")),
                 max_messages=self._max_messages,
+                unseen_only=self._unseen_only,
             )
             account._account_only = True
             account._credentials_validated = True
@@ -485,9 +490,10 @@ class GmailIMAPConnector(BaseConnector):
             uidvalidity = str(getattr(imap, _UIDVALIDITY_ATTRIBUTE))
             # SEARCH ALL is deliberate: pipeline dedup makes a complete scan
             # safe while avoiding gaps after an interrupted backfill.
-            status, data = imap.uid("SEARCH", None, "ALL")
+            criterion = "UNSEEN" if self._unseen_only else "ALL"
+            status, data = imap.uid("SEARCH", None, criterion)
             if status != "OK" or not data or data[0] is None:
-                logger.error("IMAP UID SEARCH ALL failed: %s", status)
+                logger.error("IMAP UID SEARCH %s failed: %s", criterion, status)
                 return
             message_uids = data[0].split() if data[0] else []
             self._items_total = len(message_uids)

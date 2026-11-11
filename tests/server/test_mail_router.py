@@ -20,9 +20,12 @@ READER = "cockpit"
 class FakeMailbox:
     """Two accounts: one answering with a message, one whose login was refused."""
 
-    def __init__(self, max_messages=None):
+    def __init__(self, max_messages=None, unseen_only=False):
         self.max_messages = max_messages
         self.reached = {}
+        FakeMailbox.asked.append((max_messages, unseen_only))
+
+    asked = []
 
     marked = []
 
@@ -119,6 +122,17 @@ def test_a_long_body_is_cut(mailbox, monkeypatch):
 
 def test_the_limit_is_bounded(mailbox):
     assert _as(READER).get("/v1/mail/recent?limit=500").status_code == 422
+    assert _as(READER).get("/v1/mail/recent?limit=500&unseen=true").status_code == 200
+    assert (
+        _as(READER).get("/v1/mail/recent?limit=2001&unseen=true").status_code == 422
+    )
+
+
+def test_unseen_asks_each_connector_for_its_newest_unread(mailbox):
+    FakeMailbox.asked.clear()
+    _as(READER).get("/v1/mail/recent?limit=30&unseen=true")
+    _as(READER).get("/v1/mail/recent?limit=5")
+    assert FakeMailbox.asked == [(30, True), (5, False)]
 
 
 SEEN = {
