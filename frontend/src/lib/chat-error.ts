@@ -23,14 +23,15 @@ export async function chatErrorFromResponse(res: Response): Promise<ChatError> {
 }
 
 /**
- * The server cannot be reached at all, so a message can wait for it. A door refusal is not this:
- * `box_unreachable` is a model box behind a running door, and a refusal keeps its worded error.
+ * The app's own server cannot be reached, so a message can wait for it: the `api` source sees it
+ * come back. Not this: a refusal, which keeps its worded error; `box_unreachable`, a model box behind
+ * a running door; and the engine's `unreachable` (a desktop engine up, the door behind it down),
+ * which no source polls, so a queue there would never be sent.
  */
 export function isOffline(err: unknown): boolean {
   if (err instanceof TypeError) return true;
-  if (!(err instanceof ChatError)) return false;
   // Tailscale serve in front of a stopped door answers an HTML 502 with no error body
-  return err.code === 'unreachable' || (err.status === 502 && err.code === '');
+  return err instanceof ChatError && err.status === 502 && err.code === '';
 }
 
 export const OFFLINE_NOTE: Record<Lang, string> = {

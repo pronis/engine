@@ -69,7 +69,7 @@ describe('describeChatError', () => {
 describe('isOffline', () => {
   const cases: Array<[string, unknown, boolean]> = [
     ['fetch TypeError', new TypeError('Failed to fetch'), true],
-    ['engine unreachable frame', door(0, 'unreachable'), true],
+    ['engine unreachable frame (no source polls the door behind it)', door(0, 'unreachable'), false],
     ['HTML 502 from a stopped door', new ChatError(502, '', ''), true],
     ['502 box_unreachable', door(502, 'box_unreachable'), false],
     ['503 owner_busy', door(503, 'owner_busy'), false],

@@ -1,0 +1,14 @@
+# Phone build checks in a headless page
+
+Drives the phone build (`VITE_REMOTE_AGENT=1`) at 412x915 through Chrome's DevTools protocol, with no Playwright install. Run from `frontend/`, unsandboxed:
+
+```sh
+VITE_REMOTE_AGENT=1 VITE_API_URL=http://127.0.0.1:18799/agent npx vite --port 5191 --strictPort --host 127.0.0.1 &
+C=~/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell
+node scripts/phone-check/toast.mjs $C http://127.0.0.1:5191/ /tmp/toast.png        # toast under the top bar
+node scripts/phone-check/queue.mjs $C http://127.0.0.1:5191/ /tmp/out queue          # door down: queue two, reload
+python3 scripts/phone-check/fakedoor.py 18799 /tmp/out/chat.log &                     # the door comes back
+node scripts/phone-check/queue.mjs $C http://127.0.0.1:5191/ /tmp/out flush          # one joined request, answered
+```
+
+`queue` prints the offline note, the number of "Waiting to send" marks and the send button's state; `flush` waits up to 45 s (the `api` source polls every 30 s) and `chat.log` holds each chat request the fake door got. Kill vite and the fake door by PID afterwards.

@@ -1,4 +1,4 @@
-import { phoneBuild, sourceNoticesReady, useGuestMode } from '../../lib/guest';
+import { getGuestMode, phoneBuild, sourceNoticesReady } from '../../lib/guest';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
@@ -98,6 +98,14 @@ function useResearchCorpusSync(enabled: boolean): {
   }, [enabled]);
 
   return state;
+}
+
+/**
+ * The server is known to be down. A desktop engine reads offline for the minutes it boots, so there
+ * only once it has answered; the phone's server is the door, which is either there or not.
+ */
+function offlineKnown(seenOk: boolean): boolean {
+  return registry.get('api').state === 'offline' && (phoneBuild() || sourceNoticesReady(getGuestMode(), seenOk));
 }
 
 export function InputArea() {
@@ -216,17 +224,17 @@ export function InputArea() {
   }, [resetStream]);
 
   // `resent` is a regenerated or edited message: it goes as it is and leaves the draft alone.
-  // Offline is only news once the server has answered at least once: it reads offline while the engine boots.
   const api = useSource('api');
-  const guestMode = useGuestMode();
   const apiSeenOk = useRef(false);
   if (api.state === 'ok') apiSeenOk.current = true;
-  const apiOffline = () => apiSeenOk.current && registry.get('api').state === 'offline';
+  const apiOffline = () => offlineKnown(apiSeenOk.current);
+  const offlineNow = api.state === 'offline' && apiOffline();
 
   const sendMessage = useCallback(async (resent?: string) => {
     const content = resent ?? composeMessage(input, attachments);
     if (!content || streamState.isStreaming || (attachStatus && resent === undefined)) return;
-    if (!selectedModel) {
+    // offline, the model list never came: the message waits and gets a model when it is sent
+    if (!selectedModel && !apiOffline()) {
       toast.error('Pick a model first (⌘K)');
       return;
     }
@@ -570,6 +578,7 @@ export function InputArea() {
         queued = true;
         useAppStore.getState().markQueued(convId, userMsg.id);
         useAppStore.getState().removeMessage(convId, assistantMsg.id);
+        void registry.refresh('api');
       } else {
         const errMsg = err?.message || String(err);
         accumulatedContent =
@@ -691,11 +700,12 @@ export function InputArea() {
   const flushedFor = useRef('');
   useEffect(() => {
     const key = `${activeId}:${api.since}`;
-    if (api.state !== 'ok' || !activeId || streamState.isStreaming || flushedFor.current === key) return;
+    // taken only when sendMessage will send it: it refuses with no model, and the model list loads after health
+    if (api.state !== 'ok' || !activeId || !selectedModel || modelLoading || streamState.isStreaming || flushedFor.current === key) return;
     flushedFor.current = key;
     const queued = useAppStore.getState().takeQueued(activeId);
     if (queued !== null) void sendMessage(queued);
-  }, [api.state, api.since, activeId, streamState.isStreaming, sendMessage]);
+  }, [api.state, api.since, activeId, selectedModel, modelLoading, streamState.isStreaming, sendMessage]);
 
   const resend = useAppStore((s) => s.resend);
   useEffect(() => {
@@ -731,7 +741,7 @@ export function InputArea() {
         void attachFiles(Array.from(e.dataTransfer.files));
       }}
     >
-      {sourceNoticesReady(guestMode, apiSeenOk.current) && api.state === 'offline' && (
+      {offlineNow && (
         <p role="status" className="mb-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
           {OFFLINE_NOTE[savedLang()]}
         </p>
@@ -809,7 +819,7 @@ export function InputArea() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder={selectedModel ? 'Message OpenJarvis...' : 'Pick a model first (⌘K)...'}
+          placeholder={selectedModel || offlineNow ? 'Message OpenJarvis...' : 'Pick a model first (⌘K)...'}
           rows={1}
           className="flex-1 bg-transparent outline-none resize-none text-sm leading-relaxed"
           style={{ color: 'var(--color-text)', maxHeight: '200px' }}
@@ -857,8 +867,8 @@ export function InputArea() {
             />
             <button
               onClick={() => sendMessage()}
-              disabled={streamState.isStreaming || (!input.trim() && !attachments.length) || !!attachStatus || modelLoading || !selectedModel}
-              title={selectedModel ? 'Send message' : 'Pick a model first (⌘K)'}
+              disabled={streamState.isStreaming || (!input.trim() && !attachments.length) || !!attachStatus || modelLoading || (!selectedModel && !offlineNow)}
+              title={selectedModel || offlineNow ? 'Send message' : 'Pick a model first (⌘K)'}
               className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
               style={{
                 background: input.trim() || attachments.length ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
