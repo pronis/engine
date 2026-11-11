@@ -135,9 +135,11 @@ def test_flag_defaults_off():
 def test_flag_off_keeps_todays_frame_sequence():
     frames = _frames(stream_events=False)
 
-    assert _named_events(frames) == []
-    # Role chunk, the whole answer as one content chunk, finish, DONE.
-    assert len(frames) == 4
+    # Only the tool calls: the app reads a made picture's name from tool_call_end.
+    assert _named_events(frames) == ["tool_call_start", "tool_call_end"]
+    # Role chunk, the two tool events, the whole answer as one content chunk,
+    # finish, DONE.
+    assert len(frames) == 6
     assert _role_delta(frames[0]) == "assistant"
     assert _content_chunks(frames) == [CONTENT]
     assert frames[-1] == "data: [DONE]\n\n"
