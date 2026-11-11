@@ -290,7 +290,9 @@ export async function checkHealth(): Promise<boolean> {
   // The phone's own origin answers any path, so only the server's base can say it is down.
   if (phoneBuild()) {
     try {
-      return (await fetch(`${getBase().replace(/\/+$/, '')}/health`, { cache: 'no-store' })).ok;
+      // a switched-off laptop on the tailnet never refuses: the connect would hang for minutes
+      const signal = AbortSignal.timeout(8000);
+      return (await fetch(`${getBase().replace(/\/+$/, '')}/health`, { cache: 'no-store', signal })).ok;
     } catch {
       return false;
     }
