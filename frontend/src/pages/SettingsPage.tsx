@@ -20,7 +20,8 @@ import {
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { ReviewsSettingSection } from '../components/ReviewConsent';
-import { speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
+import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
+import { checkAndroidUpdate, doorOf, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
 import {
   checkHealth,
   fetchSpeechHealth,
@@ -220,16 +221,18 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function SettingRow({ label, description, children }: { label: string; description?: string; children: React.ReactNode }) {
+/** A label and its control on one line; on a narrow screen the control drops below the label
+ * instead of squeezing it to a column one word wide. `wide`: the control takes that whole line. */
+function SettingRow({ label, description, wide, children }: { label: string; description?: string; wide?: boolean; children: React.ReactNode }) {
   return (
-    <div className="flex items-center justify-between py-3" style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
-      <div className="min-w-0">
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3" style={{ borderBottom: '1px solid var(--color-border-subtle)' }}>
+      <div className="min-w-0 flex-[1_1_9rem]">
         <div className="text-sm" style={{ color: 'var(--color-text)' }}>{label}</div>
         {description && (
           <div className="text-xs mt-0.5 break-words" style={{ color: 'var(--color-text-tertiary)' }}>{description}</div>
         )}
       </div>
-      <div>{children}</div>
+      <div className={wide ? 'basis-full sm:basis-auto' : 'max-w-full'}>{children}</div>
     </div>
   );
 }
@@ -452,6 +455,9 @@ export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const guestMode = useGuestMode();
+  // The phone's engine is the door's: its source, models, keys, services and layout are the
+  // owner's, and the door refuses a guest's writes to them, so those sections stay off the phone.
+  const phone = phoneBuild();
   const conversations = useAppStore((s) => s.conversations);
   const serverInfo = useAppStore((s) => s.serverInfo);
   const [healthy, setHealthy] = useState<boolean | null>(null);
@@ -467,10 +473,25 @@ export function SettingsPage() {
     setAutoUpdateDisabled(!enabled);
   }, []);
 
+  const [apk, setApk] = useState<AndroidUpdate | null>(null);
   const handleCheckNow = useCallback(async () => {
+    if (apk) {
+      const { openUrl } = await import('@tauri-apps/plugin-opener');
+      await openUrl(apk.url).catch(() => {});
+      return;
+    }
     if (!isTauri()) return;
     setUpdateCheckState('checking');
     try {
+      if (isAndroidApp()) {
+        // Tauri's updater is desktop only: the phone reads the door's android.json, as UpdateChecker does.
+        const found = await checkAndroidUpdate(
+          doorOf(import.meta.env.VITE_API_URL ?? ''), import.meta.env.VITE_APP_VERSION ?? '');
+        setApk(found);
+        setUpdateCheckState(found ? 'available' : 'latest');
+        if (!found) setTimeout(() => setUpdateCheckState('idle'), 4000);
+        return;
+      }
       const { check } = await import('@tauri-apps/plugin-updater');
       const update = await check();
       setUpdateCheckState(update ? 'available' : 'latest');
@@ -478,7 +499,7 @@ export function SettingsPage() {
     } catch {
       setUpdateCheckState('idle');
     }
-  }, []);
+  }, [apk]);
 
   const [memoryStatus, setMemoryStatus] = useState<MemoryStatus>({ kind: 'loading' });
   const memoryRequestId = useRef(0);
@@ -618,7 +639,7 @@ export function SettingsPage() {
   };
 
   return (
-    <div className="flex-1 overflow-y-auto px-6 py-10">
+    <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 sm:py-10">
       <div className="max-w-2xl mx-auto">
         <header className="mb-6">
           <div className="flex items-center justify-between gap-3">
@@ -702,7 +723,7 @@ export function SettingsPage() {
             )}
           </Section>
 
-          <InterfaceSection />
+          {!phone && <InterfaceSection />}
 
           {/* Connection */}
           <Section title="Connection">
@@ -717,6 +738,7 @@ export function SettingsPage() {
                 </span>
               </div>
             </SettingRow>
+            {!phone && (<>
             <SettingRow label="API URL" description="Set if backend runs on a different port or host">
               <input
                 type="text"
@@ -746,8 +768,10 @@ export function SettingsPage() {
                 }}
               />
             </SettingRow>
+            </>)}
           </Section>
 
+          {!phone && (<>
           {/* Inference source */}
           <Section title="Inference source">
             <SettingRow label="Source" description="Where the app runs models. Applies after restart.">
@@ -848,6 +872,7 @@ export function SettingsPage() {
           <Section title="Connected services (MCP)">
             <McpServersSection />
           </Section>
+          </>)}
 
           {/* Memory */}
           <Section title="Memory">
@@ -896,7 +921,7 @@ export function SettingsPage() {
                 <option value="hybrid">hybrid</option>
               </select>
             </SettingRow>
-            <SettingRow label="Results to inject" description={`${memoryTopK}`}>
+            <SettingRow label="Results to inject" wide description={`${memoryTopK}`}>
               <input
                 type="range"
                 min="1"
@@ -909,10 +934,10 @@ export function SettingsPage() {
                   try { localStorage.setItem('openjarvis-memory-top-k', String(v)); } catch {}
                   showSaved();
                 }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+                className="w-full sm:w-32 h-8 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
-            <SettingRow label="Min relevance score" description={`${memoryMinScore}`}>
+            <SettingRow label="Min relevance score" wide description={`${memoryMinScore}`}>
               <input
                 type="range"
                 min="0"
@@ -925,10 +950,10 @@ export function SettingsPage() {
                   try { localStorage.setItem('openjarvis-memory-min-score', String(v)); } catch {}
                   showSaved();
                 }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+                className="w-full sm:w-32 h-8 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
-            <SettingRow label="Max context tokens" description={`${memoryMaxTokens}`}>
+            <SettingRow label="Max context tokens" wide description={`${memoryMaxTokens}`}>
               <input
                 type="range"
                 min="256"
@@ -941,14 +966,14 @@ export function SettingsPage() {
                   try { localStorage.setItem('openjarvis-memory-max-tokens', String(v)); } catch {}
                   showSaved();
                 }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+                className="w-full sm:w-32 h-8 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
           </Section>
 
           {/* Model defaults */}
           <Section title="Model Defaults">
-            <SettingRow label="Temperature" description={`${settings.temperature}`}>
+            <SettingRow label="Temperature" wide description={`${settings.temperature}`}>
               <input
                 type="range"
                 min="0"
@@ -956,10 +981,10 @@ export function SettingsPage() {
                 step="0.1"
                 value={settings.temperature}
                 onChange={(e) => { updateSettings({ temperature: parseFloat(e.target.value) }); showSaved(); }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+                className="w-full sm:w-32 h-8 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
-            <SettingRow label="Max tokens" description={`${settings.maxTokens}`}>
+            <SettingRow label="Max tokens" wide description={`${settings.maxTokens}`}>
               <input
                 type="range"
                 min="256"
@@ -967,10 +992,10 @@ export function SettingsPage() {
                 step="256"
                 value={settings.maxTokens}
                 onChange={(e) => { updateSettings({ maxTokens: parseInt(e.target.value) }); showSaved(); }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+                className="w-full sm:w-32 h-8 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
-            <SettingRow label="Long text hint" description={`Warn when a message is over ${settings.pasteLimitTokens} tokens`}>
+            <SettingRow label="Long text hint" wide description={`Warn when a message is over ${settings.pasteLimitTokens} tokens`}>
               <input
                 type="range"
                 min="1000"
@@ -978,7 +1003,7 @@ export function SettingsPage() {
                 step="1000"
                 value={settings.pasteLimitTokens}
                 onChange={(e) => { updateSettings({ pasteLimitTokens: parseInt(e.target.value) }); showSaved(); }}
-                className="w-32 cursor-pointer accent-[var(--color-accent)]"
+                className="w-full sm:w-32 h-8 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
           </Section>
@@ -1154,7 +1179,7 @@ export function SettingsPage() {
               >
                 <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
                 {updateCheckState === 'checking' && 'Checking...'}
-                {updateCheckState === 'available' && 'Update available — see banner above'}
+                {updateCheckState === 'available' && (apk ? `Download version ${apk.version}` : 'Update available — see banner above')}
                 {updateCheckState === 'latest' && 'Already up to date'}
                 {updateCheckState === 'idle' && 'Check now'}
               </button>
