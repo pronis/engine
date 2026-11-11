@@ -1,10 +1,12 @@
-import { phoneBuild } from '../../lib/guest';
+import { phoneBuild, sourceNoticesReady, useGuestMode } from '../../lib/guest';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch, readNotice } from '../../lib/sse';
-import { ChatError, chatErrorFromBody, describeChatError } from '../../lib/chat-error';
+import { ChatError, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline } from '../../lib/chat-error';
+import { savedLang } from '../../lib/guestGuide';
+import { registry, useSource } from '../../lib/sources';
 import { notifyAnswerReady } from '../../lib/answer-notify';
 import { shareReview } from '../../lib/reviews';
 import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
@@ -214,6 +216,13 @@ export function InputArea() {
   }, [resetStream]);
 
   // `resent` is a regenerated or edited message: it goes as it is and leaves the draft alone.
+  // Offline is only news once the server has answered at least once: it reads offline while the engine boots.
+  const api = useSource('api');
+  const guestMode = useGuestMode();
+  const apiSeenOk = useRef(false);
+  if (api.state === 'ok') apiSeenOk.current = true;
+  const apiOffline = () => apiSeenOk.current && registry.get('api').state === 'offline';
+
   const sendMessage = useCallback(async (resent?: string) => {
     const content = resent ?? composeMessage(input, attachments);
     if (!content || streamState.isStreaming || (attachStatus && resent === undefined)) return;
@@ -245,6 +254,12 @@ export function InputArea() {
       timestamp: Date.now(),
     };
     addMessage(convId, userMsg);
+
+    // Offline: keep it on the device; the flush effect sends it when the server answers.
+    if (apiOffline()) {
+      useAppStore.getState().markQueued(convId, userMsg.id);
+      return;
+    }
 
     // Build API messages before adding assistant placeholder
     const currentMessages = useAppStore.getState().messages;
@@ -304,6 +319,7 @@ export function InputArea() {
     });
 
     let answered = true;
+    let queued = false;
     try {
       if (researching) {
         for await (const ev of streamResearch(
@@ -549,6 +565,11 @@ export function InputArea() {
       if (err.name === 'AbortError') {
         // User cancelled or model switch — keep whatever was accumulated
         if (!accumulatedContent) accumulatedContent = '(Generation stopped)';
+      } else if (isOffline(err) && !accumulatedContent && !toolCalls.length && !uiBlocks.length) {
+        // nothing came back: the message waits, and the empty answer slot goes
+        queued = true;
+        useAppStore.getState().markQueued(convId, userMsg.id);
+        useAppStore.getState().removeMessage(convId, assistantMsg.id);
       } else {
         const errMsg = err?.message || String(err);
         accumulatedContent =
@@ -563,6 +584,15 @@ export function InputArea() {
       useAppStore.getState().setLiveEnergy(null);
       answered = false;
     } finally {
+      if (queued) {
+        if (timerRef.current) {
+          clearInterval(timerRef.current);
+          timerRef.current = null;
+        }
+        resetStream();
+        abortRef.current = null;
+        return;
+      }
       if (!accumulatedContent) {
         answered = false;
         accumulatedContent = 'No response was generated. Please try again.';
@@ -657,6 +687,16 @@ export function InputArea() {
     maxTokens,
   ]);
 
+  // One flush per conversation per time the server came back, so a send that fails again does not loop.
+  const flushedFor = useRef('');
+  useEffect(() => {
+    const key = `${activeId}:${api.since}`;
+    if (api.state !== 'ok' || !activeId || streamState.isStreaming || flushedFor.current === key) return;
+    flushedFor.current = key;
+    const queued = useAppStore.getState().takeQueued(activeId);
+    if (queued !== null) void sendMessage(queued);
+  }, [api.state, api.since, activeId, streamState.isStreaming, sendMessage]);
+
   const resend = useAppStore((s) => s.resend);
   useEffect(() => {
     if (resend === null || streamState.isStreaming) return;
@@ -691,6 +731,11 @@ export function InputArea() {
         void attachFiles(Array.from(e.dataTransfer.files));
       }}
     >
+      {sourceNoticesReady(guestMode, apiSeenOk.current) && api.state === 'offline' && (
+        <p role="status" className="mb-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+          {OFFLINE_NOTE[savedLang()]}
+        </p>
+      )}
       <div className="mb-2 flex flex-col gap-1">
         <div className="flex items-center gap-2">
           <button

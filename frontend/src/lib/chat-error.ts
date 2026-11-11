@@ -22,6 +22,27 @@ export async function chatErrorFromResponse(res: Response): Promise<ChatError> {
   return chatErrorFromBody(res.status, await res.json().catch(() => null));
 }
 
+/**
+ * The server cannot be reached at all, so a message can wait for it. A door refusal is not this:
+ * `box_unreachable` is a model box behind a running door, and a refusal keeps its worded error.
+ */
+export function isOffline(err: unknown): boolean {
+  if (err instanceof TypeError) return true;
+  if (!(err instanceof ChatError)) return false;
+  // Tailscale serve in front of a stopped door answers an HTML 502 with no error body
+  return err.code === 'unreachable' || (err.status === 502 && err.code === '');
+}
+
+export const OFFLINE_NOTE: Record<Lang, string> = {
+  en: 'The assistant is offline. Messages you send are kept on this device and sent when it is back.',
+  fr: 'L’assistant est hors ligne. Les messages que vous envoyez sont gardés sur cet appareil et envoyés à son retour.',
+};
+
+export const WAITING_MARK: Record<Lang, string> = {
+  en: 'Waiting to send',
+  fr: 'En attente d’envoi',
+};
+
 type Text = Record<Lang, string>;
 
 const TRY_AGAIN: Text = {
