@@ -18,6 +18,7 @@ import httpx
 from openjarvis.engine._base import (
     EngineConnectionError,
     EngineContextLengthError,
+    error_code,
     looks_like_context_length_error,
 )
 
@@ -121,7 +122,9 @@ class AsyncHTTPEngineMixin:
         detail_suffix = f": {detail}" if detail else ""
         raise EngineConnectionError(
             f"{self.engine_id} engine at {self._host} returned HTTP "
-            f"{status}{detail_suffix}"
+            f"{status}{detail_suffix}",
+            status=status,
+            code=error_code(detail),
         )
 
 

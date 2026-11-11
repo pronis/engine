@@ -4,6 +4,7 @@ import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch, readNotice } from '../../lib/sse';
+import { ChatError, chatErrorFromBody, describeChatError } from '../../lib/chat-error';
 import { notifyAnswerReady } from '../../lib/answer-notify';
 import { shareReview } from '../../lib/reviews';
 import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
@@ -515,6 +516,8 @@ export function InputArea() {
         } else {
           try {
             const data = JSON.parse(sseEvent.data);
+            // the door (or the engine, relaying its refusal) ends a chat with an error frame
+            if (data.error) throw chatErrorFromBody(Number(data.error.status) || 0, data);
             const delta = data.choices?.[0]?.delta;
             if (data.usage) usage = data.usage;
             if (data.complexity) complexity = data.complexity;
@@ -536,7 +539,9 @@ export function InputArea() {
               }
             }
             if (data.choices?.[0]?.finish_reason === 'stop') break;
-          } catch {}
+          } catch (e) {
+            if (e instanceof ChatError) throw e;
+          }
         }
       }
       }
@@ -547,7 +552,7 @@ export function InputArea() {
       } else {
         const errMsg = err?.message || String(err);
         accumulatedContent =
-          accumulatedContent || `Error: ${errMsg}`;
+          accumulatedContent || `Error: ${describeChatError(err)}`;
         useAppStore.getState().addLogEntry({
           timestamp: Date.now(), level: 'error', category: 'chat',
           message: `Stream error: ${errMsg}`,
