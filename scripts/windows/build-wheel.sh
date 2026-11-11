@@ -14,5 +14,5 @@ cd "$root"
 maturin build --release --target x86_64-pc-windows-msvc \
   -i python3.12 --features pyo3/abi3-py310 --manifest-path rust/crates/openjarvis-python/Cargo.toml --out "$out"
 wheel="$(ls -t "$out"/openjarvis_rust-*-abi3-win_amd64.whl | head -1)"
-unzip -l "$wheel" | grep -q '\.pyd$' || { echo "no .pyd in $wheel" >&2; exit 1; }
+unzip -l "$wheel" | grep '\.pyd$' >/dev/null || { echo "no .pyd in $wheel" >&2; exit 1; }
 echo "$wheel"
