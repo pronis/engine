@@ -25,14 +25,41 @@ def test_messages_to_dicts_omits_images_for_text() -> None:
     assert "images" not in dicts[0]
 
 
-def test_messages_to_dicts_forwards_images() -> None:
+def test_messages_to_dicts_forwards_images_to_ollama() -> None:
     b64 = "aGVsbG8="  # "hello"
     dicts = messages_to_dicts(
-        [Message(role=Role.USER, content="what is this?", images=[b64])]
+        [
+            Message(role=Role.USER, content="what is this?", images=[b64]),
+            Message(
+                role=Role.USER,
+                content="and this?",
+                images=[f"data:image/png;base64,{b64}"],
+            ),
+        ],
+        ollama_images=True,
     )
     assert dicts[0]["role"] == "user"
     assert dicts[0]["content"] == "what is this?"
     assert dicts[0]["images"] == [b64]
+    # The app sends data URLs; Ollama wants the bare base64.
+    assert dicts[1]["images"] == [b64]
+
+
+def test_messages_to_dicts_sends_images_as_openai_parts() -> None:
+    url = "data:image/jpeg;base64,aGVsbG8="
+    dicts = messages_to_dicts(
+        [
+            Message(role=Role.USER, content="what is this?", images=[url, "aGk="]),
+            Message(role=Role.ASSISTANT, content="a receipt"),
+        ]
+    )
+    assert dicts[0]["content"] == [
+        {"type": "text", "text": "what is this?"},
+        {"type": "image_url", "image_url": {"url": url}},
+        {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,aGk="}},
+    ]
+    assert "images" not in dicts[0]
+    assert dicts[1]["content"] == "a receipt"
 
 
 def test_messages_to_dicts_empty_images_treated_as_text() -> None:

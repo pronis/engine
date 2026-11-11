@@ -1,41 +1,54 @@
-// Documents and meeting recordings attached to a chat message. A document is
-// read to text by the engine, a recording is transcribed; either way the text
-// rides in the message after a `---` line, which the server's long-input
-// reader takes as the border between the instruction and the documents.
+// Documents, meeting recordings and pictures attached to a chat message. A
+// document is read to text by the engine, a recording is transcribed; either
+// way the text rides in the message after a `---` line, which the server's
+// long-input reader takes as the border between the instruction and the
+// documents. A picture is not text: it goes beside the message (`pictures.ts`).
 
 export const DOCUMENT_EXTENSIONS = ['pdf', 'docx', 'txt', 'md'] as const;
 export const RECORDING_EXTENSIONS = ['mp3', 'm4a', 'wav', 'ogg', 'webm'] as const;
+// What every WebView the app runs in (WebKitGTK, WebView2, Android) decodes.
+export const PICTURE_EXTENSIONS = ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp'] as const;
+const ALL_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...RECORDING_EXTENSIONS, ...PICTURE_EXTENSIONS];
 
 // English only: the app has no i18n layer yet.
 export const DEFAULT_DOCUMENT_INSTRUCTION = 'Summarise this document.';
 export const DEFAULT_DOCUMENTS_INSTRUCTION = 'Summarise each document.';
+export const DEFAULT_PICTURE_INSTRUCTION = 'Describe this picture.';
+export const DEFAULT_PICTURES_INSTRUCTION = 'Describe each picture.';
 export const DEFAULT_RECORDING_INSTRUCTION =
   'Write the minutes of this meeting: decisions, actions with owner and deadline, open questions. Quote figures and names exactly as said.';
 export const TRANSCRIBING_STATUS = 'Transcribing the recording…';
 export const READING_DOCUMENT_STATUS = 'Reading the document…';
+export const READING_PICTURE_STATUS = 'Preparing the picture…';
+// A vision model reads a few pictures well; the door's 4 MB body cap holds about this many.
+export const MAX_PICTURES = 4;
 
-export type AttachmentKind = 'document' | 'recording';
+export type AttachmentKind = 'document' | 'recording' | 'picture';
 
 export interface Attachment {
   name: string;
   kind: AttachmentKind;
+  /** a document's or recording's text; empty for a picture */
   text: string;
+  /** a picture as a `data:image/jpeg;base64,` URL */
+  url?: string;
 }
 
-export const ATTACH_ACCEPT = [...DOCUMENT_EXTENSIONS, ...RECORDING_EXTENSIONS]
-  .map((e) => `.${e}`)
-  .join(',');
+export const ATTACH_ACCEPT = ALL_EXTENSIONS.map((e) => `.${e}`).join(',');
 
 export function classifyFile(name: string): AttachmentKind | null {
   const ext = name.includes('.') ? name.split('.').pop()!.toLowerCase() : '';
   if ((DOCUMENT_EXTENSIONS as readonly string[]).includes(ext)) return 'document';
   if ((RECORDING_EXTENSIONS as readonly string[]).includes(ext)) return 'recording';
+  if ((PICTURE_EXTENSIONS as readonly string[]).includes(ext)) return 'picture';
   return null;
 }
 
 export interface AttachmentDeps {
   extract: (file: File) => Promise<{ text: string }>;
   transcribe: (file: File) => Promise<{ text: string }>;
+  /** a picture as a data URL, made small enough to send */
+  shrink: (file: File) => Promise<string>;
   onStatus: (status: string | null) => void;
 }
 
@@ -44,9 +57,17 @@ export interface AttachmentDeps {
 export async function readAttachment(file: File, deps: AttachmentDeps): Promise<Attachment> {
   const kind = classifyFile(file.name);
   if (!kind) {
-    throw new Error(
-      `Cannot attach ${file.name}: use ${[...DOCUMENT_EXTENSIONS, ...RECORDING_EXTENSIONS].join(', ')}.`,
-    );
+    throw new Error(`Cannot attach ${file.name}: use ${ALL_EXTENSIONS.join(', ')}.`);
+  }
+  if (kind === 'picture') {
+    deps.onStatus(READING_PICTURE_STATUS);
+    try {
+      return { name: file.name, kind, text: '', url: await deps.shrink(file) };
+    } catch {
+      throw new Error(`${file.name} could not be opened as a picture.`);
+    } finally {
+      deps.onStatus(null);
+    }
   }
   deps.onStatus(kind === 'recording' ? TRANSCRIBING_STATUS : READING_DOCUMENT_STATUS);
   try {
@@ -72,18 +93,24 @@ export function removeAttachment(list: Attachment[], name: string): Attachment[]
 // What is sent: the typed instruction (or the default for what is attached), a
 // `---` line, then one block per file, each opening on a `--- <file name>` line
 // so the engine can read, and later re-read, each document by its name. Without
-// attachments the typed text goes as it is.
+// documents the typed text goes as it is; pictures go beside it, never in it.
 export function composeMessage(typed: string, attachments: Attachment[]): string {
   const instruction = typed.trim();
   if (!attachments.length) return instruction;
+  const texts = attachments.filter((a) => a.kind !== 'picture');
   const lead =
     instruction ||
-    (attachments.every((a) => a.kind === 'recording')
-      ? DEFAULT_RECORDING_INSTRUCTION
-      : attachments.length > 1
-        ? DEFAULT_DOCUMENTS_INSTRUCTION
-        : DEFAULT_DOCUMENT_INSTRUCTION);
-  const blocks = attachments.map((a) => `--- ${a.name}\n\n${a.text}`);
+    (!texts.length
+      ? attachments.length > 1
+        ? DEFAULT_PICTURES_INSTRUCTION
+        : DEFAULT_PICTURE_INSTRUCTION
+      : texts.every((a) => a.kind === 'recording')
+        ? DEFAULT_RECORDING_INSTRUCTION
+        : texts.length > 1
+          ? DEFAULT_DOCUMENTS_INSTRUCTION
+          : DEFAULT_DOCUMENT_INSTRUCTION);
+  if (!texts.length) return lead;
+  const blocks = texts.map((a) => `--- ${a.name}\n\n${a.text}`);
   return `${lead}\n\n---\n\n${blocks.join('\n\n')}`;
 }
 

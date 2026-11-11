@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { carryPictures } from './pictures';
 import type {
   A2uiNode,
   Conversation,
@@ -567,6 +568,7 @@ export const useAppStore = create<AppState>((set, get) => {
       const conv = store.conversations[conversationId];
       const at = conv ? conv.messages.findIndex((m) => m.id === messageId) : -1;
       if (!conv || at < 0 || !content.trim()) return;
+      carryPictures([messageId]);
       conv.messages = conv.messages.slice(0, at);
       conv.updatedAt = Date.now();
       saveConversations(store);

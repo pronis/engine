@@ -65,6 +65,62 @@ def test_stream_replays_grounded_agent_result_without_second_inference():
     assert agent._model == "configured-model"
 
 
+def test_pictures_reach_the_agents_messages_for_the_last_and_earlier_turns():
+    from types import SimpleNamespace
+
+    from openjarvis.agents._stubs import BaseAgent
+    from openjarvis.core.types import Role
+
+    first = "data:image/jpeg;base64,aGVsbG8="
+    second = "data:image/png;base64,aGk="
+    built: list = []
+    agent = MagicMock()
+    agent._model = "m"
+
+    def run(input_text, context):
+        fake = SimpleNamespace(_prompt_builder=None)
+        built.extend(
+            BaseAgent._build_messages(fake, input_text, context, system_prompt="s")
+        )
+        return AgentResult(content="ok")
+
+    agent.run.side_effect = run
+    agent._engine.stream_full = None
+    request = ChatCompletionRequest(
+        model="m",
+        messages=[
+            {"role": "user", "content": "what is this?", "images": [first]},
+            {"role": "assistant", "content": "a receipt"},
+            {"role": "user", "content": "and this one?", "images": [second]},
+        ],
+        stream=True,
+    )
+    bridge = AgentStreamBridge(agent, EventBus(), request.model, request)
+
+    async def drain() -> None:
+        async for _ in bridge.stream():
+            pass
+
+    asyncio.run(drain())
+
+    users = [m for m in built if m.role == Role.USER]
+    assert [m.text for m in users] == ["what is this?", "and this one?"]
+    assert [m.images for m in users] == [[first], [second]]
+
+
+def test_a_request_with_too_many_pictures_is_refused():
+    from pydantic import ValidationError
+
+    from openjarvis.server.models import MAX_IMAGES
+
+    too_many = ["data:,"] * (MAX_IMAGES + 1)
+    with pytest.raises(ValidationError):
+        ChatCompletionRequest(
+            model="m",
+            messages=[{"role": "user", "content": "x", "images": too_many}],
+        )
+
+
 def test_tool_call_start_serializes_arguments_for_sse_without_mutating_event():
     bridge = object.__new__(AgentStreamBridge)
     event_data = {

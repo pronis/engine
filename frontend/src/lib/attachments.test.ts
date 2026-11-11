@@ -9,6 +9,9 @@ import {
   addAttachment,
   composeMessage,
   DEFAULT_DOCUMENTS_INSTRUCTION,
+  DEFAULT_PICTURE_INSTRUCTION,
+  DEFAULT_PICTURES_INSTRUCTION,
+  READING_PICTURE_STATUS,
   estimateTokens,
   exceedsPasteLimit,
   readAttachment,
@@ -19,6 +22,7 @@ import {
 
 const doc: Attachment = { name: 'report.pdf', kind: 'document', text: 'Body of the report.' };
 const rec: Attachment = { name: 'meeting.m4a', kind: 'recording', text: 'We decided X.' };
+const pic: Attachment = { name: 'receipt.jpg', kind: 'picture', text: '', url: 'data:image/jpeg;base64,aGk=' };
 
 describe('classifyFile', () => {
   it('names every supported extension, case-insensitively', () => {
@@ -26,6 +30,8 @@ describe('classifyFile', () => {
     const recs = ['a.mp3', 'a.M4A', 'a.wav', 'a.ogg', 'a.webm'];
     expect(docs.map(classifyFile)).toEqual(docs.map(() => 'document'));
     expect(recs.map(classifyFile)).toEqual(recs.map(() => 'recording'));
+    const pics = ['a.jpg', 'a.JPEG', 'a.png', 'a.webp', 'a.gif', 'a.bmp'];
+    expect(pics.map(classifyFile)).toEqual(pics.map(() => 'picture'));
   });
 
   it('refuses anything else', () => {
@@ -34,6 +40,15 @@ describe('classifyFile', () => {
 });
 
 describe('composeMessage', () => {
+  it('never puts a picture in the text', () => {
+    expect(composeMessage('What is the total?', [pic])).toBe('What is the total?');
+    expect(composeMessage('', [pic])).toBe(DEFAULT_PICTURE_INSTRUCTION);
+    expect(composeMessage('', [pic, { ...pic, name: 'b.png' }])).toBe(DEFAULT_PICTURES_INSTRUCTION);
+    expect(composeMessage('', [pic, doc])).toBe(
+      `${DEFAULT_DOCUMENT_INSTRUCTION}\n\n---\n\n--- report.pdf\n\nBody of the report.`,
+    );
+  });
+
   it('puts the instruction, a --- line, then the file under its name', () => {
     expect(composeMessage('Translate it', [doc])).toBe(
       'Translate it\n\n---\n\n--- report.pdf\n\nBody of the report.',
@@ -113,7 +128,23 @@ describe('readAttachment', () => {
   const deps = () => ({
     extract: vi.fn(async () => ({ text: 'extracted' })),
     transcribe: vi.fn(async () => ({ text: 'transcript' })),
+    shrink: vi.fn(async () => 'data:image/jpeg;base64,aGk='),
     onStatus: vi.fn(),
+  });
+
+  it('a picture is shrunk to a data URL and carries no text', async () => {
+    const d = deps();
+    const out = await readAttachment(new File(['x'], 'IMG_1.JPG'), d);
+    expect(out).toEqual({ name: 'IMG_1.JPG', kind: 'picture', text: '', url: 'data:image/jpeg;base64,aGk=' });
+    expect(d.extract).not.toHaveBeenCalled();
+    expect(d.onStatus.mock.calls.map((c) => c[0])).toEqual([READING_PICTURE_STATUS, null]);
+  });
+
+  it('a picture the WebView cannot decode is named, and the status cleared', async () => {
+    const d = deps();
+    d.shrink.mockRejectedValue(new Error('EncodingError'));
+    await expect(readAttachment(new File(['x'], 'a.png'), d)).rejects.toThrow('a.png could not be opened as a picture.');
+    expect(d.onStatus).toHaveBeenLastCalledWith(null);
   });
 
   it('a recording is transcribed under a visible status that is cleared after', async () => {

@@ -62,7 +62,7 @@ const EN: GuideText = {
         id: 'can',
         title: 'What it can and cannot do',
         bullets: [
-          'It can write, rewrite, summarise and translate, and read a document you attach to the chat.',
+          'It can write, rewrite, summarise and translate, read a document you attach to the chat, and look at a picture you attach (a photo, a screenshot, a receipt).',
           'It can search the web for you.',
           'Once you connect them, it can read your notes, your Gmail, your Google Drive, your calendar and your contacts, and write drafts and new documents for you.',
           'It never sends an email, and it never deletes anything. Every email it writes waits in your Drafts folder until you send it yourself.',
@@ -198,7 +198,7 @@ const EN: GuideText = {
         id: 'data',
         title: 'What leaves your laptop, and what the host keeps',
         bullets: [
-          'Leaves your laptop: your messages, the passages of attached documents, notes or emails that the assistant retrieves to answer, and the words of a web search. All of it travels encrypted to the host’s computer.',
+          'Leaves your laptop: your messages, the pictures you attach, the passages of attached documents, notes or emails that the assistant retrieves to answer, and the words of a web search. All of it travels encrypted to the host’s computer.',
           'Stays on your laptop: your files, your Obsidian vault, and your Google sign-in. The host never receives your Google password or token.',
           'The host’s computer keeps the number of tokens you used each day and how many searches you ran, never the words. The door writes no log line per request, and the search service runs with its logging off.',
           'What remains: while an answer is written, and for a while after, your conversation sits in the memory of the host’s computer, because the model needs it. So the honest statement is “nothing on the host’s computer records it”, not “the host cannot look”. Keep to the list in “What never to paste” in the Guide tab.',
@@ -275,7 +275,7 @@ const FR: GuideText = {
         id: 'can',
         title: 'Ce qu’elle sait faire, et ce qu’elle ne fait pas',
         bullets: [
-          'Elle rédige, reformule, résume et traduit, et elle lit un document que vous joignez à la discussion.',
+          'Elle rédige, reformule, résume et traduit, elle lit un document que vous joignez à la discussion et regarde une image que vous joignez (une photo, une capture d’écran, un ticket).',
           'Elle peut chercher sur le web pour vous.',
           'Une fois branchés, elle peut lire vos notes, votre Gmail, votre Google Drive, votre agenda et vos contacts, et écrire des brouillons et de nouveaux documents.',
           'Elle n’envoie jamais d’e-mail et ne supprime jamais rien. Chaque e-mail qu’elle écrit attend dans vos Brouillons jusqu’à ce que vous l’envoyiez vous-même.',
@@ -411,7 +411,7 @@ const FR: GuideText = {
         id: 'data',
         title: 'Ce qui quitte votre portable, et ce que l’hôte garde',
         bullets: [
-          'Quitte votre portable : vos messages, les passages de documents joints, de notes ou d’e-mails que l’assistant récupère pour répondre, et les mots d’une recherche web. Tout voyage chiffré vers l’ordinateur de l’hôte.',
+          'Quitte votre portable : vos messages, les images que vous joignez, les passages de documents joints, de notes ou d’e-mails que l’assistant récupère pour répondre, et les mots d’une recherche web. Tout voyage chiffré vers l’ordinateur de l’hôte.',
           'Reste sur votre portable : vos fichiers, votre coffre Obsidian et votre connexion Google. L’hôte ne reçoit jamais votre mot de passe ni votre jeton Google.',
           'L’ordinateur de l’hôte garde le nombre de jetons que vous avez utilisés chaque jour et le nombre de recherches, jamais les mots. La porte n’écrit aucune ligne de journal par requête, et le service de recherche tourne sans journal.',
           'Ce qui reste : pendant qu’une réponse s’écrit, et un moment après, votre conversation est dans la mémoire de l’ordinateur de l’hôte, parce que le modèle en a besoin. L’affirmation honnête est donc « rien sur l’ordinateur de l’hôte ne l’enregistre », pas « l’hôte ne peut pas regarder ». Respectez la liste « Ce qu’il ne faut jamais coller » de l’onglet Guide.',

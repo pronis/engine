@@ -93,8 +93,29 @@ def _message_estimated_chars(message: Message) -> int:
     return sum(len(part) for part in parts)
 
 
-def messages_to_dicts(messages: Sequence[Message]) -> List[Dict[str, Any]]:
-    """Convert ``Message`` objects to OpenAI-format dicts."""
+_DATA_URL_PREFIX = "data:"
+
+
+def _image_url(image: str) -> str:
+    """A picture as an OpenAI ``image_url``: data URLs as sent, bare base64
+    (the CLI's ``--image``) labelled JPEG, which servers sniff past anyway."""
+    if image.startswith(_DATA_URL_PREFIX):
+        return image
+    return f"data:image/jpeg;base64,{image}"
+
+
+def _bare_base64(image: str) -> str:
+    return image.split(",", 1)[1] if image.startswith(_DATA_URL_PREFIX) else image
+
+
+def messages_to_dicts(
+    messages: Sequence[Message], *, ollama_images: bool = False
+) -> List[Dict[str, Any]]:
+    """Convert ``Message`` objects to OpenAI-format dicts.
+
+    A message's pictures become ``image_url`` content parts, or, with
+    *ollama_images*, the bare base64 ``images`` array Ollama's /api/chat reads.
+    """
     out: List[Dict[str, Any]] = []
     for m in messages:
         d: Dict[str, Any] = {"role": m.role.value, "content": m.content}
@@ -114,10 +135,13 @@ def messages_to_dicts(messages: Sequence[Message]) -> List[Dict[str, Any]]:
             ]
         if m.tool_call_id:
             d["tool_call_id"] = m.tool_call_id
-        # Vision: forward base64 images to the engine. Ollama's /api/chat
-        # accepts an "images" array on a message; text messages skip this.
-        if getattr(m, "images", None):
-            d["images"] = list(m.images)
+        if m.images and ollama_images:
+            d["images"] = [_bare_base64(i) for i in m.images]
+        elif m.images:
+            d["content"] = [{"type": "text", "text": m.text}] + [
+                {"type": "image_url", "image_url": {"url": _image_url(i)}}
+                for i in m.images
+            ]
         out.append(d)
     return out
 
