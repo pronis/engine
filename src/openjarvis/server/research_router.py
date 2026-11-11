@@ -40,7 +40,7 @@ from openjarvis.connectors.embeddings import OllamaEmbedder
 from openjarvis.connectors.hybrid_search import HybridSearch
 from openjarvis.connectors.store import KnowledgeStore
 from openjarvis.core.config import DEFAULT_CONFIG_DIR, JarvisConfig, load_config
-from openjarvis.core.types import TelemetryRecord
+from openjarvis.core.types import TelemetryRecord, ToolResult
 from openjarvis.engine._base import InferenceEngine
 from openjarvis.engine._discovery import get_engine
 from openjarvis.security.taint import TaintLabel, TaintSet
@@ -572,6 +572,75 @@ async def _stream_research(
                 logger.debug("research: worker task ended with %s", exc)
 
 
+class _Run:
+    """One Deep Research tool call, owned by the engine rather than by the request
+    that started it: a client that loses its stream (a phone put in a pocket) and
+    sends the question again joins it, and a finished answer is kept for
+    ``KEEP_ANSWER_S``. It runs on its own thread, so no request's event loop
+    ending can stop it."""
+
+    def __init__(self) -> None:
+        self.steps: list[str] = []
+        self.result: Any = None
+        self.finished_at = 0.0
+        self.changed = threading.Condition()
+
+    def add(self, step: str | None = None, result: Any = None) -> None:
+        with self.changed:
+            if step is not None:
+                self.steps.append(step)
+            if result is not None:
+                self.result = result
+                self.finished_at = time.monotonic()
+            self.changed.notify_all()
+
+    def wait(self, seen: int, timeout: float) -> tuple[list[str], Any]:
+        """The steps after the first ``seen`` and the result, once either moved or
+        ``timeout`` passed."""
+        with self.changed:
+            self.changed.wait_for(
+                lambda: len(self.steps) > seen or self.result is not None, timeout
+            )
+            return self.steps[seen:], self.result
+
+
+# The runs of this engine by question; a failed one is dropped, so asking again retries.
+_RUNS: Dict[str, _Run] = {}
+# How long a finished answer is handed to the same question asked again.
+KEEP_ANSWER_S = 1800.0
+JOINED_STEP = "This question was already being researched: picking up that run."
+WAITING_STEP = "Waiting for the research already running to finish."
+
+
+def _start_run(tool: Any, question: str) -> _Run:
+    now = time.monotonic()
+    for old in [
+        q for q, r in _RUNS.items() if r.result and now - r.finished_at > KEEP_ANSWER_S
+    ]:
+        _RUNS.pop(old, None)
+    run = _Run()
+
+    def work() -> None:
+        try:
+            result = tool.execute(
+                question=question,
+                depth="extended",
+                on_progress=lambda text: run.add(step=text),
+            )
+        # The tool's own errors are ToolResults; anything else still ends the run.
+        except Exception as exc:
+            result = ToolResult(
+                tool_name=tool.spec.name, content=str(exc), success=False
+            )
+        if not result.success:
+            _RUNS.pop(question, None)
+        run.add(result=result)
+
+    _RUNS[question] = run
+    threading.Thread(target=work, name="deep-research", daemon=True).start()
+    return run
+
+
 async def _stream_tool_research(
     tool: Any, query: str, first_message: str
 ) -> AsyncGenerator[str, None]:
@@ -583,31 +652,30 @@ async def _stream_tool_research(
     still need an approval.
     """
     yield _sse({"type": "search_call", "arguments": {"query": query}})
-    loop = asyncio.get_running_loop()
-    steps: asyncio.Queue[str] = asyncio.Queue()
-
-    def on_progress(text: str) -> None:  # on the tool's thread
-        loop.call_soon_threadsafe(steps.put_nowait, text)
-
-    call = asyncio.ensure_future(
-        asyncio.to_thread(
-            tool.execute, question=query, depth="extended", on_progress=on_progress
-        )
-    )
-    # Each step the tool streams (the door's research: each page read or dropped) is a
-    # ``step`` event as it happens; a quiet stretch still gets its keepalive.
-    while not call.done() or not steps.empty():
-        step = asyncio.ensure_future(steps.get())
-        done, _ = await asyncio.wait(
-            {call, step}, timeout=KEEPALIVE_S, return_when=asyncio.FIRST_COMPLETED
-        )
-        if step in done:
-            yield _sse({"type": "step", "text": step.result()})
-            continue
-        step.cancel()
-        if not done:
+    question = query.strip()
+    run = _RUNS.get(question)
+    if run is not None and run.result is not None:
+        if time.monotonic() - run.finished_at > KEEP_ANSWER_S:
+            run = None
+    if run is not None:
+        yield _sse({"type": "step", "text": JOINED_STEP})
+    else:
+        if any(r.result is None for r in _RUNS.values()):
+            # The tool takes one call at a time: this one waits behind it.
+            yield _sse({"type": "step", "text": WAITING_STEP})
+        run = _start_run(tool, question)
+    # Every step so far, then each one as it happens; a quiet stretch still gets
+    # its keepalive.
+    seen = 0
+    while True:
+        fresh, result = await asyncio.to_thread(run.wait, seen, KEEPALIVE_S)
+        seen += len(fresh)
+        if not fresh and result is None:
             yield ": keepalive\n\n"
-    result = call.result()
+        for step in fresh:
+            yield _sse({"type": "step", "text": step})
+        if result is not None:
+            break
     yield _sse({"type": "search_result", "num_hits": None, "top_titles": []})
     if not result.success:
         yield _sse({"type": "error", "message": str(result.content)})
