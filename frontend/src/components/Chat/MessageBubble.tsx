@@ -1,4 +1,6 @@
 import { useState, useMemo } from 'react';
+import { WAITING_MARK } from '../../lib/chat-error';
+import { savedLang } from '../../lib/guestGuide';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
@@ -253,6 +255,11 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
           }}
         >
           {shown}
+          {message.queued && (
+            <div className="mt-1 text-xs" style={{ opacity: 0.7, whiteSpace: 'normal' }}>
+              {WAITING_MARK[savedLang()]}
+            </div>
+          )}
           {names.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2" style={{ whiteSpace: 'normal' }}>
               {names.map((name, i) => (

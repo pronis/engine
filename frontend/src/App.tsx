@@ -15,7 +15,7 @@ import { useAppStore } from './lib/store';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { LEADERBOARD_ENABLED } from './lib/supabase';
-import { loadGuestMode, remoteGuestMode, setGuestMode, shouldOpenOptIn, useGuestMode } from './lib/guest';
+import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, shouldOpenOptIn, toasterPlacement, useGuestMode } from './lib/guest';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { ReviewConsentGate } from './components/ReviewConsent';
 import { track, hashId } from './lib/analytics';
@@ -225,7 +225,7 @@ export default function App() {
           <Route path="agents" element={<AgentsPage />} />
         </Route>
       </Routes>
-      <Toaster position="bottom-right" visibleToasts={1} />
+      <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} />
       {commandPaletteOpen && <CommandPalette />}
       {optInModalOpen && guestMode !== true && (
         <OptInModal onClose={() => setOptInModalOpen(false)} />
