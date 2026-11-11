@@ -115,6 +115,8 @@ mails or posts something still asks for approval, as it would after the agent's
 own `web_search`. Give a slow server a `timeout` (seconds) in its `servers`
 entry: the HTTP transport's read timeout otherwise ends a long run at 60 s.
 
+The run belongs to the engine, not to the request that started it. If the app loses its stream partway (a phone put away, a network change) and sends the same question again, which it does on its own when it reconnects, the new request picks up that run: every step so far, then the answer. A finished answer is kept for 30 minutes (`KEEP_ANSWER_S`) for the same question; a failed run is not kept, so asking again tries again. A different question asked while a run is going says it is waiting for that run, since the tool takes one call at a time.
+
 ## Example Queries
 
 ```bash

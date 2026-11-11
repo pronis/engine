@@ -66,8 +66,10 @@ def _events(response) -> list[dict]:
 @pytest.fixture(autouse=True)
 def _clean_taints():
     chat_taint._taints.clear()
+    research_router._RUNS.clear()
     yield
     chat_taint._taints.clear()
+    research_router._RUNS.clear()
 
 
 def test_the_tool_answers_extended_and_the_conversation_is_tainted(monkeypatch):
@@ -171,3 +173,91 @@ def test_each_step_the_tool_streams_is_a_step_event_before_the_answer(monkeypatc
     kinds = [e["type"] for e in events]
     assert [e["text"] for e in events if e["type"] == "step"] == list(steps)
     assert kinds[:4] == ["search_call", "step", "step", "search_result"]
+
+
+def _synthesis(events: list[dict]) -> str:
+    return "".join(e["text"] for e in events if e["type"] == "synthesis")
+
+
+def test_the_same_question_sent_again_joins_the_run_instead_of_starting_one(
+    monkeypatch,
+):
+    # 2026-11-11: the phone lost its stream mid-run, the app re-sent the question on
+    # reconnect, and each re-send queued a new 10-minute run while the first answer
+    # went nowhere. A re-send now gets the run already going, steps and answer.
+    import threading
+    import time as _time
+
+    started = threading.Event()
+
+    class _Slow(_Tool):
+        def execute(self, **params):
+            params["on_progress"]("Searching the web: q")
+            started.set()
+            _time.sleep(0.4)
+            return super().execute(**params)
+
+    tool = _Slow(ToolResult(tool_name="research", content=ANSWER, success=True))
+    client = _client(monkeypatch, "research", [tool])
+    replies: list = []
+    first = threading.Thread(
+        target=lambda: replies.append(client.post("/api/research", json={"query": "q"}))
+    )
+    first.start()
+    assert started.wait(5)
+    again = _events(client.post("/api/research", json={"query": " q "}))
+    first.join(5)
+
+    assert len(tool.calls) == 1
+    assert _synthesis(again) == ANSWER
+    assert _synthesis(_events(replies[0])) == ANSWER
+    assert "Searching the web: q" in [e["text"] for e in again if e["type"] == "step"]
+
+    # Sent once more after it finished (the app came back late): the kept answer.
+    late = _events(client.post("/api/research", json={"query": "q"}))
+    assert len(tool.calls) == 1
+    assert _synthesis(late) == ANSWER
+
+
+def test_a_failed_run_is_not_kept_so_asking_again_runs_again(monkeypatch):
+    tool = _Tool(ToolResult(tool_name="research", content="busy", success=False))
+    client = _client(monkeypatch, "research", [tool])
+    client.post("/api/research", json={"query": "q"})
+    client.post("/api/research", json={"query": "q"})
+    assert len(tool.calls) == 2
+
+
+def test_a_kept_answer_expires(monkeypatch):
+    tool = _Tool(ToolResult(tool_name="research", content=ANSWER, success=True))
+    client = _client(monkeypatch, "research", [tool])
+    client.post("/api/research", json={"query": "q"})
+    monkeypatch.setattr(research_router, "KEEP_ANSWER_S", 0.0)
+    client.post("/api/research", json={"query": "q"})
+    assert len(tool.calls) == 2
+
+
+def test_another_question_says_it_waits_for_the_research_already_running(monkeypatch):
+    import threading
+    import time as _time
+
+    started = threading.Event()
+
+    class _Slow(_Tool):
+        def execute(self, **params):
+            started.set()
+            _time.sleep(0.3)
+            return super().execute(**params)
+
+    tool = _Slow(ToolResult(tool_name="research", content=ANSWER, success=True))
+    client = _client(monkeypatch, "research", [tool])
+    first = threading.Thread(
+        target=lambda: client.post("/api/research", json={"query": "a"})
+    )
+    first.start()
+    assert started.wait(5)
+    other = _events(client.post("/api/research", json={"query": "b"}))
+    first.join(5)
+    assert research_router.WAITING_STEP in [
+        e["text"] for e in other if e["type"] == "step"
+    ]
+    assert _synthesis(other) == ANSWER
