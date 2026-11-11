@@ -63,7 +63,7 @@ TOOL_CLASSES: Dict[str, str] = {
 #: nor a remembered "always allow" answers them, and with confirmation off they
 #: are denied. A constant, not a setting: loosening it is a code change.
 ALWAYS_ASK: FrozenSet[str] = frozenset(
-    {"research_private", "spawn_session", "imap_draft"}
+    {"research_private", "code", "imap_draft"}
 )
 
 #: Always a secret root: it holds the owner's cockpit token, and whoever holds

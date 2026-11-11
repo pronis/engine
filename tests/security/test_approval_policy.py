@@ -574,8 +574,8 @@ class TestNamesSecret:
         ap.configure_secret_paths(None)
         assert ap.names_secret({"p": f"{notes}/a.md"}) is False
 
-    def test_spawn_session_always_asks(self) -> None:
-        assert ap.always_asks("spawn_session", ap.READ) is True
+    def test_code_always_asks(self) -> None:
+        assert ap.always_asks("code", ap.READ) is True
 
 
 class TestSecretGate:
