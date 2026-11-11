@@ -47,6 +47,7 @@ _EVENT_MAP = {
     EventType.INFERENCE_END: "inference_end",
     EventType.TOOL_CALL_START: "tool_call_start",
     EventType.TOOL_CALL_END: "tool_call_end",
+    EventType.TOOL_CALL_PROGRESS: "tool_call_progress",
 }
 
 # Sentinel signalling that the agent thread has finished

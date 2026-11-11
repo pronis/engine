@@ -1120,6 +1120,7 @@ async def _handle_agent_stream(
         tool_events = [
             (EventType.TOOL_CALL_START, _tool_event("tool_call_start")),
             (EventType.TOOL_CALL_END, _tool_event("tool_call_end")),
+            (EventType.TOOL_CALL_PROGRESS, _tool_event("tool_call_progress")),
         ]
         for event_type, cb in tool_events if bus is not None else []:
             bus.subscribe(event_type, cb)

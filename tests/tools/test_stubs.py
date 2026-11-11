@@ -347,6 +347,51 @@ class TestToolExecutor:
         end = [e for e in bus.history if e.event_type == EventType.TOOL_CALL_END][0]
         assert end.data["success"] is False
 
+    def test_a_streaming_tools_steps_reach_the_bus_between_start_and_end(self):
+        class _Steps(_EchoTool):
+            streams_progress = True
+
+            def execute(self, **params) -> ToolResult:
+                on_progress = params.pop("on_progress")
+                on_progress("Searching the web: ping")
+                on_progress("Reading https://example.org")
+                return super().execute(**params)
+
+        bus = EventBus(record_history=True)
+        ToolExecutor([_Steps()], bus=bus).execute(
+            ToolCall(id="1", name="echo", arguments='{"text":"ping"}')
+        )
+        kinds = [e.event_type for e in bus.history]
+        steps = [
+            e.data for e in bus.history if e.event_type == EventType.TOOL_CALL_PROGRESS
+        ]
+        assert [s["text"] for s in steps] == [
+            "Searching the web: ping",
+            "Reading https://example.org",
+        ]
+        assert steps[0]["tool"] == "echo"
+        assert kinds.index(EventType.TOOL_CALL_START) < kinds.index(
+            EventType.TOOL_CALL_PROGRESS
+        )
+        assert kinds.index(EventType.TOOL_CALL_END) > len(kinds) - 2
+        start = next(
+            e for e in bus.history if e.event_type == EventType.TOOL_CALL_START
+        )
+        assert "on_progress" not in start.data["arguments"]
+
+    def test_a_plain_tool_gets_no_progress_argument(self):
+        seen = {}
+
+        class _Plain(_EchoTool):
+            def execute(self, **params) -> ToolResult:
+                seen.update(params)
+                return super().execute(**params)
+
+        ToolExecutor([_Plain()], bus=EventBus()).execute(
+            ToolCall(id="1", name="echo", arguments='{"text":"ok"}')
+        )
+        assert seen == {"text": "ok"}
+
     def test_no_bus_works(self):
         executor = ToolExecutor([_EchoTool()])
         call = ToolCall(id="1", name="echo", arguments='{"text":"ok"}')

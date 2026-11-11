@@ -40,7 +40,12 @@ export function ToolCallCard({ toolCall }: Props) {
   // Persisted conversations may contain the pre-fix object payload despite
   // the TypeScript contract, so normalize again at the final render boundary.
   const argumentsText = serializeToolCallArguments(toolCall.arguments);
-  const preview = previewArgs(argumentsText);
+  const steps = toolCall.steps ?? [];
+  // While the tool runs, the line shows what it is doing now rather than its arguments.
+  const preview =
+    toolCall.status === 'running' && steps.length > 0
+      ? steps[steps.length - 1]
+      : previewArgs(argumentsText);
 
   return (
     <>
@@ -128,6 +133,35 @@ export function ToolCallCard({ toolCall }: Props) {
               >
                 {formatJson(argumentsText)}
               </pre>
+            </div>
+          )}
+          {steps.length > 0 && (
+            <div className="mt-1.5">
+              <div
+                style={{
+                  color: 'var(--color-text-tertiary)',
+                  fontSize: 9.5,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  marginBottom: 3,
+                }}
+              >
+                steps
+              </div>
+              <ol
+                className="overflow-auto"
+                style={{
+                  color: 'var(--color-text-secondary)',
+                  fontSize: 11,
+                  lineHeight: 1.4,
+                  maxHeight: 180,
+                  wordBreak: 'break-word',
+                }}
+              >
+                {steps.map((step, i) => (
+                  <li key={i}>{step}</li>
+                ))}
+              </ol>
             </div>
           )}
           {toolCall.result && (

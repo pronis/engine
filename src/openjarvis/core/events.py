@@ -28,6 +28,7 @@ class EventType(str, Enum):
     INFERENCE_END = "inference_end"
     TOOL_CALL_START = "tool_call_start"
     TOOL_CALL_END = "tool_call_end"
+    TOOL_CALL_PROGRESS = "tool_call_progress"
     MEMORY_STORE = "memory_store"
     MEMORY_RETRIEVE = "memory_retrieve"
     CHAT_EXCHANGE_COMPLETED = "chat_exchange_completed"

@@ -599,9 +599,20 @@ class ToolExecutor:
         t0 = time.time()
         # The workers are shared threads; carry this turn's context variables
         # (e.g. whether it may write memory) into the one that runs the tool.
-        future = _TOOL_RUNNER.submit(
-            functools.partial(contextvars.copy_context().run, tool.execute), **params
-        )
+        run = functools.partial(contextvars.copy_context().run, tool.execute)
+        if self._bus and getattr(tool, "streams_progress", False):
+            # A tool whose server streams its steps (a research run) reports each
+            # one as it happens, so any chat shows the work, not only Deep Research.
+            bus, name, agent = self._bus, tool_call.name, self._agent_id
+
+            def on_progress(text: str) -> None:
+                bus.publish(
+                    EventType.TOOL_CALL_PROGRESS,
+                    {"tool": name, "text": text, "agent": agent},
+                )
+
+            run = functools.partial(run, on_progress=on_progress)
+        future = _TOOL_RUNNER.submit(run, **params)
         try:
             if future is None:
                 result = ToolResult(

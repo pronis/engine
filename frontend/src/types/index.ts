@@ -44,6 +44,8 @@ export interface ToolCallInfo {
   latency?: number;
   /** file name of a picture the tool saved on the engine (`image_generate`); the bytes stay there */
   image?: string;
+  /** what the tool reported doing while it ran, in order (a research run's searches and reads) */
+  steps?: string[];
 }
 
 export interface TokenUsage {
