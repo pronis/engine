@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Download } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { keepPictures, picturesLoaded, picturesOf } from '../../lib/pictures';
 
@@ -30,14 +31,50 @@ export async function fetchImageUrl(name: string): Promise<string> {
   return URL.createObjectURL(blob);
 }
 
-export function GeneratedImageView({ url, failed }: { url: string | null; failed: boolean }) {
+type Gallery = { save(dataUrl: string, name: string): boolean };
+
+/** Saves a shown picture: into the phone's gallery through the Android app's bridge, else as a browser download. */
+export function savePicture(name: string): 'gallery' | 'download' | null {
+  const [kept] = picturesOf(name);
+  if (!kept) return null;
+  const gallery = (window as unknown as { HaiGallery?: Gallery }).HaiGallery;
+  if (gallery) return gallery.save(kept.url, name) ? 'gallery' : null;
+  const a = document.createElement('a');
+  a.href = kept.url;
+  a.download = name;
+  a.click();
+  return 'download';
+}
+
+function SaveButton({ name }: { name: string }) {
+  const [saved, setSaved] = useState<'gallery' | 'download' | null | undefined>(undefined);
+  return (
+    <button
+      type="button"
+      data-save-picture
+      onClick={() => setSaved(savePicture(name))}
+      className="flex items-center gap-1 text-xs mt-1 px-2 py-1 rounded-md"
+      style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-secondary)' }}
+    >
+      <Download size={12} />
+      {saved === undefined ? 'Save picture' : saved === 'gallery' ? 'Saved to Pictures' : saved ? 'Downloaded' : 'Could not save'}
+    </button>
+  );
+}
+
+export function GeneratedImageView({ url, failed, name }: { url: string | null; failed: boolean; name?: string }) {
   if (failed) {
     return <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>The image is no longer available.</div>;
   }
   if (!url) {
     return <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>Loading the image…</div>;
   }
-  return <img src={url} alt="Generated image" className="rounded-md" style={{ maxWidth: '100%', maxHeight: 512 }} />;
+  return (
+    <div>
+      <img src={url} alt="Generated image" className="rounded-md" style={{ maxWidth: '100%', maxHeight: 512 }} />
+      {name && <SaveButton name={name} />}
+    </div>
+  );
 }
 
 export function GeneratedImage({ name }: { name: string }) {
@@ -55,5 +92,5 @@ export function GeneratedImage({ name }: { name: string }) {
       if (made) URL.revokeObjectURL(made);
     };
   }, [name]);
-  return <GeneratedImageView url={url} failed={failed} />;
+  return <GeneratedImageView url={url} failed={failed} name={name} />;
 }

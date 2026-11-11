@@ -5,7 +5,7 @@ vi.mock('../../lib/api', () => ({ apiFetch: vi.fn() }));
 
 import { apiFetch } from '../../lib/api';
 import { ToolCallCard } from './ToolCallCard';
-import { GeneratedImageView, fetchImageUrl } from './GeneratedImage';
+import { GeneratedImageView, fetchImageUrl, savePicture } from './GeneratedImage';
 
 const NAME = 'a'.repeat(32) + '.png';
 
@@ -39,8 +39,22 @@ describe('generated image', () => {
     expect(await fetchImageUrl(name)).toBe('data:image/png;base64,cG5n');
   });
 
+  it('a shown picture goes to the phone gallery as the PNG it is', async () => {
+    const name = 'd'.repeat(32) + '.png';
+    const save = vi.fn(() => true);
+    vi.stubGlobal('window', { HaiGallery: { save } });
+    expect(savePicture(name)).toBe(null); // not shown yet: nothing to save
+    vi.mocked(apiFetch).mockResolvedValue(new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }));
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:made', revokeObjectURL: () => {} });
+    await fetchImageUrl(name);
+    expect(savePicture(name)).toBe('gallery');
+    expect(save).toHaveBeenCalledWith('data:image/png;base64,cG5n', name);
+    vi.unstubAllGlobals();
+  });
+
   it('shows the picture, a loading line, or the gone line', () => {
     expect(renderToStaticMarkup(<GeneratedImageView url="blob:x" failed={false} />)).toContain('<img src="blob:x"');
+    expect(renderToStaticMarkup(<GeneratedImageView url="blob:x" failed={false} name={NAME} />)).toContain('Save picture');
     expect(renderToStaticMarkup(<GeneratedImageView url={null} failed={false} />)).toContain('Loading');
     expect(renderToStaticMarkup(<GeneratedImageView url={null} failed />)).toContain('no longer available');
   });
