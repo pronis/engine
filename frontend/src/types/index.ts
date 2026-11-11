@@ -178,6 +178,8 @@ export interface ModelInfo {
   object: string;
   created: number;
   owned_by: string;
+  /** The backend's display name for the id (`local` is the model behind it). */
+  name?: string | null;
 }
 
 export interface ProviderSavings {

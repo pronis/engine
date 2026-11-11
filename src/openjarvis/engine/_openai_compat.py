@@ -454,8 +454,9 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         return [m["id"] for m in rows]
 
     def model_name(self, model: str) -> str | None:
-        """Display name from the server's own list; listed once if never seen."""
-        if getattr(self, "_names", None) is None:
+        """Display name from the server's own list, listed again on a miss (the
+        box may have changed model since the last listing)."""
+        if model not in (getattr(self, "_names", None) or {}):
             self.list_models()
         return (getattr(self, "_names", None) or {}).get(model)
 

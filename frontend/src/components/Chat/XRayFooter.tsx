@@ -16,16 +16,15 @@ function formatMs(ms: number): string {
 export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
   const [expanded, setExpanded] = useState(false);
 
-  // Build collapsed summary parts. For Deep Research responses we hide the
-  // chat-side engine/model (which doesn't reflect the planner that actually
-  // produced the answer) and label the response with the mode instead.
+  // Build collapsed summary parts. A Deep Research response is labelled with
+  // the mode, followed by the model that produced it when one is known.
   const parts: string[] = [];
+  // The backend's own name for the model, when it gives one, over the alias.
+  const model = telemetry?.model_name || telemetry?.model_id;
   if (isResearch) {
-    parts.push('Deep Research');
+    parts.push(model ? `Deep Research \u00B7 ${shortModelName(model)}` : 'Deep Research');
   } else {
     if (telemetry?.engine) parts.push(telemetry.engine);
-    // The backend's own name for the model, when it gives one, over the alias.
-    const model = telemetry?.model_name || telemetry?.model_id;
     if (model) parts.push(shortModelName(model));
   }
   if (telemetry?.complexity_tier) parts.push(telemetry.complexity_tier);
@@ -44,6 +43,7 @@ export function XRayFooter({ usage, telemetry, isResearch = false }: Props) {
   const rows: Array<{ label: string; value: string; color?: string }> = [];
   if (isResearch) {
     rows.push({ label: 'Mode', value: 'Deep Research' });
+    if (model) rows.push({ label: 'Model', value: model });
   } else if (telemetry?.engine) {
     const modelDetail = telemetry.model_name || telemetry.model_id || '';
     rows.push({ label: 'Engine', value: `${telemetry.engine}${modelDetail ? ` (${modelDetail})` : ''}` });

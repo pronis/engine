@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { engineFromCompletionChunk, resolveChatEngine } from './chat-telemetry';
+import { engineFromCompletionChunk, modelDisplayName, resolveChatEngine } from './chat-telemetry';
 
 describe('chat engine telemetry', () => {
   it('reads the routed engine from the completion finish chunk', () => {
@@ -98,5 +98,16 @@ describe('shortModelName', () => {
     ['', ''],
   ])('%s -> %s', (input, expected) => {
     expect(shortModelName(input)).toBe(expected);
+  });
+});
+
+describe('modelDisplayName', () => {
+  const models = [{ id: 'local', name: 'Qwen3.6-35B-A3B' }, { id: 'plain' }];
+  it('prefers the backend name over the id', () => {
+    expect(modelDisplayName(models, 'local')).toBe('Qwen3.6-35B-A3B');
+  });
+  it('falls back to the id without a name or a row', () => {
+    expect(modelDisplayName(models, 'plain')).toBe('plain');
+    expect(modelDisplayName(models, 'gone')).toBe('gone');
   });
 });

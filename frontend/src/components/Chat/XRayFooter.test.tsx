@@ -21,3 +21,17 @@ describe('XRayFooter model', () => {
     expect(html).toContain('lmstudio - local');
   });
 });
+
+describe('XRayFooter deep research', () => {
+  it('labels the mode and names the model', () => {
+    const html = renderToStaticMarkup(
+      <XRayFooter isResearch telemetry={{ engine: 'lmstudio', model_id: 'local', model_name: NAME }} />,
+    );
+    expect(html).toContain('Deep Research · Nemotron-4B');
+  });
+
+  it('is just the mode when no model is known', () => {
+    const html = renderToStaticMarkup(<XRayFooter isResearch telemetry={{ total_ms: 1500 }} />);
+    expect(html).toContain('Deep Research - 1.5s');
+  });
+});

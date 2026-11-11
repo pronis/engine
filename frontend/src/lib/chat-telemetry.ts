@@ -46,6 +46,14 @@ export function resolveChatEngine({
     : 'ollama';
 }
 
+// What a model is called on screen: the backend's name for it, else the id.
+export function modelDisplayName(
+  models: ReadonlyArray<{ id: string; name?: string | null }>,
+  id: string,
+): string {
+  return models.find((m) => m.id === id)?.name || id;
+}
+
 const VENDORS = new Set([
   'nvidia', 'meta', 'mistralai', 'google', 'microsoft', 'openai', 'anthropic',
   'deepseek-ai', 'ibm', 'amd', 'apple', 'unsloth',
