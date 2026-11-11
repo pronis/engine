@@ -62,7 +62,9 @@ TOOL_CLASSES: Dict[str, str] = {
 #: Tools that park for the owner on every call, in every context: neither a bar
 #: nor a remembered "always allow" answers them, and with confirmation off they
 #: are denied. A constant, not a setting: loosening it is a code change.
-ALWAYS_ASK: FrozenSet[str] = frozenset({"research_private", "spawn_session"})
+ALWAYS_ASK: FrozenSet[str] = frozenset(
+    {"research_private", "spawn_session", "imap_draft"}
+)
 
 #: Always a secret root: it holds the owner's cockpit token, and whoever holds
 #: that approves their own cards. ``security.secret_paths`` adds to it.
