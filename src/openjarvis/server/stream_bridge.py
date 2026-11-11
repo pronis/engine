@@ -17,7 +17,10 @@ from fastapi.responses import StreamingResponse
 
 from openjarvis.agents._stubs import AgentContext, BaseAgent
 from openjarvis.core.events import Event, EventBus, EventType
-from openjarvis.engine._base import looks_like_context_length_error
+from openjarvis.engine._base import (
+    EngineConnectionError,
+    looks_like_context_length_error,
+)
 from openjarvis.server.models import (
     ChatCompletionChunk,
     ChatCompletionRequest,
@@ -25,6 +28,17 @@ from openjarvis.server.models import (
     StreamChoice,
     UsageInfo,
 )
+
+
+def _coded(exc: BaseException | None) -> EngineConnectionError | None:
+    """The first ``EngineConnectionError`` with a ``code`` in ``exc``'s cause chain."""
+    for _ in range(10):
+        if exc is None:
+            return None
+        if isinstance(exc, EngineConnectionError) and exc.code:
+            return exc
+        exc = exc.__cause__ or exc.__context__
+    return None
 
 # EventTypes we subscribe to and their corresponding SSE event names
 _EVENT_MAP = {
@@ -258,6 +272,13 @@ class AgentStreamBridge:
                     error_content = f"The model returned an error: {error_str}"
                 else:
                     error_content = f"Sorry, an error occurred: {error_str}"
+                # The upstream's reason (a HAI door's refusal, an unreachable door)
+                # goes first as its own frame, so the app can word it; other clients
+                # still read the text below.
+                if failed := _coded(exc):
+                    reason = {"code": failed.code, "status": failed.status,
+                              "message": error_content}
+                    yield f"data: {json.dumps({'error': reason})}\n\n"
                 error_chunk = ChatCompletionChunk(
                     id=self._chunk_id,
                     model=self._model,

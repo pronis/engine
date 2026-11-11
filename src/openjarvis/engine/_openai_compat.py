@@ -14,6 +14,7 @@ from openjarvis.engine._base import (
     EngineConnectionError,
     EngineContextLengthError,
     InferenceEngine,
+    error_code,
     estimate_prompt_tokens,
     messages_to_dicts,
 )
@@ -219,7 +220,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     resp.raise_for_status()
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
             raise EngineConnectionError(
-                f"{self.engine_id} engine not reachable at {self._host}"
+                f"{self.engine_id} engine not reachable at {self._host}",
+                code="unreachable",
             ) from exc
         except httpx.HTTPStatusError as exc:
             error_detail = exc.response.text.strip()
@@ -236,7 +238,9 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             detail_suffix = f": {error_detail}" if error_detail else ""
             raise EngineConnectionError(
                 f"{self.engine_id} engine at {self._host} returned HTTP "
-                f"{exc.response.status_code}{detail_suffix}"
+                f"{exc.response.status_code}{detail_suffix}",
+                status=exc.response.status_code,
+                code=error_code(error_detail),
             ) from exc
         data = resp if isinstance(resp, dict) else resp.json()
         note_answered_model(model, data.get("model"))
@@ -343,7 +347,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             # of hanging indefinitely (see STREAM_TRANSPORT_ERRORS for why the
             # set is exactly this narrow).
             raise EngineConnectionError(
-                f"{self.engine_id} engine not reachable at {self._host}"
+                f"{self.engine_id} engine not reachable at {self._host}",
+                code="unreachable",
             ) from exc
 
     async def stream_full(
@@ -410,7 +415,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             # disconnect) map to a clean error; the set is kept narrow so
             # cancellation still propagates.
             raise EngineConnectionError(
-                f"{self.engine_id} engine not reachable at {self._host}"
+                f"{self.engine_id} engine not reachable at {self._host}",
+                code="unreachable",
             ) from exc
 
     def list_models(self) -> List[str]:

@@ -213,6 +213,29 @@ class TestVLLMErrors:
             )
         assert isinstance(exc_info.value.__cause__, httpx.HTTPStatusError)
 
+    def test_http_error_carries_status_and_the_body_code(self, respx_mock) -> None:
+        """A HAI door names its refusal in ``error.code``; the chat stream relays it."""
+        engine = _make_engine()
+        respx_mock.post(f"{VLLM_HOST}/v1/chat/completions").mock(
+            return_value=httpx.Response(
+                503,
+                json={"error": {"message": "busy", "type": "x", "code": "owner_busy"}},
+            )
+        )
+        with pytest.raises(EngineConnectionError) as exc_info:
+            engine.generate([Message(role=Role.USER, content="Hi")], model="m")
+        assert (exc_info.value.status, exc_info.value.code) == (503, "owner_busy")
+
+    def test_connect_error_is_coded_unreachable(self) -> None:
+        engine = VLLMEngine(host="http://localhost:19999")
+        with respx.mock:
+            respx.post("http://localhost:19999/v1/chat/completions").mock(
+                side_effect=httpx.ConnectError("refused")
+            )
+            with pytest.raises(EngineConnectionError) as exc_info:
+                engine.generate([Message(role=Role.USER, content="Hi")], model="m")
+        assert exc_info.value.code == "unreachable"
+
     def test_timeout_raises_connection_error(self) -> None:
         engine = _make_engine()
         with respx.mock:

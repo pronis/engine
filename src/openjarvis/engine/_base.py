@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any, Dict, List
 
@@ -10,7 +11,30 @@ from openjarvis.engine._stubs import InferenceEngine
 
 
 class EngineConnectionError(Exception):
-    """Raised when an engine is unreachable."""
+    """Raised when an engine is unreachable or answered an HTTP error.
+
+    ``status`` is that HTTP status, and ``code`` the OpenAI-shaped body's
+    ``error.code`` (a HAI door names its refusal there, e.g. ``owner_busy``), or
+    ``unreachable``; the chat stream hands both to the app, which words them in
+    the user's language.
+    """
+
+    def __init__(
+        self, message: str = "", *, status: int | None = None, code: str = ""
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def error_code(detail: str) -> str:
+    """``error.code`` (else ``error.type``) of an OpenAI-shaped error body, or ""."""
+    try:
+        err = json.loads(detail).get("error")
+    except (ValueError, AttributeError):
+        return ""
+    code = (err.get("code") or err.get("type")) if isinstance(err, dict) else None
+    return code if isinstance(code, str) else ""
 
 
 class EngineContextLengthError(EngineConnectionError):
