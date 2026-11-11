@@ -357,6 +357,24 @@ class OrchestratorAgent(ToolUsingAgent):
     # Function-calling mode (original behaviour)
     # ------------------------------------------------------------------
 
+    def _tool_to_use(self, context: Optional[AgentContext]):
+        """The available tool `context.metadata["use_tool"]` names, else None."""
+        name = context.metadata.get("use_tool") if context is not None else None
+        for tool in self._tools if name else []:
+            if tool.spec.name == name and tool.available():
+                return tool
+        return None
+
+    @staticmethod
+    def _direct_call(tool, text: str) -> dict:
+        required = tool.spec.parameters.get("required") or []
+        args = {required[0]: text} if required else {}
+        return {
+            "id": "call_use_tool",
+            "name": tool.spec.name,
+            "arguments": json.dumps(args),
+        }
+
     def _run_function_calling(
         self,
         input: str,
@@ -376,6 +394,8 @@ class OrchestratorAgent(ToolUsingAgent):
         turns = 0
         total_prompt_tokens = 0
         total_completion_tokens = 0
+        # The app's Image button names a tool the turn's first call must use.
+        must_use = self._tool_to_use(context)
 
         for _turn in range(self._max_turns):
             if turn_stop.stopped():
@@ -394,6 +414,10 @@ class OrchestratorAgent(ToolUsingAgent):
             )
             if openai_tools:
                 gen_kwargs["tools"] = openai_tools
+            forced = must_use is not None and turns == 1
+            if forced:
+                gen_kwargs["tools"] = [must_use.to_openai_function()]
+                gen_kwargs["tool_choice"] = "required"
 
             try:
                 result = self._generate(messages, **gen_kwargs)
@@ -411,6 +435,13 @@ class OrchestratorAgent(ToolUsingAgent):
 
             content = result.get("content", "")
             raw_tool_calls = result.get("tool_calls", [])
+            if forced and not any(
+                tc.get("name") == must_use.spec.name for tc in raw_tool_calls
+            ):
+                # A model that answers in words (a small one said it cannot make
+                # images, 2026-11-11) still has the tool called, with the
+                # person's own words as its main argument.
+                content, raw_tool_calls = "", [self._direct_call(must_use, input)]
 
             # No tool calls -> check continuation, then final answer
             if not raw_tool_calls:

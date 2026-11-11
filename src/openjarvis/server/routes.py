@@ -948,6 +948,8 @@ def _handle_agent(
     input_text = req.messages[-1].content if req.messages else ""
     if req.messages and req.messages[-1].images:
         ctx.metadata["images"] = list(req.messages[-1].images)
+    if req.use_tool:
+        ctx.metadata["use_tool"] = req.use_tool
 
     # Override agent model for this request if the caller specified one.
     # Locked for the full override-run-restore cycle (#759): only the

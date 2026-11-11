@@ -250,6 +250,9 @@ interface AppState {
   // Deep Research toggle
   deepResearch: boolean;
   setDeepResearch: (on: boolean) => void;
+  // Each message asks for a picture (the engine's image_generate tool).
+  imageMode: boolean;
+  setImageMode: (on: boolean) => void;
 
   // Composer draft — store-backed so a finished transcription can land in it
   // as editable text without anything sending it
@@ -552,7 +555,10 @@ export const useAppStore = create<AppState>((set, get) => {
 
     // ── Deep Research ─────────────────────────────────────────────
     deepResearch: false,
-    setDeepResearch: (on: boolean) => set({ deepResearch: on }),
+    // One mode at a time: Deep Research answers in text, Image in a picture.
+    setDeepResearch: (on: boolean) => set(on ? { deepResearch: true, imageMode: false } : { deepResearch: false }),
+    imageMode: false,
+    setImageMode: (on: boolean) => set(on ? { imageMode: true, deepResearch: false } : { imageMode: false }),
 
     // ── Composer draft ────────────────────────────────────────────
     composerDraft: '',

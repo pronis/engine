@@ -228,3 +228,45 @@ def test_agent_stream_sends_this_turns_tool_events():
     answer = next(i for i, f in enumerate(frames) if "Here it is." in f)
     end = next(i for i, f in enumerate(frames) if f.startswith("event: tool_call_end"))
     assert end < answer
+
+
+class _ContextAgent:
+    _model = "configured-model"
+
+    def __init__(self):
+        self.metadata = None
+
+    def run(self, input_text, context=None):  # noqa: ARG002
+        self.metadata = dict(context.metadata)
+        return AgentResult(content="ok", tool_results=[], metadata={})
+
+
+@pytest.mark.parametrize("stream_events", [False, True])
+def test_the_tool_the_app_asks_for_reaches_the_agent(stream_events):
+    from openjarvis.core.events import EventBus
+
+    agent = _ContextAgent()
+    agent._engine = SimpleNamespace(stream_full=None)
+    request = ChatCompletionRequest(
+        model="m",
+        messages=[{"role": "user", "content": "a cat"}],
+        stream=True,
+        use_tool="image_generate",
+    )
+
+    async def collect() -> None:
+        response = await _handle_agent_stream(
+            agent,
+            "m",
+            request,
+            None,
+            bus=EventBus(),
+            app_config=SimpleNamespace(
+                server=SimpleNamespace(stream_events=stream_events)
+            ),
+        )
+        async for _ in response.body_iterator:
+            pass
+
+    asyncio.run(collect())
+    assert agent.metadata["use_tool"] == "image_generate"

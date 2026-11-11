@@ -9,6 +9,8 @@ export interface ChatRequest {
   stream: true;
   temperature?: number;
   max_tokens?: number;
+  // A tool the turn must call: 'image_generate' while the Image chip is on.
+  use_tool?: string;
 }
 
 // A request the OS cut while the app was in the background is sent again once it is

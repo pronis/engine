@@ -189,6 +189,8 @@ class AgentStreamBridge:
         )
         if self._request.messages and self._request.messages[-1].images:
             ctx.metadata["images"] = list(self._request.messages[-1].images)
+        if self._request.use_tool:
+            ctx.metadata["use_tool"] = self._request.use_tool
 
         # Override agent model for this request if the caller specified one
         with self._model_lock or nullcontext():
