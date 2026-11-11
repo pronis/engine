@@ -1,5 +1,6 @@
 import { LEADERBOARD_ENABLED } from './supabase';
 import { useSyncExternalStore } from 'react';
+import type { ToasterProps } from 'sonner';
 
 /**
  * Guest mode: the desktop build was made for staff of one owner and starts on
@@ -138,6 +139,13 @@ export function emptyChatHint(guestMode: boolean | null): string {
 
 /** The Android build: one gate for everything that only makes sense on a phone. */
 export const phoneBuild = (): boolean => !!import.meta.env.VITE_REMOTE_AGENT;
+
+/** On the phone a toast at the bottom covers the composer: it sits under the 48 px top bar instead. */
+export function toasterPlacement(phone: boolean): Pick<ToasterProps, 'position' | 'offset' | 'mobileOffset'> {
+  if (!phone) return { position: 'bottom-right' };
+  const below = { top: 56 };
+  return { position: 'top-center', offset: below, mobileOffset: below };
+}
 
 /** The phone build's door serves no websocket, so the agent event stream is not opened there. */
 export function agentStreamWanted(remoteBuild: boolean): boolean {
