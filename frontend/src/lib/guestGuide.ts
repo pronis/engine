@@ -469,3 +469,16 @@ export function pickLang(saved: string | null, browser: string | undefined): Lan
   if (saved === 'en' || saved === 'fr') return saved;
   return (browser ?? '').toLowerCase().startsWith('fr') ? 'fr' : 'en';
 }
+
+export const GUIDE_LANG_KEY = 'guest-guide-lang';
+
+/** The language the guest picked in the guide, else the browser's. */
+export function savedLang(): Lang {
+  let saved: string | null = null;
+  try {
+    saved = localStorage.getItem(GUIDE_LANG_KEY);
+  } catch {
+    // storage can be blocked; the browser language decides
+  }
+  return pickLang(saved, typeof navigator === 'undefined' ? undefined : navigator.language);
+}

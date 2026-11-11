@@ -1,4 +1,3 @@
-import { isTauri } from './api';
 import { stripThinkTags } from './message-text';
 
 export const ANSWER_READY_TITLE = 'Answer ready';
@@ -16,14 +15,23 @@ export function previewText(markdown: string): string {
   return plain.length > BODY_MAX ? `${plain.slice(0, BODY_MAX).trimEnd()}…` : plain;
 }
 
+const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+
 /**
- * A finished chat answer while the window is in the background: one system notification.
- * No-op outside the desktop app and while focused. There is no existing on/off setting for
- * system notifications to honour. shortcut: clicking does not focus the window — the
- * plugin's onAction is mobile-only.
+ * A finished chat answer while the app is in the background: one system notification.
+ * The Android build runs with VITE_REMOTE_AGENT, so `isTauri()` is false there: test the shell
+ * itself. Hidden is the background test on both; the desktop also counts an unfocused window,
+ * Android's WebView often reports no focus while in front. Android suspends a backgrounded
+ * WebView (see resume.ts), so this only fires while the process still runs: a foreground
+ * service would be needed to notify reliably after that. shortcut: clicking does not focus the
+ * window, the plugin's onAction is mobile-only.
  */
 export async function notifyAnswerReady(answer: string): Promise<void> {
-  if (!isTauri() || document.hasFocus()) return;
+  if (!inShell()) return;
+  const away =
+    document.visibilityState === 'hidden' ||
+    (!import.meta.env.VITE_REMOTE_AGENT && !document.hasFocus());
+  if (!away) return;
   const body = previewText(answer);
   if (!body) return;
   try {

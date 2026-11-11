@@ -1,7 +1,7 @@
 import { doorOf } from './androidUpdate';
 import { isTauri } from './api';
 import { remoteGuestMode } from './guest';
-import { pickLang, type Lang } from './guestGuide';
+import type { Lang } from './guestGuide';
 import { splitComposed } from './attachments';
 import { stripThinkTags } from './message-text';
 import { useAppStore } from './store';
@@ -15,7 +15,6 @@ export type ShareReviews = 'unset' | 'on' | 'off';
 
 const QUESTION_MAX = 32000;
 const SHORT_MAX = 200;
-const LANG_KEY = 'guest-guide-lang';
 
 /** The build's door, or null when this is not a guest build (the feature is then absent). */
 export async function reviewDoor(): Promise<string | null> {
@@ -122,16 +121,6 @@ export async function fetchOwner(door: string): Promise<string> {
   } catch {
     return '';
   }
-}
-
-export function reviewLang(): Lang {
-  let saved: string | null = null;
-  try {
-    saved = localStorage.getItem(LANG_KEY);
-  } catch {
-    // storage can be blocked; the browser language decides
-  }
-  return pickLang(saved, typeof navigator === 'undefined' ? undefined : navigator.language);
 }
 
 export interface ReviewText {

@@ -1,18 +1,6 @@
 import { useState } from 'react';
 import { BookOpen, Check, Copy, Wrench } from 'lucide-react';
-import { GUIDE_TEXT, pickLang, type Lang, type Section, type TabId } from '../lib/guestGuide';
-
-const LANG_KEY = 'guest-guide-lang';
-
-function savedLang(): Lang {
-  let saved: string | null = null;
-  try {
-    saved = localStorage.getItem(LANG_KEY);
-  } catch {
-    // storage can be blocked; the browser language decides
-  }
-  return pickLang(saved, typeof navigator === 'undefined' ? undefined : navigator.language);
-}
+import { GUIDE_LANG_KEY, GUIDE_TEXT, savedLang, type Lang, type Section, type TabId } from '../lib/guestGuide';
 
 function PromptCard({ title, text, copy, copied }: { title: string; text: string; copy: string; copied: string }) {
   const [done, setDone] = useState(false);
@@ -83,7 +71,7 @@ export function GuestGuidePage({ initialTab = 'guide', initialLang }: { initialT
   const chooseLang = (l: Lang) => {
     setLang(l);
     try {
-      localStorage.setItem(LANG_KEY, l);
+      localStorage.setItem(GUIDE_LANG_KEY, l);
     } catch {
       // not saved; the choice still holds until the page closes
     }

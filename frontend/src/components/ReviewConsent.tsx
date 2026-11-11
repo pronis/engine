@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../lib/store';
-import type { Lang } from '../lib/guestGuide';
+import { savedLang, type Lang } from '../lib/guestGuide';
 import {
   fetchOwner,
   reviewDoor,
-  reviewLang,
   reviewText,
   setShareReviews,
   shareHistory,
@@ -27,7 +26,7 @@ export function useReviewContext(): { door: string | null; owner: string; lang: 
       live = false;
     };
   }, []);
-  return { door, owner, lang: reviewLang() };
+  return { door, owner, lang: savedLang() };
 }
 
 export function ReviewConsentDialog({
