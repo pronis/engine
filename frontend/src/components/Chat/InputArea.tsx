@@ -1,6 +1,6 @@
 import { getGuestMode, phoneBuild, sourceNoticesReady } from '../../lib/guest';
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { Send, Square, Paperclip, Search } from 'lucide-react';
+import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { streamChat, streamResearch, readNotice } from '../../lib/sse';
@@ -143,6 +143,8 @@ export function InputArea() {
   const modelLoading = useAppStore((s) => s.modelLoading);
   const deepResearch = useAppStore((s) => s.deepResearch);
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
+  const imageMode = useAppStore((s) => s.imageMode);
+  const setImageMode = useAppStore((s) => s.setImageMode);
   const corpusSync = useResearchCorpusSync(deepResearch);
   // Only a first question goes to Deep Research (`deepResearchFits`); later the chat answers.
   const researchShown = deepResearch && messages.length === 0;
@@ -478,7 +480,10 @@ export function InputArea() {
         }
       } else {
       for await (const sseEvent of streamChat(
-        { model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens },
+        {
+          model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens,
+          ...(imageMode ? { use_tool: 'image_generate' } : {}),
+        },
         controller.signal,
       )) {
         const eventName = sseEvent.event;
@@ -716,6 +721,7 @@ export function InputArea() {
     setStreamState,
     resetStream,
     deepResearch,
+    imageMode,
     temperature,
     maxTokens,
   ]);
@@ -779,11 +785,7 @@ export function InputArea() {
             disabled={streamState.isStreaming || messages.length > 0}
             aria-pressed={researchShown}
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
-            style={{
-              background: researchShown ? 'var(--color-accent-subtle)' : 'transparent',
-              border: `1px solid ${researchShown ? 'var(--color-accent)' : 'var(--color-border)'}`,
-              color: researchShown ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
-            }}
+            style={chipStyle(researchShown)}
             title={
               messages.length > 0
                 ? 'Deep Research reads only your question: start a new conversation to use it'
@@ -792,6 +794,19 @@ export function InputArea() {
           >
             <Search size={12} />
             Deep Research
+          </button>
+          <button
+            type="button"
+            onClick={() => setImageMode(!imageMode)}
+            disabled={streamState.isStreaming}
+            aria-pressed={imageMode}
+            data-image-mode
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
+            style={chipStyle(imageMode)}
+            title={imageMode ? 'Image: on, each message makes a picture' : 'Image: off'}
+          >
+            <ImageIcon size={12} />
+            Image
           </button>
         </div>
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (
@@ -914,4 +929,13 @@ export function InputArea() {
       </div>
     </div>
   );
+}
+
+// The composer's mode chips: accent when on, an outline when off.
+function chipStyle(on: boolean): React.CSSProperties {
+  return {
+    background: on ? 'var(--color-accent-subtle)' : 'transparent',
+    border: `1px solid ${on ? 'var(--color-accent)' : 'var(--color-border)'}`,
+    color: on ? 'var(--color-accent)' : 'var(--color-text-tertiary)',
+  };
 }

@@ -62,7 +62,7 @@ const EN: GuideText = {
         id: 'can',
         title: 'What it can and cannot do',
         bullets: [
-          'It can write, rewrite, summarise and translate, read a document you attach to the chat, and look at a picture you attach (a photo, a screenshot, a receipt).',
+          'It can write, rewrite, summarise and translate, read a document you attach to the chat, look at a picture you attach (a photo, a screenshot, a receipt) and, when the host lends it, make one: press Image above the message box and describe it.',
           'It can search the web for you.',
           'Once you connect them, it can read your notes, your Gmail, your Google Drive, your calendar and your contacts, and write drafts and new documents for you.',
           'It never sends an email, and it never deletes anything. Every email it writes waits in your Drafts folder until you send it yourself.',
@@ -275,7 +275,7 @@ const FR: GuideText = {
         id: 'can',
         title: 'Ce qu’elle sait faire, et ce qu’elle ne fait pas',
         bullets: [
-          'Elle rédige, reformule, résume et traduit, elle lit un document que vous joignez à la discussion et regarde une image que vous joignez (une photo, une capture d’écran, un ticket).',
+          'Elle rédige, reformule, résume et traduit, elle lit un document que vous joignez à la discussion regarde une image que vous joignez (une photo, une capture d’écran, un ticket) et, quand l’hôte le permet, en crée une : appuyez sur Image au-dessus de la zone de message et décrivez-la.',
           'Elle peut chercher sur le web pour vous.',
           'Une fois branchés, elle peut lire vos notes, votre Gmail, votre Google Drive, votre agenda et vos contacts, et écrire des brouillons et de nouveaux documents.',
           'Elle n’envoie jamais d’e-mail et ne supprime jamais rien. Chaque e-mail qu’elle écrit attend dans vos Brouillons jusqu’à ce que vous l’envoyiez vous-même.',

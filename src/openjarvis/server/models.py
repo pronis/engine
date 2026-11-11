@@ -38,6 +38,8 @@ class ChatCompletionRequest(BaseModel):
     max_tokens: int = 1024
     stream: bool = False
     tools: Optional[List[Dict[str, Any]]] = None
+    # A tool of the agent's that this turn must call (the app's Image button).
+    use_tool: Optional[str] = Field(default=None, max_length=64)
 
 
 # ---------------------------------------------------------------------------
