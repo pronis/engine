@@ -123,6 +123,8 @@ export interface ChatMessage {
   /** names of the documents attached when it was sent; their text rides in `content` */
   attachmentNames?: string[];
   timestamp: number;
+  /** sent while the server was unreachable; goes out when it answers again */
+  queued?: boolean;
   toolCalls?: ToolCallInfo[];
   researchTraces?: ResearchSearchTrace[];
   researchSources?: ResearchSource[];
