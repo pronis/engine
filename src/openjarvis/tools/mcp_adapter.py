@@ -47,6 +47,9 @@ class MCPToolAdapter(BaseTool):
         if trust_local and getattr(client, "is_local", False) is True:
             self.is_local = True
 
+    # The executor hands ``execute`` an ``on_progress`` for the server's progress notes.
+    streams_progress = True
+
     @property
     def spec(self) -> ToolSpec:
         return self._spec

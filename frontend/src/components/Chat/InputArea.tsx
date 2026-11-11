@@ -539,6 +539,18 @@ export function InputArea() {
             updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
             useAppStore.getState().pushActivity({ source: 'tool', call: { ...tc } });
           } catch {}
+        } else if (eventName === 'tool_call_progress') {
+          try {
+            const data = JSON.parse(sseEvent.data);
+            const tc = toolCalls.find(
+              (t) => t.tool === data.tool && t.status === 'running',
+            );
+            if (tc && typeof data.text === 'string') {
+              tc.steps = [...(tc.steps ?? []), data.text];
+              setStreamState({ phase: data.text, activeToolCalls: [...toolCalls] });
+              updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
+            }
+          } catch {}
         } else if (eventName === 'tool_call_end') {
           try {
             const data = JSON.parse(sseEvent.data);

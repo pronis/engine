@@ -163,6 +163,10 @@ class _DrawingAgent:
                 {"tool": "image_generate", "arguments": {"prompt": "a cat"}},
             )
             self.bus.publish(
+                EventType.TOOL_CALL_PROGRESS,
+                {"tool": "image_generate", "text": "Drawing the cat"},
+            )
+            self.bus.publish(
                 EventType.TOOL_CALL_END,
                 {
                     "tool": "image_generate",
@@ -215,6 +219,8 @@ def test_agent_stream_sends_this_turns_tool_events():
             "tool_call_start",
             {"tool": "image_generate", "arguments": '{"prompt": "a cat"}'},
         ),
+        # A tool that streams its steps (a research run) shows each one as it happens.
+        ("tool_call_progress", {"tool": "image_generate", "text": "Drawing the cat"}),
         (
             "tool_call_end",
             {
