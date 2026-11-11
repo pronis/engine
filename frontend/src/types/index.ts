@@ -42,6 +42,8 @@ export interface ToolCallInfo {
   status: 'running' | 'success' | 'error';
   result?: string;
   latency?: number;
+  /** file name of a picture the tool saved on the engine (`image_generate`); the bytes stay there */
+  image?: string;
 }
 
 export interface TokenUsage {

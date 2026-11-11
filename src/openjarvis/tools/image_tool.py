@@ -1,30 +1,63 @@
-"""Image generation tool — generate images via OpenAI DALL-E."""
+"""Image generation tool: pictures made on the owner's box, through the door only."""
 
 from __future__ import annotations
 
-import os
+import base64
+import binascii
+import re
+import uuid
+from pathlib import Path
 from typing import Any
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
-_VALID_SIZES = {"256x256", "512x512", "1024x1024"}
+# 1024x1024 takes ~50 s and holds up everyone else on the box: 512 is the default.
+DEFAULT_SIZE = "512x512"
+# A door answers 512x512 in ~10-20 s; the rest is queue time behind other people's work.
+_TIMEOUT_S = 240.0
+# The only names the image route serves: what ``save_image`` writes.
+IMAGE_NAME = re.compile(r"[0-9a-f]{32}\.png")
+
+
+def images_dir() -> Path:
+    from openjarvis.core.paths import get_config_dir
+
+    return get_config_dir() / "images"
+
+
+def save_image(png: bytes) -> str:
+    """Write ``png`` into the engine's own images folder and return its file name."""
+    folder = images_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.png"
+    (folder / name).write_bytes(png)
+    return name
+
+
+def _door_message(resp: Any) -> str:
+    try:
+        return str(resp.json()["error"]["message"])
+    except (ValueError, KeyError, TypeError):
+        return f"HTTP {resp.status_code}"
 
 
 @ToolRegistry.register("image_generate")
 class ImageGenerateTool(BaseTool):
-    """Generate images from text descriptions via OpenAI DALL-E."""
+    """Generate an image through the door at ``[speech] api_base``."""
 
     tool_id = "image_generate"
-    is_local = False
+    is_local = True
 
     @property
     def spec(self) -> ToolSpec:
         return ToolSpec(
             name="image_generate",
             description=(
-                "Generate an image from a text description. Returns the image URL."
+                "Generate an image from a text description. The picture is shown to the"
+                " user in the chat; you get no image back. It takes 10 to 20 seconds at"
+                " the default size, so use that unless the user asks for another."
             ),
             parameters={
                 "type": "object",
@@ -36,17 +69,9 @@ class ImageGenerateTool(BaseTool):
                     "size": {
                         "type": "string",
                         "description": (
-                            "Image size: '256x256', '512x512', or '1024x1024'."
-                            " Default '1024x1024'."
+                            "WIDTHxHEIGHT, multiples of 16. Default '512x512'. Larger"
+                            " sizes take minutes and block everyone else on the box."
                         ),
-                    },
-                    "output_path": {
-                        "type": "string",
-                        "description": "Optional file path to save the image to.",
-                    },
-                    "provider": {
-                        "type": "string",
-                        "description": "Image generation provider. Default 'openai'.",
                     },
                 },
                 "required": ["prompt"],
@@ -56,96 +81,53 @@ class ImageGenerateTool(BaseTool):
         )
 
     def execute(self, **params: Any) -> ToolResult:
+        def fail(message: str) -> ToolResult:
+            return ToolResult(
+                tool_name="image_generate", content=message, success=False
+            )
+
         prompt = params.get("prompt", "")
         if not prompt:
-            return ToolResult(
-                tool_name="image_generate",
-                content="No prompt provided.",
-                success=False,
+            return fail("No prompt provided.")
+        size = params.get("size") or DEFAULT_SIZE
+
+        from openjarvis.core.config import load_config
+
+        base = load_config().speech.api_base.rstrip("/")
+        if not base:
+            return fail(
+                "Image generation is not set up: no door address in [speech] api_base."
             )
 
-        size = params.get("size", "1024x1024")
-        if size not in _VALID_SIZES:
-            return ToolResult(
-                tool_name="image_generate",
-                content=(
-                    f"Invalid size '{size}'."
-                    f" Must be one of: {', '.join(sorted(_VALID_SIZES))}."
-                ),
-                success=False,
-            )
-
-        provider = params.get("provider", "openai")
-        output_path = params.get("output_path")
-
-        if provider != "openai":
-            return ToolResult(
-                tool_name="image_generate",
-                content=(
-                    f"Unsupported provider '{provider}'. Only 'openai' is supported."
-                ),
-                success=False,
-            )
+        import httpx
 
         try:
-            import openai
-        except ImportError:
-            return ToolResult(
-                tool_name="image_generate",
-                content=(
-                    "openai package not installed. Install with: pip install openai"
-                ),
-                success=False,
+            resp = httpx.post(
+                f"{base}/images/generations",
+                json={
+                    "prompt": prompt,
+                    "size": size,
+                    "n": 1,
+                    "response_format": "b64_json",
+                },
+                timeout=_TIMEOUT_S,
             )
-
-        api_key = os.environ.get("OPENAI_API_KEY")
-        if not api_key:
-            return ToolResult(
-                tool_name="image_generate",
-                content="No API key configured. Set OPENAI_API_KEY.",
-                success=False,
-            )
-
+        except httpx.HTTPError as exc:
+            return fail(f"Image generation error: {type(exc).__name__}")
+        if resp.status_code != 200:
+            return fail(_door_message(resp))
         try:
-            client = openai.OpenAI()
-            response = client.images.generate(
-                model="dall-e-3",
-                prompt=prompt,
-                size=size,
-                n=1,
-            )
-            url = response.data[0].url
-        except Exception as exc:
-            return ToolResult(
-                tool_name="image_generate",
-                content=f"Image generation error: {exc}",
-                success=False,
-            )
+            png = base64.b64decode(resp.json()["data"][0]["b64_json"], validate=True)
+        except (ValueError, KeyError, IndexError, TypeError, binascii.Error):
+            return fail("Image generation error: the door's answer held no image.")
 
-        # Optionally save to file
-        if output_path:
-            try:
-                import httpx
-
-                resp = httpx.get(url, follow_redirects=True, timeout=60.0)
-                resp.raise_for_status()
-                from pathlib import Path
-
-                Path(output_path).write_bytes(resp.content)
-            except Exception as exc:
-                return ToolResult(
-                    tool_name="image_generate",
-                    content=(f"Image generated but failed to save: {exc}. URL: {url}"),
-                    success=False,
-                    metadata={"url": url, "size": size, "provider": provider},
-                )
-
+        name = save_image(png)
         return ToolResult(
             tool_name="image_generate",
-            content=url,
+            content="The image is generated and shown to the user.",
             success=True,
-            metadata={"url": url, "size": size, "provider": provider},
+            metadata={"image": name, "size": size},
         )
 
 
-__all__ = ["ImageGenerateTool"]
+__all__ = ["IMAGE_NAME", "ImageGenerateTool", "images_dir", "save_image"]

@@ -3400,6 +3400,9 @@ const GUEST_TOOLS: &[&str] = &[
     "compare_documents",
     "calculator",
     "web_search",
+    // A picture made on the owner's box through the door's `/v1/images/generations`
+    // (`[speech] api_base`, no cloud), shown in the chat (tools/image_tool.py).
+    "image_generate",
     "gmail_search_emails",
     "gmail_get_thread",
     "gmail_list_unread",
