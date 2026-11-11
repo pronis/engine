@@ -47,5 +47,10 @@ try {
   for (let i = 0; i < 30 && !(await ev(`document.body.innerText.includes('Got both.')`)); i++) await sleep(500);
   console.log('bubble', await ev(`JSON.stringify([...document.querySelectorAll('img[data-sent-picture]')].map((i) => [i.alt, i.naturalWidth, i.naturalHeight, Math.round(i.getBoundingClientRect().width)]))`));
   await shot('sent');
+  // A restart: the picture comes back from IndexedDB, not as its name alone.
+  await send('Page.navigate', { url });
+  for (let i = 0; i < 30 && !(await ev(`!!document.querySelector('img[data-sent-picture]')`)); i++) await sleep(500);
+  console.log('after reload', await ev(`JSON.stringify([...document.querySelectorAll('img[data-sent-picture]')].map((i) => [i.alt, i.naturalWidth, i.naturalHeight]))`));
+  await shot('reloaded');
   ws.close();
 } finally { proc.kill(); }

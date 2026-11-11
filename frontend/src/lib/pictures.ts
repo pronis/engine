@@ -1,12 +1,92 @@
-// Pictures attached to chat messages. They are kept in memory, by message id,
-// and never written to localStorage: a few photos would fill its ~5 MB and
-// every later save of the conversations would fail. shortcut: after the app
-// restarts, an old message shows its picture's name only and is resent
-// without it; keep them in IndexedDB if people need old pictures back.
+// Pictures attached to chat messages, by message id: in memory, and in
+// IndexedDB so they come back after a restart. Never in localStorage: a few
+// photos would fill its ~5 MB and every later save of the conversations
+// would fail.
 
 export interface Picture {
   name: string;
   url: string;
+}
+
+// Where pictures outlive the app. Writes are best effort: a picture that
+// could not be stored still shows and is sent until the app closes.
+export interface PictureStore {
+  put(messageId: string, pictures: Picture[]): Promise<void>;
+  all(): Promise<[string, Picture[]][]>;
+  remove(messageIds: string[]): Promise<void>;
+}
+
+const DB_NAME = 'openjarvis-pictures';
+const STORE = 'pictures';
+
+function request<T>(r: IDBRequest<T>): Promise<T> {
+  return new Promise((resolve, reject) => {
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+function indexedDbStore(): PictureStore | null {
+  if (typeof indexedDB === 'undefined') return null;
+  let db: Promise<IDBDatabase> | null = null;
+  const open = () => {
+    if (!db) {
+      const r = indexedDB.open(DB_NAME, 1);
+      r.onupgradeneeded = () => r.result.createObjectStore(STORE);
+      db = request(r);
+    }
+    return db;
+  };
+  const tx = async (mode: IDBTransactionMode) => (await open()).transaction(STORE, mode).objectStore(STORE);
+  return {
+    async put(id, pictures) {
+      await request((await tx('readwrite')).put(pictures, id));
+    },
+    async all() {
+      const s = await tx('readonly');
+      const [keys, values] = await Promise.all([request(s.getAllKeys()), request(s.getAll())]);
+      return keys.map((k, i) => [String(k), values[i] as Picture[]]);
+    },
+    async remove(ids) {
+      const s = await tx('readwrite');
+      await Promise.all(ids.map((id) => request(s.delete(id))));
+    },
+  };
+}
+
+let store: PictureStore | null | undefined;
+const storeOf = () => (store === undefined ? (store = indexedDbStore()) : store);
+
+export function setPictureStore(s: PictureStore | null): void {
+  store = s;
+}
+
+// Components showing pictures re-render when the stored ones arrive.
+let version = 0;
+const listeners = new Set<() => void>();
+export const subscribePictures = (l: () => void) => (listeners.add(l), () => void listeners.delete(l));
+export const picturesVersion = () => version;
+function changed(): void {
+  version++;
+  listeners.forEach((l) => l());
+}
+
+// The stored pictures of the messages still in a conversation; the others
+// belong to deleted chats and are dropped.
+export async function loadPictures(liveIds: Set<string>): Promise<void> {
+  const s = storeOf();
+  if (!s) return;
+  try {
+    const dead: string[] = [];
+    for (const [id, pictures] of await s.all()) {
+      if (!liveIds.has(id)) dead.push(id);
+      else if (!kept.has(id)) kept.set(id, pictures);
+    }
+    if (dead.length) await s.remove(dead);
+  } catch {
+    return; // no stored pictures: the chats still show their names
+  }
+  changed();
 }
 
 // The longest side a picture is sent at: enough to read a receipt, small
@@ -20,7 +100,9 @@ export const PICTURE_BUDGET_CHARS = 3_000_000;
 const kept = new Map<string, Picture[]>();
 
 export function keepPictures(messageId: string, pictures: Picture[]): void {
-  if (pictures.length) kept.set(messageId, pictures);
+  if (!pictures.length) return;
+  kept.set(messageId, pictures);
+  storeOf()?.put(messageId, pictures).catch(() => {});
 }
 
 export function picturesOf(messageId: string): Picture[] {

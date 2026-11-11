@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useSyncExternalStore } from 'react';
 import { WAITING_MARK } from '../../lib/chat-error';
 import { savedLang } from '../../lib/guestGuide';
 import ReactMarkdown from 'react-markdown';
@@ -18,7 +18,7 @@ import { SpeakMessageButton } from './SpeakMessageButton';
 import type { ChatMessage } from '../../types';
 import { stripThinkTags } from '../../lib/message-text';
 import { attachedNames, classifyFile, splitComposed } from '../../lib/attachments';
-import { picturesOf } from '../../lib/pictures';
+import { picturesOf, picturesVersion, subscribePictures } from '../../lib/pictures';
 import { AttachmentChip } from './AttachmentBar';
 
 interface Props {
@@ -189,6 +189,7 @@ function CopyMessageButton({ content }: { content: string }) {
 export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }: Props) {
   const isUser = message.role === 'user';
   const [editing, setEditing] = useState(false);
+  useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion);
 
   const cleanContent = useMemo(() => stripThinkTags(message.content), [message.content]);
 
@@ -232,7 +233,7 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
     // edit still work on the full content.
     const names = message.attachmentNames ?? attachedNames(message.content);
     const shown = names.length ? splitComposed(message.content).typed : message.content;
-    // A picture still in memory shows itself; after a restart only its name is left.
+    // A kept picture shows itself; one that could not be stored shows its name.
     const pictures = picturesOf(message.id);
     const chips = names.filter((n) => !pictures.some((p) => p.name === n));
     return (
