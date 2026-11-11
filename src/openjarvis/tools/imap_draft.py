@@ -159,6 +159,8 @@ class ImapDraftTool(GmailDraftTool):
                 "required": ["to", "body"],
             },
             category="communication",
+            # The owner approves every draft (approval_policy.ALWAYS_ASK).
+            requires_confirmation=True,
         )
 
     def execute(self, **params: Any) -> ToolResult:

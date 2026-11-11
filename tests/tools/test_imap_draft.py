@@ -193,6 +193,14 @@ def test_result_and_errors_hold_no_password(wired):
     assert not bad.success
 
 
+def test_every_draft_asks_the_owner():
+    """No dial bar and no remembered "always allow" writes a draft unasked."""
+    from openjarvis.security.approval_policy import ALWAYS_ASK
+
+    assert ImapDraftTool().spec.requires_confirmation is True
+    assert "imap_draft" in ALWAYS_ASK
+
+
 def test_not_offered_when_no_mailbox_connected(tmp_path, monkeypatch):
     monkeypatch.setattr(imap_mod, "_DEFAULT_CREDENTIALS_PATH", str(tmp_path / "x"))
     assert ImapDraftTool().available() is False
