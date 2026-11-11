@@ -388,6 +388,23 @@ def test_sync_uses_uids_and_generic_document_identity(tmp_path: Path) -> None:
     client.logout.assert_called_once()
 
 
+def test_unseen_only_searches_the_unread_and_every_account_inherits_it(
+    tmp_path: Path,
+) -> None:
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+        unseen_only=True,
+    )
+    client = _sync_client()
+    with patch.object(conn, "_make_imap_client", return_value=client):
+        docs = list(conn.sync())
+    assert docs
+    assert client.uid.call_args_list[0].args == ("SEARCH", None, "UNSEEN")
+    assert all(a._unseen_only for a in conn.accounts())
+
+
 def test_missing_message_id_falls_back_to_uid() -> None:
     conn = IMAPConnector(email_address="user@example.org", app_password="secret")
     raw = _message(message_id=b"")

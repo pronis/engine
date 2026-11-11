@@ -250,6 +250,7 @@ class IMAPConnector(GmailIMAPConnector):
         imap_port: int | None = None,
         imap_security: str = "",
         max_messages: Optional[int] = None,
+        unseen_only: bool = False,
     ) -> None:
         super().__init__(
             email_address,
@@ -259,6 +260,7 @@ class IMAPConnector(GmailIMAPConnector):
             imap_port=imap_port,
             imap_security=imap_security,
             max_messages=max_messages,
+            unseen_only=unseen_only,
         )
 
     def auth_url(self) -> str:
