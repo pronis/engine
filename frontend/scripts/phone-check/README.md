@@ -24,3 +24,21 @@ node scripts/phone-check/document.mjs $C http://127.0.0.1:5191/ /tmp/out [1280] 
 `image` presses the Image chip, asks for a picture and prints its `aria-pressed` and the shown picture's natural size and width; the fake door answers a chat carrying `use_tool` with the tool's events and a 64x64 PNG, its log holds the `use_tool` the chat carried, and `image-<width>.png` shows the answer; it presses Save picture with a stand-in for the Android gallery bridge and prints what the bridge got and the button's label; it then blocks `/v1/images/`, loads the page again and prints the picture still shown from the device's copy (`image-offline-<width>.png`).
 
 `document` asks for a document; the fake door answers a chat mentioning "document" with `document_write`'s events and serves a stand-in of each format with its real type. It prints the card's title, the preview's heading and table cells, the three buttons and any element wider than the screen (`document-<width>.png`); then presses each Save with a stand-in for the Android Downloads bridge (`HaiFiles`) and prints what the bridge got (data-URL prefix, file name, type) and the buttons' labels (`document-saved-<width>.png`).
+
+## The installed apps
+
+These drive the real apps, not a page in Chrome: Chrome and the Android WebView hand a stream over in whole frames, while the desktop app's WebKitGTK cuts them mid-line, so a stream bug can show only in the desktop app (1.0.18 showed no document card there).
+
+`android-document.mjs` runs the `document` check in the APK installed on an emulator, with the real `HaiFiles` bridge. The door URL is baked into the APK, so the script intercepts every request to it through DevTools (`Fetch`) and answers from the fake door; no real door or login is touched. Unsandboxed:
+
+```sh
+adb install -r OpenJarvis.apk && adb shell monkey -p com.openjarvis.staff -c android.intent.category.LAUNCHER 1
+adb forward tcp:9338 localabstract:$(adb shell cat /proc/net/unix | grep -o 'webview_devtools_remote_[0-9]*' | head -1)
+python3 scripts/phone-check/fakedoor.py 18799 /tmp/out/chat.log &
+node scripts/phone-check/android-document.mjs 9338 <door origin baked into the APK> http://127.0.0.1:18799 /tmp/out
+adb shell ls "'/sdcard/Download/HAI OS'"   # the three files
+```
+
+It prints whether the bridge exists, the three buttons, their labels after each Save and every door request it answered; `android-document.png` and `android-document-saved.png` show the card before and after.
+
+`fakemodel.py <port>` stands in for the model behind the desktop app's own engine: an OpenAI-compatible endpoint that answers a request offering `document_write` with one call to it ("Lettre à Marie", with a table), then a short reply. Point the app's `~/.openjarvis/inference.json` host at it and the real engine runs the real tool, card and save dialog. Run the AppImage on a private X server (`Xvfb :97`, with `DISPLAY` and `WAYLAND_DISPLAY` unset) inside `pasta --config-net -t none -u none -T none -U none -- unshare -m --map-current-user`, so its engine's port 8000 never reaches the host: pasta's default `-t auto` forwards it and takes the port from whatever already holds it. Drive it with `xdotool` on `:97` only, and screenshot with `ffmpeg -f x11grab -i :97`.
