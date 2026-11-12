@@ -10,6 +10,8 @@ import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X }
 import { listConnectors } from '../../lib/connectors-api';
 import { emptyChatCardsShown, emptyChatHint, useGuestMode } from '../../lib/guest';
 import { useApprovalCardDuringChat } from '../Dock/ApprovalsTab';
+import { ShareChatButton, useReviewContext } from '../ReviewConsent';
+import { shareChatShown } from '../../lib/reviews';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -25,6 +27,7 @@ export function ChatArea() {
   const resendFrom = useAppStore((s) => s.resendFrom);
   const systemPanelOpen = useAppStore((s) => s.systemPanelOpen);
   const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
+  const conversations = useAppStore((s) => s.conversations);
   const navigate = useNavigate();
   const guestMode = useGuestMode();
   const listRef = useRef<HTMLDivElement>(null);
@@ -33,6 +36,7 @@ export function ChatArea() {
   const lastScrollTop = useRef(0);
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
   useApprovalCardDuringChat(isCurrentChatStreaming);
+  const reviewDoor = useReviewContext().door;
 
   // Autoplay: speak a reply once it is finished, never while it streams -- a
   // partial sentence would be synthesized and then cut off by the next chunk.
@@ -148,15 +152,20 @@ export function ChatArea() {
 
   const isEmpty = messages.length === 0 && !isCurrentChatStreaming;
 
+  // the store keeps the open chat's live messages beside the saved list
+  const conversation = conversations.find((c) => c.id === activeId);
+  const shareable = conversation ? { ...conversation, messages } : undefined;
+  const shareShown = shareChatShown(reviewDoor, shareable);
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
   return (
     <div className="flex flex-col h-full">
       {/* Toggle bar */}
-      <div className="flex items-center justify-end px-3 py-1.5 shrink-0 max-md:hidden">
+      <div className={`flex items-center justify-end px-3 py-1.5 shrink-0 ${shareShown ? '' : 'max-md:hidden'}`}>
+        <ShareChatButton conversation={shareable} />
         <button
           onClick={toggleSystemPanel}
-          className="p-1.5 rounded-md transition-colors cursor-pointer"
+          className="p-1.5 rounded-md transition-colors cursor-pointer max-md:hidden"
           style={{ color: 'var(--color-text-tertiary)' }}
           title={`${systemPanelOpen ? 'Collapse' : 'Open'} dock (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+I)`}
         >

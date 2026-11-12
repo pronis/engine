@@ -4,16 +4,15 @@ import { remoteGuestMode } from './guest';
 import type { Lang } from './guestGuide';
 import { splitComposed } from './attachments';
 import { stripThinkTags } from './message-text';
-import { useAppStore } from './store';
+import type { Conversation } from '../types';
 
 /**
- * Anonymous reviews: in a guest build, with the guest's consent, each completed
- * answer goes to the owner's door. The door knows the caller only through
- * Tailscale; nothing here sends a login, a user id or a device id.
+ * Anonymous feedback: in a guest build, the guest can send one whole chat to the owner's door,
+ * on purpose and after a confirmation. The door knows the caller only through Tailscale;
+ * nothing here sends a login, a user id or a device id.
  */
-export type ShareReviews = 'unset' | 'on' | 'off';
-
-const QUESTION_MAX = 32000;
+const TURN_MAX = 32000;
+const TURNS_MAX = 400;
 const SHORT_MAX = 200;
 
 /** The build's door, or null when this is not a guest build (the feature is then absent). */
@@ -32,83 +31,41 @@ export async function reviewDoor(): Promise<string | null> {
   }
 }
 
-function postReview(door: string, question: string, answer: string, model: string): Promise<Response> {
-  return fetch(`${door}/reviews`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      question: question.slice(0, QUESTION_MAX),
-      answer: stripThinkTags(answer).slice(0, QUESTION_MAX),
-      model: model.slice(0, SHORT_MAX),
-      app_version: (import.meta.env.VITE_APP_VERSION ?? '').slice(0, SHORT_MAX),
-    }),
-  });
+/** The turns the door takes: typed text and answers, never attached documents or think tags. */
+function turnsOf(conversation: Conversation): { role: 'user' | 'assistant'; content: string }[] {
+  const turns: { role: 'user' | 'assistant'; content: string }[] = [];
+  for (const m of conversation.messages) {
+    if (m.queued) continue;
+    const text = m.role === 'user' ? splitComposed(m.content).typed : stripThinkTags(m.content);
+    if (text) turns.push({ role: m.role, content: text.slice(0, TURN_MAX) });
+  }
+  return turns.slice(-TURNS_MAX);
 }
 
-/** Fire and forget: a failure is dropped, never queued, retried or shown. */
-export async function shareReview(question: string, answer: string, model: string): Promise<void> {
+/** The share button shows in a guest build, on a chat that already has an answer. */
+export function shareChatShown(door: string | null, conversation: Conversation | undefined): boolean {
+  return !!door && !!conversation?.messages.some((m) => m.role === 'assistant' && !m.queued && !!stripThinkTags(m.content));
+}
+
+/** An explicit act, not a setting: sends the whole chat to the owner's door. */
+export async function shareChat(conversation: Conversation): Promise<'sent' | 'limited' | 'failed'> {
   try {
-    if (useAppStore.getState().settings.shareReviews !== 'on') return;
     const door = await reviewDoor();
-    // the guest may have switched it off while the door was being resolved
-    if (!door || useAppStore.getState().settings.shareReviews !== 'on') return;
-    await postReview(door, question, answer, model);
+    if (!door) return 'failed';
+    const res = await fetch(`${door}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        conversation: turnsOf(conversation),
+        model: (conversation.model ?? '').slice(0, SHORT_MAX),
+        app_version: (import.meta.env.VITE_APP_VERSION ?? '').slice(0, SHORT_MAX),
+      }),
+    });
+    if (res.status === 429) return 'limited';
+    return res.status === 204 || res.ok ? 'sent' : 'failed';
   } catch {
-    // a review is a courtesy; never break the chat turn over it
+    return 'failed';
   }
-}
-
-/**
- * An explicit act, not the setting: sends every question/answer pair already stored on this
- * device, oldest first, one at a time. Stops at the first 429 (the door's hourly limit).
- * shortcut: pairs already shared live are sent again, track sent ids if owners see duplicates
- */
-export async function shareHistory(): Promise<{ sent: number; failed: number; stopped: boolean }> {
-  const result = { sent: 0, failed: 0, stopped: false };
-  const door = await reviewDoor();
-  if (!door) return result;
-  const pairs: { question: string; answer: string; model: string; at: number }[] = [];
-  try {
-    const store = JSON.parse(localStorage.getItem('openjarvis-conversations') ?? '{}');
-    for (const conv of Object.values<any>(store?.conversations ?? {})) {
-      const msgs: any[] = Array.isArray(conv?.messages) ? conv.messages : [];
-      msgs.forEach((a, i) => {
-        const q = msgs[i - 1];
-        if (a?.role !== 'assistant' || q?.role !== 'user' || typeof a.content !== 'string' || !a.content) return;
-        pairs.push({
-          question: splitComposed(String(q.content ?? '')).typed,
-          answer: a.content,
-          model: String(a.model ?? conv.model ?? ''),
-          at: typeof a.timestamp === 'number' ? a.timestamp : 0,
-        });
-      });
-    }
-  } catch {
-    return result;
-  }
-  pairs.sort((x, y) => x.at - y.at);
-  for (const p of pairs) {
-    try {
-      const res = await postReview(door, p.question, p.answer, p.model);
-      if (res.status === 429) {
-        result.stopped = true;
-        break;
-      }
-      if (res.ok) result.sent++;
-      else result.failed++;
-    } catch {
-      result.failed++;
-    }
-  }
-  return result;
-}
-
-export function setShareReviews(value: 'on' | 'off'): void {
-  useAppStore.getState().updateSettings({ shareReviews: value });
-}
-
-export function toggleShareReviews(): void {
-  setShareReviews(useAppStore.getState().settings.shareReviews === 'on' ? 'off' : 'on');
 }
 
 /** The owner's first name from the door; empty on any failure. */
@@ -126,44 +83,35 @@ export async function fetchOwner(door: string): Promise<string> {
 export interface ReviewText {
   title: string;
   body: string;
-  share: string;
-  decline: string;
-  recent: string;
-  sendNow: string;
-  sendNowHelp: string;
-  sent: (n: number) => string;
+  label: string;
+  send: string;
+  cancel: string;
+  sent: string;
+  limited: string;
   unreachable: string;
-  nothing: string;
-  stopped: string;
 }
 
 const EN = {
-  title: 'Help improve this assistant?',
-  body: "If you agree, each question you type here and the assistant's answer are sent to {owner}'s laptop, with the model's name, the app version and the hour (not the minute). {owner} reads them to find bugs and see how the system could work better, and cannot see who asked: nothing sent names you or your account, and everyone's questions are mixed together. The idea: when something does not work well, you tell {owner}, who can then see what happened and fix it; that is also why everything is deleted after 24 hours. They are not used to train any AI and are not sent to any company or cloud service. They stay on {owner}'s laptop and are deleted automatically 24 hours after they arrive. Earlier conversations you choose to send are kept the same way: 24 hours, then deleted. Documents you attach are not sent, only what you type and the answer. You can stop at any time in Settings, and it takes effect at once. One honest limit: if a question names you or someone you know, or if you are the only person using the assistant in that hour, {owner} could guess it was you.",
-  share: 'Share to help',
-  decline: "Don't share",
-  recent: 'Also send my earlier questions and answers (everything already in this app)',
-  sendNow: 'Send my earlier conversations now',
-  sendNowHelp: 'Useful when something did not work well: {owner} can see what happened and fix it.',
-  sent: (n: number) => `Sent ${n}.`,
+  title: 'Share this chat with {owner}?',
+  body: "This whole chat, every question you typed and every answer, is sent to {owner}'s laptop as feedback, with the model's name, the app version and the hour (not the minute). Attached documents are not sent, only what you typed and the answers. {owner} cannot see who sent it: nothing names you or your account, and everyone's feedback is mixed together. It is not used to train any AI, is never sent to a company or cloud service, and is deleted automatically 24 hours after it arrives. One honest limit: if the chat names you or someone you know, or you are the only person using the assistant that hour, {owner} could guess it was you.",
+  label: 'Share this chat',
+  send: 'Send this chat',
+  cancel: 'Cancel',
+  sent: 'Sent to {owner}.',
+  limited: 'Too much sent this hour; try again later.',
   unreachable: "Could not reach {owner}'s laptop.",
-  nothing: 'Nothing to send.',
-  stopped: 'The rest can be sent in an hour.',
   owner: 'the owner',
 };
 
 const FR = {
-  title: 'Aider à améliorer cet assistant ?',
-  body: "Si vous acceptez, chaque question que vous écrivez ici et la réponse de l'assistant sont envoyées sur l'ordinateur de {owner}, avec le nom du modèle, la version de l'application et l'heure (sans les minutes). {owner} les lit pour trouver les bugs et voir comment le système pourrait mieux fonctionner, sans pouvoir savoir qui a demandé quoi : rien de ce qui est envoyé ne vous nomme, ni vous ni votre compte, et les questions de tout le monde sont mélangées. L'idée : quand quelque chose ne marche pas bien, vous le dites à {owner}, qui peut alors voir ce qui s'est passé et le corriger ; c'est aussi pour cela que tout est effacé après 24 heures. Elles ne servent à entraîner aucune IA et ne sont envoyées à aucune entreprise ni à aucun service cloud. Elles restent sur l'ordinateur de {owner} et sont effacées automatiquement 24 heures après leur arrivée. Les conversations précédentes que vous choisissez d'envoyer suivent la même règle : 24 heures, puis effacées. Les documents que vous joignez ne sont pas envoyés, seulement ce que vous écrivez et la réponse. Vous pouvez arrêter à tout moment dans les Réglages, avec effet immédiat. Une limite honnête : si une question vous nomme ou nomme quelqu'un que vous connaissez, ou si vous êtes seul à utiliser l'assistant pendant cette heure-là, {owner} pourrait deviner que c'était vous.",
-  share: 'Partager pour aider',
-  decline: 'Ne pas partager',
-  recent: "Envoyer aussi mes questions et réponses précédentes (tout ce qui est déjà dans l'application)",
-  sendNow: 'Envoyer mes conversations précédentes maintenant',
-  sendNowHelp: "Utile quand quelque chose n'a pas bien marché : {owner} peut voir ce qui s'est passé et le corriger.",
-  sent: (n: number) => `${n} envoyé(s).`,
+  title: 'Partager cette conversation avec {owner} ?',
+  body: "Toute cette conversation, chaque question que vous avez écrite et chaque réponse, est envoyée sur l'ordinateur de {owner} comme retour d'expérience, avec le nom du modèle, la version de l'application et l'heure (sans les minutes). Les documents joints ne sont pas envoyés, seulement ce que vous avez écrit et les réponses. {owner} ne peut pas voir qui l'a envoyée : rien ne vous nomme, ni vous ni votre compte, et les retours de tout le monde sont mélangés. Elle ne sert à entraîner aucune IA, n'est jamais envoyée à une entreprise ni à un service cloud, et est effacée automatiquement 24 heures après son arrivée. Une limite honnête : si la conversation vous nomme ou nomme quelqu'un que vous connaissez, ou si vous êtes seul à utiliser l'assistant pendant cette heure-là, {owner} pourrait deviner que c'était vous.",
+  label: 'Partager cette conversation',
+  send: 'Envoyer cette conversation',
+  cancel: 'Annuler',
+  sent: 'Envoyé à {owner}.',
+  limited: "Trop d'envois cette heure-ci ; réessayez plus tard.",
   unreachable: "Impossible de joindre l'ordinateur de {owner}.",
-  nothing: 'Rien à envoyer.',
-  stopped: 'Le reste pourra être envoyé dans une heure.',
   owner: 'le propriétaire',
 };
 
@@ -180,16 +128,13 @@ export function reviewText(lang: Lang, owner: string): ReviewText {
     return out;
   };
   return {
-    title: t.title,
+    title: fill(t.title),
     body: fill(t.body),
-    share: t.share,
-    decline: t.decline,
-    recent: t.recent,
-    sendNow: t.sendNow,
-    sendNowHelp: fill(t.sendNowHelp),
-    sent: t.sent,
+    label: t.label,
+    send: t.send,
+    cancel: t.cancel,
+    sent: fill(t.sent),
+    limited: t.limited,
     unreachable: fill(t.unreachable),
-    nothing: t.nothing,
-    stopped: t.stopped,
   };
 }

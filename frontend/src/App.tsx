@@ -17,7 +17,6 @@ import { OptInModal } from './components/OptInModal';
 import { LEADERBOARD_ENABLED } from './lib/supabase';
 import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, shouldOpenOptIn, toasterPlacement, useGuestMode } from './lib/guest';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
-import { ReviewConsentGate } from './components/ReviewConsent';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
@@ -211,7 +210,6 @@ export default function App() {
   return (
     <>
       <UpdateChecker />
-      <ReviewConsentGate />
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<ChatPage />} />
