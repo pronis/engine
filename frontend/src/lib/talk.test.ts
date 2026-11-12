@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT, chatFrame, initialTalk, reduce, talkSocketUrl, type Frame, type TalkState } from './talk';
+import { MAX_CHAT, approvalFrame, chatFrame, initialTalk, reduce, talkSocketUrl, type Frame, type TalkState } from './talk';
 
 const T = 'session-abc';
 let seq = 0;
@@ -109,6 +109,26 @@ describe('reduce', () => {
     const s3 = reduce(s2, custom('approval.resolved', { approval_id: 'a1', decision: 'approve' }));
     expect(s3.approvalsWaiting).toBe(1);
     expect(reduce(s3, f('ACTIVITY_DELTA', { messageId: 'approval-b2', activityType: 'approval', patch: [{ op: 'replace', path: '/status', value: 'deny' }] })).approvalsWaiting).toBe(0);
+  });
+
+  it('keeps each card details, as the engine nests them, and answers with the cockpit frame', () => {
+    // An approval row as translate.py's _approval carries the engine's pending action.
+    const row = { status: 'pending', approval_id: 'c3', description: 'run code',
+      payload: { tool: 'code', agent: 'surface', arguments: { command: 'ls' }, preview: 'to a family member: hello' } };
+    const s = run([
+      f('STATE_SNAPSHOT', { snapshot: { activity: { 'approval-c3': { activityType: 'approval', ...row } } } }),
+      custom('approval.requested', { approval_id: 'd4', tool: 'web_search', arguments: 'x'.repeat(500) }),
+    ]);
+    expect(s.pending.map((p) => p.id)).toEqual(['c3', 'd4']);
+    expect(s.pending[0]).toEqual({ id: 'c3', what: 'code', who: 'surface', detail: '{"command":"ls"}', preview: 'to a family member: hello' });
+    expect(s.pending[1].what).toBe('web_search');
+    expect(s.pending[1].detail?.length).toBe(401);
+    // A status-only change keeps the card it had.
+    const kept = reduce(s, f('ACTIVITY_DELTA', { messageId: 'approval-c3', activityType: 'approval', patch: [{ op: 'replace', path: '/status', value: 'pending' }] }));
+    expect(kept.pending.find((p) => p.id === 'c3')?.what).toBe('code');
+    expect(approvalFrame('c3', 'approve')).toEqual({ type: 'approval', id: 'c3', decision: 'approve' });
+    expect(reduce(s, custom('approval.failed', { id: 'c3', decision: 'approve', reason: 'HTTP 404' })).error)
+      .toBe('The answer did not reach the engine: HTTP 404');
   });
 
   it('marks a stopped reply closed', () => {

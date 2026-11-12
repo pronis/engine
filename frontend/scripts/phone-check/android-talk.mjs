@@ -57,7 +57,12 @@ for (let i = 0; i < 40 && !(await ev(`${thread}?.children.length >= 2`)); i++) a
 console.log('socket urls', await ev(`JSON.stringify(window.__talkUrls)`));
 console.log('status', await ev(`document.querySelector('[data-talk-status]')?.textContent`));
 console.log('messages at start', await ev(`${thread}?.children.length`));
-console.log('approval line', await ev(`document.body.textContent.includes('An approval waits in the cockpit')`));
+await shot('android-talk-approval');
+console.log('approval card', await ev(`document.querySelector('[data-talk-approval="a1"]')?.textContent`));
+await ev(`document.querySelector('[data-talk-approval="a1"] button[aria-label="Approve"]').click()`);
+for (let i = 0; i < 20 && (await ev(`!!document.querySelector('[data-talk-approval]')`)); i++) await sleep(250);
+console.log('approval frames the socket got', readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"approval"')).join('\n'));
+console.log('cards left', await ev(`document.querySelectorAll('[data-talk-approval]').length`));
 await ev(`(async () => {
   const ta = document.querySelector('textarea');
   Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'What time is it?');
