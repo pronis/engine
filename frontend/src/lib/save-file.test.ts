@@ -13,7 +13,8 @@ describe('saving a file the chat made', () => {
   it('goes to the phone Downloads through the Android bridge, as a data URL', async () => {
     const save = vi.fn(() => true);
     vi.stubGlobal('window', { HaiFiles: { save }, __TAURI_INTERNALS__: {} });
-    expect(await saveFile(DOC, 'Notes.md')).toBe('downloads');
+    // The engine serves Markdown as "text/markdown; charset=utf-8": the bridge gets the bare type.
+    expect(await saveFile(new Blob(['# Hi'], { type: 'text/markdown; charset=utf-8' }), 'Notes.md')).toBe('downloads');
     expect(save).toHaveBeenCalledWith('data:text/markdown;base64,IyBIaQ==', 'Notes.md', 'text/markdown');
     expect(invoke).not.toHaveBeenCalled();
   });

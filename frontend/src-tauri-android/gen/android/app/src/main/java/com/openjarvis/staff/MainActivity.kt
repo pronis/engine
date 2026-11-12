@@ -27,6 +27,7 @@ class MainActivity : TauriActivity() {
 
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(Gallery(), "HaiGallery")
+    webView.addJavascriptInterface(Files(), "HaiFiles")
   }
 
   // The page saves a picture into the phone's gallery (Pictures/HAI OS); a WebView ignores <a download>.
@@ -59,7 +60,44 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  // The page saves a document the assistant made (Word, PDF, Markdown) into Download/HAI OS.
+  inner class Files {
+    @JavascriptInterface
+    fun save(dataUrl: String, name: String, mime: String): Boolean {
+      // shortcut: Android 9 and older would need the storage permission, so they get no save.
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+      if (mime !in FILE_TYPES) return false
+      val prefix = "data:$mime;base64,"
+      if (!dataUrl.startsWith(prefix)) return false
+      val bytes = try { Base64.decode(dataUrl.substring(prefix.length), Base64.DEFAULT) } catch (e: IllegalArgumentException) { return false }
+      if (bytes.size > MAX_BYTES) return false
+      val file = name.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trimStart('.').take(120).ifBlank { "document" }
+      val values = ContentValues().apply {
+        put(MediaStore.Downloads.DISPLAY_NAME, file)
+        put(MediaStore.Downloads.MIME_TYPE, mime)
+        put(MediaStore.Downloads.RELATIVE_PATH, "Download/HAI OS")
+        put(MediaStore.Downloads.IS_PENDING, 1)
+      }
+      val resolver = contentResolver
+      val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return false
+      return try {
+        resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw java.io.IOException("no stream")
+        resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        true
+      } catch (e: java.io.IOException) {
+        resolver.delete(uri, null, null)
+        false
+      }
+    }
+  }
+
   companion object {
+    // What the engine's document route serves; the page saves nothing else here.
+    private val FILE_TYPES = setOf(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/pdf",
+      "text/markdown",
+    )
     private const val MAX_BYTES = 20 * 1024 * 1024
   }
 }
