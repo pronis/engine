@@ -507,7 +507,9 @@ def _confirm_callback_for(config: Any, bus: Any):
     )
 
 
-def _build_managed_system_prompt(system_prompt: str, app_config: Any) -> str:
+def _build_managed_system_prompt(
+    system_prompt: str, app_config: Any, private: bool = False
+) -> str:
     """Build the streaming managed-agent system prompt via SystemPromptBuilder.
 
     Routes the agent's own ``system_prompt`` through the same builder the
@@ -515,7 +517,8 @@ def _build_managed_system_prompt(system_prompt: str, app_config: Any) -> str:
     injected for streaming chat too (#431). Returns the assembled prompt
     (caller decides whether to append a SYSTEM message); an agent with
     neither persona nor template yields an empty string, preserving the
-    prior no-SYSTEM-message behavior.
+    prior no-SYSTEM-message behavior. A ``private`` agent gets no MEMORY or
+    USER section (``SystemPromptBuilder.private_session``).
     """
     from openjarvis.prompt.builder import SystemPromptBuilder
 
@@ -524,6 +527,7 @@ def _build_managed_system_prompt(system_prompt: str, app_config: Any) -> str:
         memory_files_config=getattr(app_config, "memory_files", None),
         system_prompt_config=getattr(app_config, "system_prompt", None),
     )
+    builder.private_session = private
     return builder.build()
 
 
@@ -951,7 +955,9 @@ async def _stream_managed_agent(
 
         app_config = load_config()
 
-    final_system_prompt = _build_managed_system_prompt(system_prompt or "", app_config)
+    final_system_prompt = _build_managed_system_prompt(
+        system_prompt or "", app_config, private=config.get("private") is True
+    )
 
     if final_system_prompt and final_system_prompt.strip():
         llm_messages.append(
