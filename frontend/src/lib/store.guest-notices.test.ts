@@ -36,3 +36,43 @@ describe('agent notices in guest mode', () => {
     expect(await pushBoth(false, false)).toBe(2);
   });
 });
+
+const offline = (id: string) => ({ source: 'source', status: { id, label: id, state: 'offline', since: 5, detail: 'unreachable' } }) as never;
+const approval = { source: 'approval', approval: { id: 'p1', action_type: 'send', description: 'd', created_at: '2026-11-12T08:00:00Z' } } as never;
+
+async function pushAll(guest: boolean, showAdvancedPages: boolean) {
+  const { setGuestMode } = await import('./guest');
+  const { useAppStore } = await import('./store');
+  setGuestMode(guest);
+  useAppStore.getState().updateSettings({ showAdvancedPages });
+  for (const input of [offline('api'), offline('approvals'), offline('savings'), approval]) {
+    useAppStore.getState().pushNotification(input);
+  }
+  return useAppStore.getState().notifications.map((n) => n.id);
+}
+
+describe('only what matters to a guest', () => {
+  it('a guest hears only that the app cannot reach its engine', async () => {
+    expect(await pushAll(true, false)).toEqual(['source:api:offline:5']);
+  });
+  it('advanced pages bring back approvals and the other sources', async () => {
+    expect(await pushAll(true, true)).toHaveLength(4);
+  });
+  it('outside guest mode nothing changes', async () => {
+    expect(await pushAll(false, false)).toHaveLength(4);
+  });
+});
+
+describe('closing a notification', () => {
+  it('removes it, and the same input pushed again stays closed', async () => {
+    const { useAppStore } = await import('./store');
+    const s = useAppStore.getState();
+    s.pushNotification(offline('api'));
+    expect(useAppStore.getState().unreadCount).toBe(1);
+    useAppStore.getState().dismissNotification('source:api:offline:5');
+    expect(useAppStore.getState().notifications).toEqual([]);
+    expect(useAppStore.getState().unreadCount).toBe(0);
+    useAppStore.getState().pushNotification(offline('api'));
+    expect(useAppStore.getState().notifications).toEqual([]);
+  });
+});

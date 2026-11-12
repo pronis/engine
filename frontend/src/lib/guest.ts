@@ -1,6 +1,7 @@
 import { LEADERBOARD_ENABLED } from './supabase';
 import { useSyncExternalStore } from 'react';
 import type { ToasterProps } from 'sonner';
+import type { NotificationInput } from './notifications';
 
 /**
  * Guest mode: the desktop build was made for staff of one owner and starts on
@@ -72,9 +73,10 @@ export function sourceNoticesReady(guestMode: boolean | null, apiSeenOk: boolean
   return guestMode !== null && apiSeenOk;
 }
 
-/** A guest has no agents page, so agent errors and runs are not news until advanced pages are on. */
-export function agentNoticesHidden(guestMode: boolean | null, showAdvanced: boolean): boolean {
-  return guestMode === true && !showAdvanced;
+/** A guest has no agents, approvals or cockpit pages, so the only news is that the app cannot reach its engine; advanced pages bring the rest back. */
+export function guestNoticeHidden(input: NotificationInput, guestMode: boolean | null, showAdvanced: boolean): boolean {
+  if (guestMode !== true || showAdvanced) return false;
+  return !(input.source === 'source' && input.status.id === 'api');
 }
 
 /** A guest build has no TTS backend unless the owner lends one; the controls follow the health answer. */

@@ -225,7 +225,7 @@ export default function App() {
           <Route path="agents" element={<AgentsPage />} />
         </Route>
       </Routes>
-      <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} />
+      <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} closeButton />
       {commandPaletteOpen && <CommandPalette />}
       {optInModalOpen && guestMode !== true && (
         <OptInModal onClose={() => setOptInModalOpen(false)} />
