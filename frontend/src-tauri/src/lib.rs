@@ -3433,6 +3433,9 @@ const GUEST_TOOLS: &[&str] = &[
     // A picture made on the owner's box through the door's `/v1/images/generations`
     // (`[speech] api_base`, no cloud), shown in the chat (tools/image_tool.py).
     "image_generate",
+    // A document the person saves as Word, PDF or Markdown, made from the
+    // model's Markdown by this engine (tools/document_tool.py).
+    "document_write",
     "gmail_search_emails",
     "gmail_get_thread",
     "gmail_list_unread",
@@ -3639,7 +3642,8 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     // Memory stays on the person's computer, so it is on unless they turn it off.
     let out = upsert_toml_value(&out, &["memory", "enabled"], true.into(), false)?;
     let out = guest_memory_explicit_config(&out)?;
-    upsert_toml_value(&out, &[MEMORY_MARKER[0], MEMORY_MARKER[1]], true.into(), false)
+    let out = upsert_toml_value(&out, &[MEMORY_MARKER[0], MEMORY_MARKER[1]], true.into(), false)?;
+    upsert_toml_value(&out, &[DOCUMENTS_MARKER[0], DOCUMENTS_MARKER[1]], true.into(), false)
 }
 
 /// The key that marks memory as lent: `[guest] memory_lent`.
@@ -3649,28 +3653,44 @@ const MEMORY_MARKER: [&str; 2] = ["guest", "memory_lent"];
 /// `[memory] enabled` on, once. Keyed on the marker, as guest_v109_config is,
 /// so a person who turned memory off in Settings keeps it off.
 fn guest_memory_lent_config(existing: &str) -> Result<String, String> {
+    match lend_tool_once(existing, "remember", MEMORY_MARKER)? {
+        None => Ok(existing.to_string()),
+        Some(out) => guest_memory_explicit_config(&guest_memory_switch_config(&out, true)?),
+    }
+}
+
+/// Lend `tool` once to an install seeded before it was lent: added to
+/// `[tools] enabled` and `marker` written, so a person who later takes the
+/// tool out keeps it out (keying on the tool's absence instead would put it
+/// back on every launch). None when `marker` is already there; a config with
+/// no `[tools] enabled` list (the user removed it) is only marked.
+fn lend_tool_once(existing: &str, tool: &str, marker: [&str; 2]) -> Result<Option<String>, String> {
     let mut doc = existing
         .parse::<toml_edit::DocumentMut>()
         .map_err(|e| format!("Invalid config.toml: {}", e))?;
-    if doc
-        .get(MEMORY_MARKER[0])
-        .and_then(|g| g.get(MEMORY_MARKER[1]))
-        .is_some()
-    {
-        return Ok(existing.to_string());
+    if doc.get(marker[0]).and_then(|g| g.get(marker[1])).is_some() {
+        return Ok(None);
     }
     if let Some(enabled) = doc
         .get_mut("tools")
         .and_then(|t| t.get_mut("enabled"))
         .and_then(|e| e.as_array_mut())
     {
-        if !enabled.iter().any(|t| t.as_str() == Some("remember")) {
-            enabled.push("remember");
+        if !enabled.iter().any(|t| t.as_str() == Some(tool)) {
+            enabled.push(tool);
         }
     }
-    let out = guest_memory_switch_config(&doc.to_string(), true)?;
-    let out = guest_memory_explicit_config(&out)?;
-    upsert_toml_value(&out, &[MEMORY_MARKER[0], MEMORY_MARKER[1]], true.into(), false)
+    upsert_toml_value(&doc.to_string(), &[marker[0], marker[1]], true.into(), false).map(Some)
+}
+
+/// The key that marks `document_write` as lent: `[guest] documents_lent`.
+const DOCUMENTS_MARKER: [&str; 2] = ["guest", "documents_lent"];
+
+/// Installs seeded before documents were made in the chat (1.0.18): lend
+/// `document_write` once.
+fn guest_documents_lent_config(existing: &str) -> Result<String, String> {
+    Ok(lend_tool_once(existing, "document_write", DOCUMENTS_MARKER)?
+        .unwrap_or_else(|| existing.to_string()))
 }
 
 /// Only what the person asks to remember: automatic extraction would make a
@@ -3707,26 +3727,8 @@ const COMPARE_MARKER: [&str; 2] = ["guest", "compare_documents_lent"];
 /// the tool's absence from the list instead would put it back on every launch.
 /// A config with no `[tools] enabled` list (the user removed it) is only marked.
 fn guest_v109_config(existing: &str) -> Result<String, String> {
-    let mut doc = existing
-        .parse::<toml_edit::DocumentMut>()
-        .map_err(|e| format!("Invalid config.toml: {}", e))?;
-    if doc
-        .get(COMPARE_MARKER[0])
-        .and_then(|g| g.get(COMPARE_MARKER[1]))
-        .is_some()
-    {
-        return Ok(existing.to_string());
-    }
-    if let Some(enabled) = doc
-        .get_mut("tools")
-        .and_then(|t| t.get_mut("enabled"))
-        .and_then(|e| e.as_array_mut())
-    {
-        if !enabled.iter().any(|t| t.as_str() == Some("compare_documents")) {
-            enabled.push("compare_documents");
-        }
-    }
-    upsert_toml_value(&doc.to_string(), &[COMPARE_MARKER[0], COMPARE_MARKER[1]], true.into(), false)
+    Ok(lend_tool_once(existing, "compare_documents", COMPARE_MARKER)?
+        .unwrap_or_else(|| existing.to_string()))
 }
 
 /// Installs seeded before 1.0.5: lend `read_document` (W5-4) and turn
@@ -3827,9 +3829,9 @@ fn guest_research_config(existing: &str) -> Result<String, String> {
 /// Nothing is written when there is nothing to add.
 fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String> {
     let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
-    let updated = guest_memory_lent_config(&guest_v109_config(&guest_v105_config(
+    let updated = guest_documents_lent_config(&guest_memory_lent_config(&guest_v109_config(&guest_v105_config(
         &guest_research_config(&guest_security_config(&existing)?)?,
-    )?)?)?;
+    )?)?)?)?;
     if updated == existing {
         return Ok(());
     }
@@ -5957,14 +5959,14 @@ mod tests {
         assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
         assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
         assert_eq!(doc["security"]["pii_scanner"].as_bool(), Some(false));
-        // Only read_document, compare_documents and remember are lent; the short list is otherwise kept.
+        // Only read_document, compare_documents, remember and document_write are lent; the short list is otherwise kept.
         let enabled: Vec<&str> = doc["tools"]["enabled"]
             .as_array()
             .unwrap()
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
-        assert_eq!(enabled, ["think", "read_document", "compare_documents", "remember"]);
+        assert_eq!(enabled, ["think", "read_document", "compare_documents", "remember", "document_write"]);
         assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
     }
 
@@ -6093,6 +6095,36 @@ mod tests {
         super::ensure_guest_security_at(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_install_seeded_before_documents_gets_the_tool_once() {
+        let old = "[tools]\nenabled = [\"think\"]\n[guest]\ncompare_documents_lent = true\nmemory_lent = true\n";
+        let out = super::guest_documents_lent_config(old).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, ["think", "document_write"]);
+        assert_eq!(doc["guest"]["documents_lent"].as_bool(), Some(true));
+        // Taken out by the person, it stays out.
+        let removed = out.replace(", \"document_write\"", "");
+        assert_eq!(super::guest_documents_lent_config(&removed).unwrap(), removed);
+        // A fresh seed lends it and carries the marker.
+        assert!(super::GUEST_TOOLS.contains(&"document_write"));
+        let fresh = guest_tools_config("", &profile()).unwrap();
+        assert_eq!(super::guest_documents_lent_config(&fresh).unwrap(), fresh);
+        // The launch chain applies it to an old install.
+        let dir = std::env::temp_dir().join(format!("gdoc-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, old).unwrap();
+        super::ensure_guest_security_at(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("document_write"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

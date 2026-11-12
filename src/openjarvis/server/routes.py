@@ -1859,6 +1859,48 @@ async def get_image(name: str):
     return FileResponse(path, media_type="image/png")
 
 
+#: What each save format is sent as.
+DOCUMENT_FORMATS = {
+    "md": ("text/markdown; charset=utf-8", "md"),
+    "docx": (
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "docx",
+    ),
+    "pdf": ("application/pdf", "pdf"),
+}
+
+
+@router.get("/v1/documents/{name}")
+async def get_document(name: str, format: str = "md"):  # noqa: A002
+    """A document ``document_write`` saved, rendered as the person saves it: the
+    Markdown source kept, Word and PDF made from it on each request."""
+    from urllib.parse import quote
+
+    from fastapi.responses import Response
+
+    from openjarvis.tools.document_tool import file_stem, load_document
+
+    doc = load_document(name)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    if format not in DOCUMENT_FORMATS:
+        raise HTTPException(status_code=400, detail="format is md, docx or pdf")
+    from openjarvis.documents import render
+
+    renderer = {"md": render.to_markdown, "docx": render.to_docx, "pdf": render.to_pdf}
+    data = await asyncio.to_thread(renderer[format], doc["title"], doc["markdown"])
+    media_type, ext = DOCUMENT_FORMATS[format]
+    filename = f"{file_stem(doc['title'])}.{ext}"
+    # filename* carries accents; the plain one is for clients that ignore it.
+    ascii_name = filename.encode("ascii", "replace").decode().replace("?", "_")
+    disposition = (
+        f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(filename)}"
+    )
+    return Response(
+        data, media_type=media_type, headers={"Content-Disposition": disposition}
+    )
+
+
 @router.get("/livez")
 async def livez():
     """Process liveness only: never touches the engine, so probing it cannot
