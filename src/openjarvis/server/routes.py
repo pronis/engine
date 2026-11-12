@@ -1128,6 +1128,11 @@ async def _handle_agent_stream(
                 return _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
             if kind == "status":
                 return _sse_event("status", {"message": queue_message(value)})
+            if kind == "tool_call_start":
+                # The text before a tool call is the model narrating its step, not the
+                # answer: the app starts the answer over here, so the tail is cut
+                # against the last turn's text only.
+                streamed.clear()
             args = value.get("arguments")
             if kind == "tool_call_start" and not isinstance(args, str):
                 value["arguments"] = json.dumps(args)

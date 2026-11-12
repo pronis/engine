@@ -155,6 +155,13 @@ export async function* streamResearch(
 
 // The engine announces what it is doing before the first token (`status`) and
 // reports a failure it hit before streaming began (`error`) as named frames.
+/** The answer text after one stream event. A tool call starts it over: what the model wrote
+ * before it narrated its step ("Let me search…"), and the step shows in its tool card. */
+export function answerAfter(text: string, event: string | undefined, content?: string): string {
+  if (event === 'tool_call_start') return '';
+  return content ? text + content : text;
+}
+
 export function readNotice(ev: SSEEvent): { kind: 'status' | 'error'; message: string } | null {
   if (ev.event !== 'status' && ev.event !== 'error') return null;
   try {

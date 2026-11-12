@@ -276,3 +276,52 @@ def test_the_tool_the_app_asks_for_reaches_the_agent(stream_events):
 
     asyncio.run(collect())
     assert agent.metadata["use_tool"] == "image_generate"
+
+
+class _NarratingAgent:
+    """Writes a line before its tool call, then streams only part of its answer."""
+
+    _model = "configured-model"
+
+    def __init__(self, bus):
+        self.bus = bus
+
+    def run(self, input_text, context=None):  # noqa: ARG002
+        from openjarvis.core.events import EventType
+
+        on_token = token_listener.get()
+        on_token("Let me search.")
+        bus = self.bus
+        bus.publish(EventType.TOOL_CALL_START, {"tool": "web_search", "arguments": {}})
+        bus.publish(EventType.TOOL_CALL_END, {"tool": "web_search", "success": True})
+        on_token("Ruff")
+        return AgentResult(content="Ruff replaced both.", tool_results=[], metadata={})
+
+
+def test_a_tool_call_starts_the_answer_over_so_its_tail_still_arrives():
+    """The narration before a tool call is not the answer (objective 4, 2026-11-12):
+    the app drops it at tool_call_start; the tail is cut against this turn's text."""
+    from openjarvis.core.events import EventBus
+
+    bus = EventBus()
+    request = ChatCompletionRequest(
+        model="m", messages=[{"role": "user", "content": "q"}], stream=True
+    )
+
+    async def collect() -> list[str]:
+        response = await _handle_agent_stream(
+            _NarratingAgent(bus), "m", request, None, bus=bus,
+            app_config=SimpleNamespace(server=SimpleNamespace(stream_events=False)),
+        )
+        return [f async for f in response.body_iterator]
+
+    frames = asyncio.run(collect())
+    start = next(
+        i for i, f in enumerate(frames) if f.startswith("event: tool_call_start")
+    )
+    after = [
+        json.loads(f[len("data: ") :])["choices"][0]["delta"].get("content")
+        for f in frames[start:]
+        if f.startswith("data: {")
+    ]
+    assert "".join(c for c in after if c) == "Ruff replaced both."
