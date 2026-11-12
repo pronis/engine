@@ -59,6 +59,27 @@ class TestReplayHistoryToolCalls:
         # The tool result must reference the assistant's tool_call id.
         assert tool_msg.tool_call_id == assistant.tool_calls[0].id
 
+    def test_each_call_is_its_own_step_and_the_answer_comes_last(self):
+        call = {"tool": "docs", "result": "page", "success": True}
+        history = [
+            {
+                "id": "m2",
+                "direction": "agent_to_user",
+                "content": "Here it is.",
+                "tool_calls": [
+                    {**call, "arguments": '{"q":"a"}'},
+                    {**call, "arguments": '{"q":"b"}'},
+                ],
+            },
+            {"id": "m1", "direction": "user_to_agent", "content": "look"},
+        ]
+        msgs = _replay_history_messages(history, exclude_id="current")
+        A, T = Role.ASSISTANT, Role.TOOL
+        assert [m.role for m in msgs] == [Role.USER, A, T, A, T, A]
+        assert [len(m.tool_calls) for m in (msgs[1], msgs[3])] == [1, 1]
+        assert msgs[2].tool_call_id == msgs[1].tool_calls[0].id
+        assert (msgs[5].content, msgs[5].tool_calls) == ("Here it is.", None)
+
     def test_plain_assistant_without_tool_calls(self):
         history = [
             {

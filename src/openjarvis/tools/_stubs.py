@@ -188,6 +188,15 @@ class BaseTool(ABC):
         """
         return True
 
+    def precheck(self, params: Dict[str, Any]) -> str | None:
+        """Why this call cannot run, found from its arguments alone; ``None`` if it can.
+
+        The executor asks it before any approval, so the user is never asked to
+        approve a call that would only fail (a folder that does not exist); the
+        returned text goes back to the model as the failed result. It must not act.
+        """
+        return None
+
     def sink_target(self, params: Dict[str, Any], context: SinkContext) -> str | None:
         """Where this call would carry content, when that target is risky.
 
@@ -483,6 +492,13 @@ class ToolExecutor:
                         success=False,
                     )
 
+        # A call its own arguments doom is refused before anyone is asked about it.
+        # getattr: a duck-typed tool (not a BaseTool) has no precheck.
+        precheck = getattr(tool, "precheck", None)
+        refusal = precheck(params) if precheck is not None else None
+        if refusal:
+            return ToolResult(tool_name=tool_call.name, content=refusal, success=False)
+
         # Taint checking (sink policy)
         with self._taint_lock:
             lane_taint = self._taint
@@ -575,7 +591,14 @@ class ToolExecutor:
             if not self._confirm_callback(prompt):
                 return ToolResult(
                     tool_name=tool_call.name,
-                    content=f"Tool '{tool_call.name}' execution denied by user.",
+                    # A small model reads a bare "denied" as "try other arguments"
+                    # and asks again and again (2026-11-12): say what to do instead.
+                    content=(
+                        f"Tool '{tool_call.name}' execution denied by user. Do not"
+                        f" call '{tool_call.name}' again in this turn, with these or"
+                        " other arguments: say what you meant to do and ask the user"
+                        " what to change."
+                    ),
                     success=False,
                 )
             asked = True

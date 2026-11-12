@@ -249,6 +249,43 @@ class TestOrchestratorAgent:
         assert result.turns == 2
         assert len(result.tool_results) == 2
 
+    @pytest.mark.parametrize("parallel", [False, True])
+    def test_a_call_repeated_in_one_reply_runs_once(self, parallel):
+        ran: list[dict] = []
+
+        class _Counting(_CalculatorStub):
+            def execute(self, **params) -> ToolResult:
+                ran.append(params)
+                return super().execute(**params)
+
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        calc = "calculator"
+        engine.generate.side_effect = [
+            {
+                "content": "",
+                "tool_calls": [
+                    {"id": "a", "name": calc, "arguments": '{"expression": "2+2"}'},
+                    # The same arguments spelled differently are still a repeat.
+                    {"id": "b", "name": calc, "arguments": '{"expression":"2+2"}'},
+                    {"id": "c", "name": calc, "arguments": '{"expression":"3+3"}'},
+                ],
+                "usage": {},
+                "finish_reason": "tool_calls",
+            },
+            {"content": "Done.", "usage": {}, "finish_reason": "stop"},
+        ]
+        agent = OrchestratorAgent(
+            engine, "test-model", tools=[_Counting()], parallel_tools=parallel
+        )
+        result = agent.run("Add.")
+        assert sorted(p["expression"] for p in ran) == ["2+2", "3+3"]
+        sent = engine.generate.call_args_list[1].args[0]
+        tool_msgs = {m.tool_call_id: m.content for m in sent if m.role == Role.TOOL}
+        assert tool_msgs["a"] == "4" and tool_msgs["c"] == "6"
+        assert "already in this reply" in tool_msgs["b"]
+        assert result.content == "Done."
+
     def test_with_context_conversation(self):
         engine = _make_engine_no_tools()
         agent = OrchestratorAgent(engine, "test-model")
@@ -1009,7 +1046,7 @@ def _tool_step(*names: str) -> dict:
         "content": "",
         "usage": {},
         "tool_calls": [
-            {"id": f"call_{i}", "name": name, "arguments": "{}"}
+            {"id": f"call_{i}", "name": name, "arguments": f'{{"n": {i}}}'}
             for i, name in enumerate(names)
         ],
     }

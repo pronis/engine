@@ -30,6 +30,34 @@ from openjarvis.tools._stubs import BaseTool
 logger = logging.getLogger(__name__)
 
 
+def _repeats(tool_calls: List[ToolCall]) -> dict[int, ToolResult]:
+    """A refusal per call repeating an earlier one of the same reply, by ``id()``.
+
+    Arguments are compared as parsed JSON, so key order and spacing do not hide
+    a repeat.
+    """
+    seen: set[tuple[str, str]] = set()
+    out: dict[int, ToolResult] = {}
+    for tc in tool_calls:
+        try:
+            args = json.dumps(json.loads(tc.arguments or "{}"), sort_keys=True)
+        except (TypeError, ValueError):
+            args = tc.arguments or ""
+        key = (tc.name, args)
+        if key in seen:
+            out[id(tc)] = ToolResult(
+                tool_name=tc.name,
+                content=(
+                    f"Not run: the same '{tc.name}' call, with the same arguments,"
+                    " is already in this reply, and its result is the one given for"
+                    " it. Make each call once."
+                ),
+                success=False,
+            )
+        seen.add(key)
+    return out
+
+
 @AgentRegistry.register("orchestrator")
 class OrchestratorAgent(ToolUsingAgent):
     """Multi-turn agent that routes between tools and the LLM.
@@ -478,6 +506,10 @@ class OrchestratorAgent(ToolUsingAgent):
                 )
             )
 
+            # A small model emits the same call twice in one reply (2026-11-12: two
+            # identical `code` calls, so two approval cards): run the first only.
+            repeats = _repeats(tool_calls)
+
             # Execute each tool (with loop guard check) and append results
             if self._parallel_tools and len(tool_calls) > 1:
                 # Governance callbacks often wrap stateful policy engines and
@@ -486,6 +518,9 @@ class OrchestratorAgent(ToolUsingAgent):
                 results_map: dict[int, tuple[ToolCall, ToolResult]] = {}
                 approved_calls: list[ToolCall] = []
                 for tc in tool_calls:
+                    if id(tc) in repeats:
+                        results_map[id(tc)] = (tc, repeats[id(tc)])
+                        continue
                     denial = self._check_tool_allowed(tc)
                     if denial is None:
                         approved_calls.append(tc)
@@ -539,8 +574,8 @@ class OrchestratorAgent(ToolUsingAgent):
                 for tc in tool_calls:
                     if turn_stop.stopped():
                         break
-                    # Governance hook check before execution
-                    denial = self._check_tool_allowed(tc)
+                    # Governance hook check before execution; a repeat is refused too.
+                    denial = repeats.get(id(tc)) or self._check_tool_allowed(tc)
                     if denial is not None:
                         all_tool_results.append(denial)
                         messages.append(
