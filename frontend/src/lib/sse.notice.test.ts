@@ -50,6 +50,23 @@ describe('readNotice', () => {
     expect(seen).toEqual(['status', 'chunk']);
   });
 
+  it('keeps an event name when the frame is cut between reads, as WebKitGTK cuts it', async () => {
+    vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        frames(
+          'event: tool_call_start\ndata: {"tool": "document_write", "argu',
+          'ments": "{}"}\n\nevent: tool_call_end\ndata: {"tool": "document_write", "metadata": {"document": "ab',
+          'c"}}\n\ndata: [DONE]\n\n',
+        ),
+      ),
+    );
+    const seen = [];
+    for await (const ev of streamChat({ model: 'm', messages: [], stream: true })) seen.push([ev.event, JSON.parse(ev.data).tool]);
+    expect(seen).toEqual([['tool_call_start', 'document_write'], ['tool_call_end', 'document_write']]);
+  });
+
   it('a queued status line shows as the phase until content arrives', async () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {} });
     vi.stubGlobal(
