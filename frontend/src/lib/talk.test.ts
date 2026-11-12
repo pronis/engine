@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT, approvalFrame, chatFrame, initialTalk, reduce, talkSocketUrl, type Frame, type TalkState } from './talk';
+import { MAX_CHAT, approvalFrame, chatFrame, initialTalk, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
 
 const T = 'session-abc';
 let seq = 0;
@@ -151,5 +151,15 @@ describe('chatFrame', () => {
     expect(sent).toHaveLength(MAX_CHAT + 1);
     expect(sent[0]).toEqual({ role: 'user', content: 'line 60' });
     expect(sent.at(-1)).toEqual({ role: 'user', content: 'next' });
+  });
+});
+
+describe('untold', () => {
+  it('tells each approval id once, with what and who', () => {
+    const told = new Set<string>();
+    const a = { id: 'a1', what: 'bash', who: 'coder' };
+    expect(untold([a], told)).toEqual([{ title: 'Approval waiting', body: 'bash · coder' }]);
+    expect(untold([a], told)).toEqual([]);
+    expect(untold([a, { id: 'a2', what: 'shell_exec' }], told)).toEqual([{ title: 'Approval waiting', body: 'shell_exec' }]);
   });
 });

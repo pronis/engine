@@ -2,9 +2,10 @@ import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { Check, List, Plus, Send, Square, X } from 'lucide-react';
 import { MessageBubble } from '../components/Chat/MessageBubble';
 import { getBase } from '../lib/api';
+import { notifyWhenAway } from '../lib/answer-notify';
 import type { ChatMessage, ToolCallInfo } from '../types';
 import {
-  TALK_MARK, approvalFrame, chatFrame, connectTalk, initialTalk, reduce, talkSocketUrl,
+  TALK_MARK, approvalFrame, chatFrame, connectTalk, initialTalk, reduce, talkSocketUrl, untold,
   type LinkStatus, type TalkApproval, type TalkLink, type TalkMessage,
 } from '../lib/talk';
 
@@ -77,6 +78,12 @@ export default function TalkPage() {
   useEffect(() => {
     if (talk.view && !talk.replying) link.current?.send({ type: 'talk.open', id: talk.view.id });
   }, [talk.view, talk.replying]);
+
+  // A new card while the app is away: one system notification per approval id.
+  const told = useRef(new Set<string>());
+  useEffect(() => {
+    for (const n of untold(talk.pending, told.current)) void notifyWhenAway(n.title, n.body);
+  }, [talk.pending]);
 
   const ask = useCallback((frame: Record<string, unknown>) => link.current?.send(frame), []);
   // A failed answer comes back as an error: the card is answerable again.
