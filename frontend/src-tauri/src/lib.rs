@@ -2929,9 +2929,10 @@ async fn save_file_as(
     use tauri_plugin_dialog::DialogExt;
     let mut dialog = app.dialog().file().set_file_name(save_name(&name));
     // Without a folder the dialog opens in the process's working directory: inside
-    // the AppImage mount on Linux, read-only and meaningless to the person.
-    if let Ok(downloads) = app.path().download_dir() {
-        dialog = dialog.set_directory(downloads);
+    // the AppImage mount on Linux, read-only and meaningless to the person. Linux
+    // knows Downloads only from user-dirs.dirs, which a minimal desktop lacks.
+    if let Ok(folder) = app.path().download_dir().or_else(|_| app.path().home_dir()) {
+        dialog = dialog.set_directory(folder);
     }
     let Some(picked) = dialog.blocking_save_file() else {
         return Ok(None);
