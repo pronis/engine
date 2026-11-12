@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import logging
 import re as _re
 import threading
@@ -57,10 +58,12 @@ def _start_managed_worker(app_state: Any, target: Any, *, name: str) -> Any:
         app_state._managed_workers = workers
 
     thread: threading.Thread
+    # A new thread starts with an empty context; MEMORY_WRITES must ride along.
+    context = contextvars.copy_context()
 
     def _run() -> None:
         try:
-            target()
+            context.run(target)
         finally:
             with lock:
                 workers.discard(thread)
@@ -2130,6 +2133,10 @@ def create_agent_manager_router(
         agent_record = manager.get_agent(agent_id)
         if not agent_record:
             raise HTTPException(status_code=404, detail="Agent not found")
+        from openjarvis.memory.service import admit_memory_writes
+
+        # Before the stream or the immediate tick starts, so both carry it.
+        admit_memory_writes(request)
 
         # Auto-recover error-state agents on immediate messages
         if req.mode == "immediate" and agent_record["status"] in (

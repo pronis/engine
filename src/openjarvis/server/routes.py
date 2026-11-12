@@ -189,12 +189,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     config = getattr(request.app.state, "config", None)
     # Set for this request's task; asyncio.to_thread and the tool runner carry
     # it to the agent and its tools.
-    security = getattr(config, "security", None)
-    writers = getattr(security, "memory_write_principals", None)
-    if writers:
-        from openjarvis.memory.service import MEMORY_WRITES
+    from openjarvis.memory.service import admit_memory_writes
 
-        MEMORY_WRITES.set(getattr(request.state, "principal", None) in writers)
+    admit_memory_writes(request)
     turn_id = request.headers.get(turn_stop.HEADER)
     if turn_id:
         turn_stop.begin(turn_id)
