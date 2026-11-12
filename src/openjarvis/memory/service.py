@@ -45,6 +45,15 @@ _STOP = object()
 MEMORY_WRITES = contextvars.ContextVar("memory_writes", default=True)
 
 
+def admit_memory_writes(request: Any) -> None:
+    """Set ``MEMORY_WRITES`` for a request's caller when the config names writers."""
+    state = getattr(getattr(request, "app", None), "state", None)
+    security = getattr(getattr(state, "config", None), "security", None)
+    writers = getattr(security, "memory_write_principals", None)
+    if writers:
+        MEMORY_WRITES.set(getattr(request.state, "principal", None) in writers)
+
+
 class MemoryService:
     """Background long-term-memory extraction and persistence service."""
 
