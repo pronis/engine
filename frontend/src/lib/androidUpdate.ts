@@ -29,6 +29,9 @@ export function doorOf(apiUrl: string): string {
   return apiUrl.replace(/\/+$/, '').replace(/\/agent$/, '');
 }
 
+/** The owner's build (Talk) follows its own manifest, so a friend's release never replaces it. */
+export const updateManifest = (): string => (import.meta.env.VITE_OWNER_TALK === '1' ? 'android-owner.json' : 'android.json');
+
 /** The door's newer APK, or null when it is not newer, absent or unreachable. */
 export async function checkAndroidUpdate(
   door: string,
@@ -36,7 +39,7 @@ export async function checkAndroidUpdate(
   get: typeof fetch = fetch,
 ): Promise<AndroidUpdate | null> {
   try {
-    const res = await get(`${door}/updates/android.json?current=${encodeURIComponent(current)}`);
+    const res = await get(`${door}/updates/${updateManifest()}?current=${encodeURIComponent(current)}`);
     if (!res.ok) return null;
     const m = await res.json();
     if (typeof m?.version !== 'string' || typeof m?.url !== 'string') return null;

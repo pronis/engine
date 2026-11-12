@@ -16,6 +16,7 @@ import {
   Monitor,
   Loader2,
   Database,
+  MessagesSquare,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
 import { useAppStore } from '../../lib/store';
@@ -60,6 +61,7 @@ export function Sidebar() {
       label: 'Work',
       items: [
         { path: '/', icon: MessageSquare, label: 'Chat' },
+        ...(import.meta.env.VITE_OWNER_TALK === '1' ? [{ path: '/talk', icon: MessagesSquare, label: 'Talk' }] : []),
         { path: '/agents', icon: Bot, label: 'Agents' },
         { path: '/data-sources', icon: Database, label: 'Data Sources' },
       ],

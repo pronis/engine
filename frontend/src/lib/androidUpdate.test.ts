@@ -60,6 +60,12 @@ describe('checkAndroidUpdate', () => {
     await checkAndroidUpdate(DOOR, '1.0.8', get);
     expect(get).toHaveBeenCalledWith(`${DOOR}/updates/android.json?current=1.0.8`);
   });
+  it('reads android-owner.json in the owner build, so a friend release cannot replace it', async () => {
+    vi.stubEnv('VITE_OWNER_TALK', '1');
+    const get = vi.fn(answer({ version: '1.0.9', url: apk }));
+    await checkAndroidUpdate(DOOR, '1.0.8', get);
+    expect(get).toHaveBeenCalledWith(`${DOOR}/updates/android-owner.json?current=1.0.8`);
+  });
   it('offers nothing for the same version, an older one, a refusal or a network error', async () => {
     expect(await checkAndroidUpdate(DOOR, '1.0.9', answer({ version: '1.0.9', url: apk }))).toBeNull();
     expect(await checkAndroidUpdate(DOOR, '1.0.9', answer({ version: '1.0.8', url: apk }))).toBeNull();

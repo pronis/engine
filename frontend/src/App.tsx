@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react';
+import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
 import { Routes, Route, Navigate } from 'react-router';
 import { Layout } from './components/Layout';
 import { ChatPage } from './pages/ChatPage';
@@ -20,6 +20,9 @@ import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
+
+// A constant branch on the build flag, so Vite drops the import (and the Talk code) from every other build.
+const TalkPage = import.meta.env.VITE_OWNER_TALK === '1' ? lazy(() => import('./pages/TalkPage')) : null;
 
 export default function App() {
   const [setupDone, setSetupDone] = useState(!isTauri());
@@ -221,6 +224,7 @@ export default function App() {
           <Route path="get-started" element={<GetStartedPage />} />
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="agents" element={<AgentsPage />} />
+          {TalkPage && <Route path="talk" element={<Suspense fallback={null}><TalkPage /></Suspense>} />}
         </Route>
       </Routes>
       <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} closeButton />
