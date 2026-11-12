@@ -19,7 +19,6 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { useAppStore, type ThemeMode } from '../lib/store';
-import { ReviewsSettingSection } from '../components/ReviewConsent';
 import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
 import { checkAndroidUpdate, doorOf, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
 import {
@@ -1148,8 +1147,6 @@ export function SettingsPage() {
               </button>
             </SettingRow>
           </Section>
-
-          <ReviewsSettingSection />
 
           {/* Updates */}
           <Section title="Updates">

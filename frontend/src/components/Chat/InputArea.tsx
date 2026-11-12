@@ -8,7 +8,6 @@ import { ChatError, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOfflin
 import { savedLang } from '../../lib/guestGuide';
 import { registry, useSource } from '../../lib/sources';
 import { notifyAnswerReady } from '../../lib/answer-notify';
-import { shareReview } from '../../lib/reviews';
 import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
 import {
   ATTACH_ACCEPT,
@@ -21,7 +20,6 @@ import {
   exceedsPasteLimit,
   readAttachment,
   removeAttachment,
-  splitComposed,
   type Attachment,
 } from '../../lib/attachments';
 import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
@@ -719,8 +717,6 @@ export function InputArea() {
       abortRef.current = null;
       if (answered) {
         void notifyAnswerReady(accumulatedContent);
-        // only what was typed: attached documents stay on this device
-        void shareReview(splitComposed(content).typed, accumulatedContent, selectedModel);
       }
 
       // Research path updates session counters optimistically from the

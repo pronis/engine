@@ -1,14 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useAppStore } from '../lib/store';
+import { toast } from 'sonner';
+import { Share2 } from 'lucide-react';
 import { savedLang, type Lang } from '../lib/guestGuide';
-import {
-  fetchOwner,
-  reviewDoor,
-  reviewText,
-  setShareReviews,
-  shareHistory,
-  toggleShareReviews,
-} from '../lib/reviews';
+import { fetchOwner, reviewDoor, reviewText, shareChat, shareChatShown } from '../lib/reviews';
+import type { Conversation } from '../types';
 
 /** The guest build's door and the owner's name, once known; door stays null outside a guest build. */
 export function useReviewContext(): { door: string | null; owner: string; lang: Lang } {
@@ -29,35 +24,33 @@ export function useReviewContext(): { door: string | null; owner: string; lang: 
   return { door, owner, lang: savedLang() };
 }
 
-export function ReviewConsentDialog({
+export function ShareChatDialog({
   lang,
   owner,
-  onAnswer,
-  onClose,
+  onConfirm,
+  onCancel,
 }: {
   lang: Lang;
   owner: string;
-  onAnswer: (share: boolean, recent: boolean) => void;
-  /** Closing without choosing leaves the question unanswered. */
-  onClose: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
 }) {
   const t = reviewText(lang, owner);
-  const [recent, setRecent] = useState(false);
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
       style={{ backdropFilter: 'blur(8px)', background: 'rgba(0,0,0,0.4)' }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget) onCancel();
       }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
+        if (e.key === 'Escape') onCancel();
       }}
     >
       <div
         role="dialog"
         aria-modal="true"
-        aria-labelledby="review-consent-title"
+        aria-labelledby="share-chat-title"
         className="w-full max-w-md mx-4 p-6 overflow-y-auto"
         style={{
           maxHeight: '90vh',
@@ -67,31 +60,27 @@ export function ReviewConsentDialog({
           border: '1px solid var(--color-border)',
         }}
       >
-        <h2 id="review-consent-title" className="text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
+        <h2 id="share-chat-title" className="text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
           {t.title}
         </h2>
-        <p className="text-sm mb-4" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+        <p className="text-sm mb-5" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
           {t.body}
         </p>
-        <label className="flex items-start gap-2 text-sm mb-5 cursor-pointer" style={{ color: 'var(--color-text)' }}>
-          <input type="checkbox" className="mt-1" checked={recent} onChange={(e) => setRecent(e.target.checked)} />
-          <span>{t.recent}</span>
-        </label>
         <div className="flex flex-wrap gap-2 justify-end">
           <button
-            onClick={() => onAnswer(false, false)}
+            onClick={onCancel}
             className="px-4 py-2 rounded-lg text-sm cursor-pointer"
             style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
           >
-            {t.decline}
+            {t.cancel}
           </button>
           <button
             autoFocus
-            onClick={() => onAnswer(true, recent)}
+            onClick={onConfirm}
             className="px-4 py-2 rounded-lg text-sm font-medium cursor-pointer"
             style={{ background: 'var(--color-accent)', border: '1px solid var(--color-accent)', color: 'white' }}
           >
-            {t.share}
+            {t.send}
           </button>
         </div>
       </div>
@@ -99,88 +88,34 @@ export function ReviewConsentDialog({
   );
 }
 
-/** Saves the guest's choice; the history goes only on Share with the box ticked. */
-export function answerConsent(share: boolean, history: boolean): void {
-  setShareReviews(share ? 'on' : 'off');
-  if (share && history) void shareHistory();
-}
-
-/** Shown once, in a guest build, until the guest answers. */
-export function ReviewConsentGate() {
+/** Per-chat share button with its confirmation; absent outside a guest build or before an answer. */
+export function ShareChatButton({ conversation }: { conversation: Conversation | undefined }) {
   const { door, owner, lang } = useReviewContext();
-  const mode = useAppStore((s) => s.settings.shareReviews);
-  const [closed, setClosed] = useState(false);
-  if (!door || mode !== 'unset' || closed) return null;
-  return (
-    <ReviewConsentDialog
-      lang={lang}
-      owner={owner}
-      onAnswer={answerConsent}
-      onClose={() => setClosed(true)}
-    />
-  );
-}
-
-export function ReviewsSetting({
-  lang,
-  owner,
-  on,
-  onToggle,
-}: {
-  lang: Lang;
-  owner: string;
-  on: boolean;
-  onToggle: () => void;
-}) {
-  const t = reviewText(lang, owner);
-  const [result, setResult] = useState('');
+  const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  const sendNow = async () => {
+  if (!conversation || !shareChatShown(door, conversation)) return null;
+  const t = reviewText(lang, owner);
+  const send = async () => {
+    setAsking(false);
     setBusy(true);
-    const { sent, failed, stopped } = await shareHistory();
+    const out = await shareChat(conversation);
     setBusy(false);
-    const head = sent > 0 ? t.sent(sent) : failed > 0 ? t.unreachable : stopped ? '' : t.nothing;
-    setResult([head, stopped ? t.stopped : ''].filter(Boolean).join(' '));
+    if (out === 'sent') toast.success(t.sent);
+    else toast.error(out === 'limited' ? t.limited : t.unreachable);
   };
   return (
-    <div className="rounded-xl p-5" style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}>
-      <div className="flex items-center justify-between gap-4 mb-2">
-        <h3 className="text-sm font-semibold" style={{ color: 'var(--color-text)' }}>{t.title}</h3>
-        <button
-          role="switch"
-          aria-checked={on}
-          aria-label={t.share}
-          onClick={onToggle}
-          className="relative w-11 h-6 rounded-full transition-colors cursor-pointer shrink-0"
-          style={{ background: on ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}
-        >
-          <span
-            className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white"
-            style={{ transform: on ? 'translateX(20px)' : 'translateX(0)', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}
-          />
-        </button>
-      </div>
-      <p className="text-xs" style={{ color: 'var(--color-text-tertiary)', lineHeight: 1.5 }}>{t.body}</p>
-      <div className="mt-4 pt-4" style={{ borderTop: '1px solid var(--color-border)' }}>
-        <button
-          disabled={busy}
-          onClick={() => void sendNow()}
-          className="px-4 py-2 rounded-lg text-sm cursor-pointer"
-          style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
-        >
-          {t.sendNow}
-        </button>
-        <p className="text-xs mt-2" style={{ color: 'var(--color-text-tertiary)', lineHeight: 1.5 }}>{t.sendNowHelp}</p>
-        {result && <p role="status" className="text-xs mt-2" style={{ color: 'var(--color-text)' }}>{result}</p>}
-      </div>
-    </div>
+    <>
+      <button
+        disabled={busy}
+        onClick={() => setAsking(true)}
+        className="p-1.5 rounded-md transition-colors cursor-pointer"
+        style={{ color: 'var(--color-text-tertiary)', opacity: busy ? 0.5 : 1 }}
+        title={t.label}
+        aria-label={t.label}
+      >
+        <Share2 size={16} />
+      </button>
+      {asking && <ShareChatDialog lang={lang} owner={owner} onConfirm={() => void send()} onCancel={() => setAsking(false)} />}
+    </>
   );
-}
-
-/** Settings entry; absent outside a guest build. */
-export function ReviewsSettingSection() {
-  const { door, owner, lang } = useReviewContext();
-  const mode = useAppStore((s) => s.settings.shareReviews);
-  if (!door) return null;
-  return <ReviewsSetting lang={lang} owner={owner} on={mode === 'on'} onToggle={toggleShareReviews} />;
 }
