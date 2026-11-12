@@ -44,12 +44,23 @@ export function useGuestMode(): boolean | null {
   );
 }
 
+type BuildEnv = { VITE_REMOTE_AGENT?: string; VITE_GUEST_MODE?: string };
+
 /**
  * Outside the desktop shell: the phone app (VITE_REMOTE_AGENT) is the simplified staff app unless
- * built with VITE_GUEST_MODE=0, the owner's full one; the web build is never a guest.
+ * built with VITE_GUEST_MODE=0, the owner's full one; the web build is the full one unless built
+ * with VITE_GUEST_MODE=1, the owner's guest view (see ownerGuestView).
  */
-export function remoteGuestMode(env: { VITE_REMOTE_AGENT?: string; VITE_GUEST_MODE?: string }): boolean {
-  return !!env.VITE_REMOTE_AGENT && env.VITE_GUEST_MODE !== '0';
+export function remoteGuestMode(env: BuildEnv): boolean {
+  return env.VITE_REMOTE_AGENT ? env.VITE_GUEST_MODE !== '0' : env.VITE_GUEST_MODE === '1';
+}
+
+/**
+ * The web page HAI OS opens for its owner: the guest app's look and defaults, advanced pages on,
+ * on the owner's own engine, so his own Google setup applies (no embedded Google app here).
+ */
+export function ownerGuestView(env: BuildEnv): boolean {
+  return !env.VITE_REMOTE_AGENT && env.VITE_GUEST_MODE === '1';
 }
 
 /** Upstream's "Share your savings" pop-up: first visit only, never for a guest, and only in a build that carries the leaderboard key. */
@@ -63,8 +74,8 @@ export const GUEST_HIDDEN_SOURCES: readonly string[] = ['speech', 'gateway', 'ag
 /** The cards whose sign-in is Google's: a guest build embeds the owner's Google app, so a guest only signs in. */
 export const GOOGLE_SIGN_IN_SOURCES: readonly string[] = ['gmail_imap', 'gmail', 'gdrive', 'gcalendar', 'gcontacts'];
 
-export function usesGoogleSignIn(id: string, guestMode: boolean | null): boolean {
-  return guestMode === true && GOOGLE_SIGN_IN_SOURCES.includes(id);
+export function usesGoogleSignIn(id: string, guestMode: boolean | null, env: BuildEnv = import.meta.env): boolean {
+  return guestMode === true && !ownerGuestView(env) && GOOGLE_SIGN_IN_SOURCES.includes(id);
 }
 
 /** Offline notices wait for guest mode and a backend that has answered once, so nothing fires while the engine boots. */

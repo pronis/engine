@@ -25,6 +25,7 @@ import {
   shouldOpenOptIn,
   visiblePages,
   usesGoogleSignIn,
+  ownerGuestView,
   GOOGLE_SIGN_IN_SOURCES,
   isNarrow,
   panelStartsOpen,
@@ -185,11 +186,24 @@ describe('Google cards in guest mode', () => {
 });
 
 describe('the phone app', () => {
-  it('is the simplified staff app unless built as the full one, and the web build is never a guest', () => {
+  it('is the simplified staff app unless built as the full one, and the web build is a guest only when asked', () => {
     expect(remoteGuestMode({ VITE_REMOTE_AGENT: '1' })).toBe(true);
     expect(remoteGuestMode({ VITE_REMOTE_AGENT: '1', VITE_GUEST_MODE: '' })).toBe(true);
     expect(remoteGuestMode({ VITE_REMOTE_AGENT: '1', VITE_GUEST_MODE: '0' })).toBe(false);
     expect(remoteGuestMode({})).toBe(false);
+    expect(remoteGuestMode({ VITE_GUEST_MODE: '0' })).toBe(false);
+    expect(remoteGuestMode({ VITE_GUEST_MODE: '1' })).toBe(true);
+  });
+
+  it('marks only the web build made with VITE_GUEST_MODE=1 as the owner\'s guest view', () => {
+    expect(ownerGuestView({ VITE_GUEST_MODE: '1' })).toBe(true);
+    expect(ownerGuestView({})).toBe(false);
+    expect(ownerGuestView({ VITE_REMOTE_AGENT: '1', VITE_GUEST_MODE: '1' })).toBe(false);
+  });
+
+  it('keeps the owner\'s own Google setup steps in his guest view: no embedded Google app there', () => {
+    expect(usesGoogleSignIn('gmail', true, { VITE_GUEST_MODE: '1' })).toBe(false);
+    expect(usesGoogleSignIn('gmail', true, {})).toBe(true);
   });
 
   it('never opens the savings pop-up in the staff app', () => {
