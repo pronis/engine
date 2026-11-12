@@ -20,8 +20,8 @@ import type { ManagedAgent, PendingApproval } from './api';
 import { appendActivity, toActivityRow } from './activity';
 import type { ActivityInput, ActivityRow } from './activity';
 import { isEmbedOnlyModel } from './model-capabilities';
-import { agentNoticesHidden, getGuestMode, panelStartsOpen } from './guest';
-import { appendNotification, toNotification, unreadCount } from './notifications';
+import { guestNoticeHidden, getGuestMode, panelStartsOpen } from './guest';
+import { appendNotification, NOTIFICATIONS_CAP, toNotification, unreadCount } from './notifications';
 import type { Notification, NotificationInput } from './notifications';
 import { serializeToolCallArguments } from './tool-call';
 
@@ -328,6 +328,9 @@ interface AppState {
   pushNotification: (input: NotificationInput) => void;
   /** one id, or every notification when called without one */
   markRead: (id?: string) => void;
+  /** ids closed by hand; the same input never comes back */
+  dismissedNotifications: string[];
+  dismissNotification: (id: string) => void;
 
   // Model loading
   modelLoading: boolean;
@@ -741,11 +744,17 @@ export const useAppStore = create<AppState>((set, get) => {
     notifications: [],
     unreadCount: 0,
     pushNotification: (input) => set((s) => {
-      if ((input.source === 'agent-error' || input.source === 'run') && agentNoticesHidden(getGuestMode(), s.settings.showAdvancedPages)) return {};
+      if (guestNoticeHidden(input, getGuestMode(), s.settings.showAdvancedPages)) return {};
       const n = toNotification(input);
-      if (!n) return {};
+      if (!n || s.dismissedNotifications.includes(n.id)) return {};
       const notifications = appendNotification(s.notifications, n);
       return notifications === s.notifications ? {} : { notifications, unreadCount: unreadCount(notifications) };
+    }),
+    dismissedNotifications: [],
+    // sources re-push the same offline status on every change; the id is kept so a closed one stays closed
+    dismissNotification: (id) => set((s) => {
+      const notifications = s.notifications.filter((n) => n.id !== id);
+      return { notifications, unreadCount: unreadCount(notifications), dismissedNotifications: [id, ...s.dismissedNotifications].slice(0, NOTIFICATIONS_CAP) };
     }),
     markRead: (id) => set((s) => {
       const notifications = s.notifications.map((n) => (n.read || (id && n.id !== id) ? n : { ...n, read: true }));

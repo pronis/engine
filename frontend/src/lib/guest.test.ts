@@ -11,7 +11,7 @@ vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.f
 
 import {
   GUEST_HIDDEN_PAGES,
-  agentNoticesHidden,
+  guestNoticeHidden,
   speechControlsShown,
   updaterToggleShown,
   updateCheckReady,
@@ -111,11 +111,14 @@ describe('notices on a fresh guest install', () => {
     expect(sourceNoticesReady(false, true)).toBe(true);
   });
 
-  it('silences agent notices for a guest until advanced pages are on', () => {
-    expect(agentNoticesHidden(true, false)).toBe(true);
-    expect(agentNoticesHidden(true, true)).toBe(false);
-    expect(agentNoticesHidden(false, false)).toBe(false);
-    expect(agentNoticesHidden(null, false)).toBe(false);
+  it('lets a guest hear only that the engine is unreachable, until advanced pages are on', () => {
+    const run = { source: 'run', event: {} } as never;
+    const api = { source: 'source', status: { id: 'api' } } as never;
+    expect(guestNoticeHidden(run, true, false)).toBe(true);
+    expect(guestNoticeHidden(api, true, false)).toBe(false);
+    expect(guestNoticeHidden(run, true, true)).toBe(false);
+    expect(guestNoticeHidden(run, false, false)).toBe(false);
+    expect(guestNoticeHidden(run, null, false)).toBe(false);
   });
 });
 

@@ -191,6 +191,7 @@ describe('notifications', () => {
     expect(html).toContain('data-notification="source:api:offline:1" data-level="error" data-read="false"');
     expect(html).toContain('data-notification="source:speech:offline:1" data-level="error" data-read="true"');
     expect(html).toContain('href="/settings"');
+    expect(html.match(/data-notification-close/g)).toHaveLength(2);
     expect(html).toContain('data-source-chip="agents-ws"');
   });
 
