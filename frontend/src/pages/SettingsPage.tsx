@@ -38,6 +38,7 @@ import {
   type MemoryStats,
 } from '../lib/api';
 import { McpServersSection } from '../components/McpServersSection';
+import { RememberedFactsSection } from '../components/RememberedFactsSection';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 import { CUSTOM_LAYER_KEY, SLOTS, layoutStore, mergeLayout, useLayout, validateLayout, type LayoutStore, type SurfaceSlot } from '../lib/surfaces';
 import { catalogStore, useA2uiCatalog, validateCatalog, type A2uiCatalog, type CatalogStore } from '../lib/a2ui/catalog';
@@ -875,6 +876,9 @@ export function SettingsPage() {
 
           {/* Memory */}
           <Section title="Memory">
+            {/* A friend's desktop engine keeps facts on their computer; the document-store
+                knobs below are the owner's and only touch this browser's storage. */}
+            {guestMode === true && !phone ? <RememberedFactsSection /> : (<>
             <MemoryStatusRow status={memoryStatus} onRetry={() => { void refreshMemoryStatus(); }} />
             <SettingRow label="Use memory context" description="Automatically inject relevant memories into conversations">
               <button
@@ -968,6 +972,7 @@ export function SettingsPage() {
                 className="w-full sm:w-32 h-8 cursor-pointer accent-[var(--color-accent)]"
               />
             </SettingRow>
+            </>)}
           </Section>
 
           {/* Model defaults */}

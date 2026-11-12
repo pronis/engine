@@ -2053,6 +2053,36 @@ async fn stop_backend(backend: tauri::State<'_, SharedBackend>) -> Result<(), St
     Ok(())
 }
 
+/// Whether long-term memory is on, for the Settings switch.
+#[tauri::command]
+async fn get_memory_enabled() -> Result<bool, String> {
+    Ok(guest_memory_enabled(
+        &std::fs::read_to_string(config_toml_path()).unwrap_or_default(),
+    ))
+}
+
+/// The Settings switch: write `[memory] enabled`, then restart the engine,
+/// which reads it only at start (automatic memory, recall into prompts).
+#[tauri::command]
+async fn set_memory_enabled(
+    enabled: bool,
+    backend: tauri::State<'_, SharedBackend>,
+    status: tauri::State<'_, SharedStatus>,
+) -> Result<(), String> {
+    let path = config_toml_path();
+    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let updated = guest_memory_switch_config(&existing, enabled)?;
+    if updated == existing {
+        return Ok(());
+    }
+    std::fs::write(&path, updated).map_err(|e| format!("Failed to write config.toml: {}", e))?;
+    let b = backend.inner().clone();
+    let s = status.inner().clone();
+    b.lock().await.stop_all().await;
+    start_managed_boot(b, s).await;
+    Ok(())
+}
+
 /// Abort startup, stop every child, discard an unworkable source, and return
 /// the UI to the inert chooser. This is the recovery path for setup failures.
 #[tauri::command]
@@ -3429,6 +3459,11 @@ const GUEST_TOOLS: &[&str] = &[
     "pages_search",
     "pages_read",
     "research",
+    // A fact the person asks to keep, into the same store automatic memory
+    // fills (`[memory] enabled`), which Settings lists and deletes from.
+    // `memory_manage` is left out: its MEMORY.md is a second memory that
+    // Settings would not show.
+    "remember",
 ];
 
 /// Name of the guest build's MCP server in `[tools.mcp] servers`.
@@ -3600,7 +3635,65 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     // Written at the seed, so guest_v105_config leaves a fresh install alone.
     let out = upsert_toml_value(&out, &["analytics", "enabled"], false.into(), false)?;
     // Likewise for guest_v109_config: GUEST_TOOLS already names compare_documents.
-    upsert_toml_value(&out, &[COMPARE_MARKER[0], COMPARE_MARKER[1]], true.into(), false)
+    let out = upsert_toml_value(&out, &[COMPARE_MARKER[0], COMPARE_MARKER[1]], true.into(), false)?;
+    // Memory stays on the person's computer, so it is on unless they turn it off.
+    let out = upsert_toml_value(&out, &["memory", "enabled"], true.into(), false)?;
+    let out = guest_memory_explicit_config(&out)?;
+    upsert_toml_value(&out, &[MEMORY_MARKER[0], MEMORY_MARKER[1]], true.into(), false)
+}
+
+/// The key that marks memory as lent: `[guest] memory_lent`.
+const MEMORY_MARKER: [&str; 2] = ["guest", "memory_lent"];
+
+/// Installs seeded before memory was lent: add `remember` and turn
+/// `[memory] enabled` on, once. Keyed on the marker, as guest_v109_config is,
+/// so a person who turned memory off in Settings keeps it off.
+fn guest_memory_lent_config(existing: &str) -> Result<String, String> {
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    if doc
+        .get(MEMORY_MARKER[0])
+        .and_then(|g| g.get(MEMORY_MARKER[1]))
+        .is_some()
+    {
+        return Ok(existing.to_string());
+    }
+    if let Some(enabled) = doc
+        .get_mut("tools")
+        .and_then(|t| t.get_mut("enabled"))
+        .and_then(|e| e.as_array_mut())
+    {
+        if !enabled.iter().any(|t| t.as_str() == Some("remember")) {
+            enabled.push("remember");
+        }
+    }
+    let out = guest_memory_switch_config(&doc.to_string(), true)?;
+    let out = guest_memory_explicit_config(&out)?;
+    upsert_toml_value(&out, &[MEMORY_MARKER[0], MEMORY_MARKER[1]], true.into(), false)
+}
+
+/// Only what the person asks to remember: automatic extraction would make a
+/// model call per exchange on the host's box, and the door runs one request per
+/// login at a time, so it could refuse the person's next message (owner's
+/// choice, 2026-11-12).
+fn guest_memory_explicit_config(existing: &str) -> Result<String, String> {
+    upsert_toml_value(existing, &["memory", "extract"], false.into(), false)
+}
+
+/// The Settings switch: `[memory] enabled`, the one key the engine reads for
+/// automatic memory, recall into prompts and the `remember` tool.
+fn guest_memory_switch_config(existing: &str, enabled: bool) -> Result<String, String> {
+    upsert_toml_value(existing, &["memory", "enabled"], enabled.into(), true)
+}
+
+/// Whether `[memory] enabled` is on; missing reads as off, the engine's default.
+fn guest_memory_enabled(existing: &str) -> bool {
+    existing
+        .parse::<toml_edit::DocumentMut>()
+        .ok()
+        .and_then(|d| d.get("memory").and_then(|m| m.get("enabled")).and_then(|v| v.as_bool()))
+        .unwrap_or(false)
 }
 
 /// The key that marks `compare_documents` as lent: `[guest] compare_documents_lent`.
@@ -3729,13 +3822,13 @@ fn guest_research_config(existing: &str) -> Result<String, String> {
 }
 
 /// Every launch of a guest build: add the `[security]` keys an older
-/// `config.toml` lacks, and lend `research`, `read_document` and
-/// `compare_documents` to an install seeded before them.
+/// `config.toml` lacks, and lend `research`, `read_document`,
+/// `compare_documents` and memory to an install seeded before them.
 /// Nothing is written when there is nothing to add.
 fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String> {
     let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
-    let updated = guest_v109_config(&guest_v105_config(&guest_research_config(
-        &guest_security_config(&existing)?,
+    let updated = guest_memory_lent_config(&guest_v109_config(&guest_v105_config(
+        &guest_research_config(&guest_security_config(&existing)?)?,
     )?)?)?;
     if updated == existing {
         return Ok(());
@@ -4418,6 +4511,8 @@ pub fn run() {
             get_api_base,
             start_backend,
             stop_backend,
+            get_memory_enabled,
+            set_memory_enabled,
             reset_inference_source,
             check_health,
             fetch_energy,
@@ -5862,14 +5957,14 @@ mod tests {
         assert_eq!(doc["security"]["taint_tracking"].as_bool(), Some(true));
         assert_eq!(doc["security"]["sink_policy_asks"].as_bool(), Some(true));
         assert_eq!(doc["security"]["pii_scanner"].as_bool(), Some(false));
-        // Only read_document and compare_documents are lent; the short list is otherwise kept.
+        // Only read_document, compare_documents and remember are lent; the short list is otherwise kept.
         let enabled: Vec<&str> = doc["tools"]["enabled"]
             .as_array()
             .unwrap()
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
-        assert_eq!(enabled, ["think", "read_document", "compare_documents"]);
+        assert_eq!(enabled, ["think", "read_document", "compare_documents", "remember"]);
         assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
     }
 
@@ -5998,6 +6093,55 @@ mod tests {
         super::ensure_guest_security_at(&path).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_install_seeded_before_memory_gets_it_on_once() {
+        let old = "[tools]\nenabled = [\"think\"]\n[guest]\ncompare_documents_lent = true\n";
+        let out = super::guest_memory_lent_config(old).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, ["think", "remember"]);
+        assert_eq!(doc["memory"]["enabled"].as_bool(), Some(true));
+        assert_eq!(doc["memory"]["extract"].as_bool(), Some(false));
+        assert_eq!(doc["guest"]["memory_lent"].as_bool(), Some(true));
+        // Once only: the person's switch to off stays off on every later launch.
+        let off = super::guest_memory_switch_config(&out, false).unwrap();
+        assert!(off.contains("enabled = false"));
+        assert_eq!(super::guest_memory_lent_config(&off).unwrap(), off);
+        // A fresh seed already has it on and carries the marker.
+        let fresh = guest_tools_config("", &profile()).unwrap();
+        assert!(super::GUEST_TOOLS.contains(&"remember"));
+        let seeded: toml_edit::DocumentMut = fresh.parse().unwrap();
+        assert_eq!(seeded["memory"]["enabled"].as_bool(), Some(true));
+        assert_eq!(seeded["memory"]["extract"].as_bool(), Some(false));
+        assert_eq!(super::guest_memory_lent_config(&fresh).unwrap(), fresh);
+        // The launch chain applies it to an old install.
+        let dir = std::env::temp_dir().join(format!("gmem-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, old).unwrap();
+        super::ensure_guest_security_at(&path).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("memory_lent = true"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_memory_switch_writes_the_one_engine_key_both_ways() {
+        let on = super::guest_memory_switch_config("[memory]\nenabled = false\n", true).unwrap();
+        let doc: toml_edit::DocumentMut = on.parse().unwrap();
+        assert_eq!(doc["memory"]["enabled"].as_bool(), Some(true));
+        let off = super::guest_memory_switch_config(&on, false).unwrap();
+        let doc: toml_edit::DocumentMut = off.parse().unwrap();
+        assert_eq!(doc["memory"]["enabled"].as_bool(), Some(false));
+        assert_eq!(super::guest_memory_enabled(&off), false);
+        assert_eq!(super::guest_memory_enabled(&on), true);
+        assert_eq!(super::guest_memory_enabled(""), false);
     }
 
     #[test]

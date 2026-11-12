@@ -1297,6 +1297,40 @@ export async function removeMcpServer(name: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Remembered facts: the engine's long-term memory (`memory_facts.jsonl`)
+// ---------------------------------------------------------------------------
+
+export type RememberedFact = { index: number; text: string; source: string; created_at: number };
+
+export async function fetchRememberedFacts(): Promise<{ enabled: boolean; facts: RememberedFact[] }> {
+  const res = await apiFetch(`/v1/memory/facts`);
+  if (!res.ok) throw await mcpError(res);
+  return res.json();
+}
+
+/** The text goes too, so a list that changed since it was shown deletes nothing (409). */
+export async function forgetFact(fact: RememberedFact): Promise<void> {
+  const res = await apiFetch(`/v1/memory/facts/forget`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ index: fact.index, text: fact.text }),
+  });
+  if (!res.ok) throw await mcpError(res);
+}
+
+export async function forgetAllFacts(): Promise<number> {
+  const res = await apiFetch(`/v1/memory/facts/clear`, { method: 'POST' });
+  if (!res.ok) throw await mcpError(res);
+  return (await res.json()).removed;
+}
+
+/** Writes `[memory] enabled` and restarts the engine (desktop only). */
+export async function setMemoryEnabled(enabled: boolean): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke<void>('set_memory_enabled', { enabled });
+}
+
+// ---------------------------------------------------------------------------
 // Inference source (desktop only)
 // ---------------------------------------------------------------------------
 
