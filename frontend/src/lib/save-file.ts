@@ -25,7 +25,9 @@ export function fileName(title: string, ext: string): string {
 export async function saveFile(blob: Blob, name: string): Promise<Saved> {
   const w = window as unknown as { HaiFiles?: Files; __TAURI_INTERNALS__?: unknown };
   if (w.HaiFiles) {
-    return w.HaiFiles.save(await asDataUrl(blob), name, blob.type || 'application/octet-stream') ? 'downloads' : null;
+    // The bridge checks the bare type: drop "; charset=…".
+    const mime = blob.type.split(';')[0].trim() || 'application/octet-stream';
+    return w.HaiFiles.save(await asDataUrl(new Blob([blob], { type: mime })), name, mime) ? 'downloads' : null;
   }
   if (w.__TAURI_INTERNALS__) {
     try {
