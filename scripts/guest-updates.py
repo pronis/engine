@@ -12,9 +12,10 @@
       to OUT/latest.json, which Tauri's updater reads. A manifest for another version is
       replaced, so OUT holds one version for every platform built for it.
 
-  guest-updates.py android VERSION DOOR APK OUT
+  guest-updates.py android VERSION DOOR APK OUT [owner]
       Copies the phone app's APK into OUT as HAI-OS_VERSION.apk and writes OUT/android.json
-      ({version, url}), which the phone app reads (Tauri's updater has no Android support, so
+      ({version, url}), which the phone app reads; with `owner` (the VITE_OWNER_TALK build) it is
+      HAI-OS-owner_VERSION.apk and OUT/android-owner.json, so a friend's release never replaces it (Tauri's updater has no Android support, so
       the APK is not signed with the updater key; Android checks its own signature on install).
 
   guest-updates.py verify PUB MANIFEST PLATFORM ARTIFACT
@@ -72,14 +73,18 @@ def manifest(version: str, door: str, platform: str, artifact: str, out: str) ->
     return current
 
 
-def android(version: str, door: str, apk: str, out: str) -> dict:
+def android(version: str, door: str, apk: str, out: str, channel: str = "") -> dict:
+    if channel not in ("", "owner"):
+        raise ValueError(f"unknown channel {channel!r}")
     os.makedirs(out, exist_ok=True)
-    name = f"HAI-OS_{version}.apk"
+    suffix = f"-{channel}" if channel else ""
+    name = f"HAI-OS{suffix}_{version}.apk"
     shutil.copyfile(apk, os.path.join(out, name))
     entry = {"version": version, "url": f"{door}/updates/{name}"}
     with tempfile.NamedTemporaryFile("w", dir=out, delete=False, suffix=".tmp") as tmp:
         json.dump(entry, tmp, indent=2)
-    os.replace(tmp.name, os.path.join(out, "android.json"))  # the APK is in place before it is named
+    # the APK is in place before it is named
+    os.replace(tmp.name, os.path.join(out, f"android{suffix}.json"))
     return entry
 
 
@@ -171,6 +176,12 @@ def _selfcheck() -> None:
         with open(os.path.join(out, "HAI-OS_1.0.9.apk"), "rb") as f:
             assert f.read() == b"PK-apk"
         assert os.path.exists(os.path.join(out, "latest.json")), "android must leave latest.json alone"
+        owner = android("1.0.10", "https://door:1", apk, out, "owner")
+        assert owner == {"version": "1.0.10", "url": "https://door:1/updates/HAI-OS-owner_1.0.10.apk"}
+        with open(os.path.join(out, "android.json")) as f:
+            assert json.load(f) == entry, "the owner build must leave the friends' manifest alone"
+        with open(os.path.join(out, "android-owner.json")) as f:
+            assert json.load(f) == owner
         _selfcheck_verify(d)
     print("guest-updates selfcheck ok")
 
