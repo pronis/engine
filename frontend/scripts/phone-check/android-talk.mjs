@@ -1,0 +1,77 @@
+// The installed owner APK's Talk page against faketalk.py. The door URL is baked into the APK, so
+// its WebSocket to <door>/talk is pointed at the fake through a WebSocket wrapper injected before the
+// page loads, and every HTTP request to the door is answered by the fake (DevTools Fetch), as in
+// android-document.mjs; no real door or login is touched. Run `adb reverse tcp:<port> tcp:<port>` first.
+// Usage: node android-talk.mjs <devtools port> <door origin> <fake port> <outdir> <chatlog>
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const [,, port, door, fakePort, dir, chatlog] = process.argv;
+const fake = `http://127.0.0.1:${fakePort}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page');
+const ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((r) => ws.addEventListener('open', r));
+let id = 0; const pending = new Map();
+const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+ws.addEventListener('message', async (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id) return pending.get(m.id)?.(m);
+  if (m.method !== 'Fetch.requestPaused') return;
+  const { requestId, request } = m.params;
+  try {
+    const res = await fetch(fake + request.url.slice(door.length), { method: request.method, headers: request.headers, body: request.postData });
+    send('Fetch.fulfillRequest', { requestId, responseCode: res.status, body: Buffer.from(await res.arrayBuffer()).toString('base64'),
+      responseHeaders: [...res.headers].map(([name, value]) => ({ name, value })) });
+  } catch { send('Fetch.failRequest', { requestId, errorReason: 'ConnectionRefused' }); }
+});
+const ev = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
+const shot = async (name) => writeFileSync(`${dir}/${name}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+const wsDoor = door.replace(/^http/, 'ws');
+await send('Page.enable');
+// The APK's CSP allows wss: only (the real door); the fake is plain ws:, so the check lifts it.
+await send('Page.setBypassCSP', { enabled: true });
+await send('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+  const Real = window.WebSocket;
+  window.__talkUrls = [];
+  window.WebSocket = function (url, protocols) {
+    window.__talkUrls.push(String(url));
+    return new Real(String(url).replace(${JSON.stringify(wsDoor)}, 'ws://127.0.0.1:${fakePort}'), protocols);
+  };
+  Object.assign(window.WebSocket, Real);
+  window.WebSocket.prototype = Real.prototype;
+})()` });
+await send('Fetch.enable', { patterns: [{ urlPattern: `${door}/*` }] });
+await ev(`localStorage.setItem('openjarvis-settings', JSON.stringify(
+  { ...JSON.parse(localStorage.getItem('openjarvis-settings') || '{}'), shareReviews: 'off' }))`);
+await send('Page.reload');
+await sleep(8000);
+await ev(`document.querySelector('button[aria-label="Menu"]')?.click()`);
+await sleep(800);
+console.log('sidebar Talk entry', await ev(`[...document.querySelectorAll('button')].some((b) => b.textContent.trim() === 'Talk')`));
+await shot('android-talk-sidebar');
+await ev(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Talk').click()`);
+await sleep(800);
+console.log('path', await ev(`location.pathname`));
+const thread = `document.querySelector('[data-talk-thread]')`;
+for (let i = 0; i < 40 && !(await ev(`${thread}?.children.length >= 2`)); i++) await sleep(500);
+console.log('socket urls', await ev(`JSON.stringify(window.__talkUrls)`));
+console.log('status', await ev(`document.querySelector('[data-talk-status]')?.textContent`));
+console.log('messages at start', await ev(`${thread}?.children.length`));
+console.log('approval line', await ev(`document.body.textContent.includes('An approval waits in the cockpit')`));
+await ev(`(async () => {
+  const ta = document.querySelector('textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'What time is it?');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  document.querySelector('button[aria-label="Send"]').click();
+})()`);
+for (let i = 0; i < 40 && !(await ev(`${thread}?.textContent.includes('heard you')`)); i++) await sleep(250);
+await sleep(500);
+console.log('messages after chat', await ev(`${thread}?.children.length`));
+console.log('chat frames the socket got', readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"chat"')).length);
+await shot('android-talk');
+await ev(`document.querySelector('button[aria-label="Talks"]').click()`);
+await sleep(500);
+console.log('drawer talks', await ev(`document.querySelectorAll('[data-talk-drawer] button').length`));
+await shot('android-talk-drawer');
+ws.close();
