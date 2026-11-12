@@ -2,16 +2,10 @@ import { useEffect, useState } from 'react';
 import { Download } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { keepPictures, picturesLoaded, picturesOf } from '../../lib/pictures';
+import { asDataUrl, saveFile, type Saved } from '../../lib/save-file';
 
 // The names the engine's image route serves; anything else is never requested.
 const IMAGE_NAME = /^[0-9a-f]{32}\.png$/;
-
-async function asDataUrl(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
-  let s = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  return `data:${blob.type || 'image/png'};base64,${btoa(s)}`;
-}
 
 /**
  * The made picture: the device's copy, else the engine's as a blob URL, kept
@@ -27,37 +21,33 @@ export async function fetchImageUrl(name: string): Promise<string> {
   const res = await apiFetch(`/v1/images/${name}`);
   if (!res.ok) throw new Error(`image ${res.status}`);
   const blob = await res.blob();
-  keepPictures(name, [{ name, url: await asDataUrl(blob) }]);
+  keepPictures(name, [{ name, url: await asDataUrl(blob, 'image/png') }]);
   return URL.createObjectURL(blob);
 }
 
 type Gallery = { save(dataUrl: string, name: string): boolean };
 
-/** Saves a shown picture: into the phone's gallery through the Android app's bridge, else as a browser download. */
-export function savePicture(name: string): 'gallery' | 'download' | null {
+/** Saves a shown picture: into the phone's gallery through the Android app's bridge, else as any made file is saved. */
+export async function savePicture(name: string): Promise<'gallery' | Saved> {
   const [kept] = picturesOf(name);
   if (!kept) return null;
   const gallery = (window as unknown as { HaiGallery?: Gallery }).HaiGallery;
   if (gallery) return gallery.save(kept.url, name) ? 'gallery' : null;
-  const a = document.createElement('a');
-  a.href = kept.url;
-  a.download = name;
-  a.click();
-  return 'download';
+  return saveFile(await (await fetch(kept.url)).blob(), name);
 }
 
 function SaveButton({ name }: { name: string }) {
-  const [saved, setSaved] = useState<'gallery' | 'download' | null | undefined>(undefined);
+  const [saved, setSaved] = useState<'gallery' | Saved | undefined>(undefined);
   return (
     <button
       type="button"
       data-save-picture
-      onClick={() => setSaved(savePicture(name))}
+      onClick={() => { void savePicture(name).then(setSaved); }}
       className="flex items-center gap-1 text-xs mt-1 px-2 py-1 rounded-md"
       style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-secondary)' }}
     >
       <Download size={12} />
-      {saved === undefined ? 'Save picture' : saved === 'gallery' ? 'Saved to Pictures' : saved ? 'Downloaded' : 'Could not save'}
+      {saved === undefined || saved === 'cancelled' ? 'Save picture' : saved === 'gallery' ? 'Saved to Pictures' : saved ? 'Saved' : 'Could not save'}
     </button>
   );
 }

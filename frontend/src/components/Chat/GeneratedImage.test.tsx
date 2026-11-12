@@ -43,11 +43,11 @@ describe('generated image', () => {
     const name = 'd'.repeat(32) + '.png';
     const save = vi.fn(() => true);
     vi.stubGlobal('window', { HaiGallery: { save } });
-    expect(savePicture(name)).toBe(null); // not shown yet: nothing to save
+    expect(await savePicture(name)).toBe(null); // not shown yet: nothing to save
     vi.mocked(apiFetch).mockResolvedValue(new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }));
     vi.stubGlobal('URL', { createObjectURL: () => 'blob:made', revokeObjectURL: () => {} });
     await fetchImageUrl(name);
-    expect(savePicture(name)).toBe('gallery');
+    expect(await savePicture(name)).toBe('gallery');
     expect(save).toHaveBeenCalledWith('data:image/png;base64,cG5n', name);
     vi.unstubAllGlobals();
   });
