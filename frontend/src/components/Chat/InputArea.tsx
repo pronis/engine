@@ -3,7 +3,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
-import { streamChat, streamResearch, readNotice } from '../../lib/sse';
+import { answerAfter, streamChat, streamResearch, readNotice } from '../../lib/sse';
 import { ChatError, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline } from '../../lib/chat-error';
 import { savedLang } from '../../lib/guestGuide';
 import { registry, useSource } from '../../lib/sources';
@@ -530,7 +530,9 @@ export function InputArea() {
               status: 'running',
             };
             toolCalls.push(tc);
+            accumulatedContent = answerAfter(accumulatedContent, eventName);
             setStreamState({
+              content: accumulatedContent,
               phase: `Calling ${data.tool}...`,
               activeToolCalls: [...toolCalls],
             });
@@ -600,7 +602,7 @@ export function InputArea() {
             modelName = modelNameFromCompletionChunk(data) ?? modelName;
             if (delta?.content) {
               if (!ttftMs) ttftMs = Date.now() - startTime;
-              accumulatedContent += delta.content;
+              accumulatedContent = answerAfter(accumulatedContent, eventName, delta.content);
               setStreamState({ content: accumulatedContent, phase: '' });
 
               const now = Date.now();
