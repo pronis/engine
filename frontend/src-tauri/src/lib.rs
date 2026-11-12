@@ -2927,7 +2927,13 @@ async fn save_file_as(
     bytes: Vec<u8>,
 ) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let Some(picked) = app.dialog().file().set_file_name(save_name(&name)).blocking_save_file() else {
+    let mut dialog = app.dialog().file().set_file_name(save_name(&name));
+    // Without a folder the dialog opens in the process's working directory: inside
+    // the AppImage mount on Linux, read-only and meaningless to the person.
+    if let Ok(downloads) = app.path().download_dir() {
+        dialog = dialog.set_directory(downloads);
+    }
+    let Some(picked) = dialog.blocking_save_file() else {
         return Ok(None);
     };
     let path = picked.into_path().map_err(|e| e.to_string())?;
