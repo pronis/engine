@@ -989,6 +989,9 @@ class StorageConfig:
     enabled: bool = False  # start the memory service with serve/chat
     backend: str = "local"  # fact-store backend ("local" = on-disk JSONL)
     extraction_model: str = ""  # model for fact extraction ("" = active model)
+    # Off: keep recall and the ``remember`` tool, but run no extraction call per
+    # exchange (a guest whose model is someone else's box).
+    extract: bool = True
     max_facts: int = 1000  # cap on stored facts (oldest evicted past the cap)
     facts_path: str = field(
         default_factory=lambda: str(get_config_dir() / "memory_facts.jsonl")

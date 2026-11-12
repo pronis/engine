@@ -65,7 +65,9 @@ class MemoryService:
         event_bus: EventBus | None = None,
         scanner: Any = None,
         max_queue: int = 256,
+        extract: bool = True,
     ) -> None:
+        self._extract = extract
         self._store = store
         self._extractor = extractor
         self._event_bus = event_bus
@@ -120,7 +122,7 @@ class MemoryService:
         running or the queue is full (in which case the exchange is dropped
         rather than blocking the caller — extraction is best-effort).
         """
-        if not self._running.is_set():
+        if not self._running.is_set() or not self._extract:
             return False
         if not user_text or not user_text.strip():
             return False
@@ -308,7 +310,11 @@ def build_memory_service(
     )
     extractor = FactExtractor(engine, model)
     return MemoryService(
-        store, extractor, event_bus=event_bus, scanner=_build_scanner()
+        store,
+        extractor,
+        event_bus=event_bus,
+        scanner=_build_scanner(),
+        extract=getattr(mem, "extract", True),
     )
 
 

@@ -409,3 +409,21 @@ def test_build_memory_service_falls_back_to_default_model(tmp_path):
     )
     svc = build_memory_service(cfg, object(), "active-model")
     assert isinstance(svc, MemoryService)
+
+
+def test_extract_off_keeps_recall_but_never_calls_the_model(tmp_path):
+    """``[memory] extract = false``: the service still lists the facts ``remember``
+    saved, for recall, but queues no exchange, so no extraction call is made."""
+    facts = tmp_path / "facts.jsonl"
+    LocalFactStore(facts).add("Likes tea.", source="remember")
+    cfg = SimpleNamespace(
+        memory=StorageConfig(enabled=True, extract=False, facts_path=str(facts))
+    )
+    svc = build_memory_service(cfg, object(), "active-model")
+    assert isinstance(svc, MemoryService)
+    svc.start()
+    try:
+        assert svc.submit("I live in Ghent.", "Noted.") is False
+        assert [f.text for f in svc.list_facts()] == ["Likes tea."]
+    finally:
+        svc.stop()
