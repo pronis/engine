@@ -22,6 +22,17 @@ export interface TalkMessage {
   stopped?: boolean;
 }
 
+/** A pending approval as the cockpit's card shows it (hai-surface cockpit/approvals.js). */
+export interface TalkApproval {
+  id: string;
+  what: string;
+  who?: string;
+  /** the call's arguments, clipped */
+  detail?: string;
+  /** a chat send's text: what is approved, shown whole */
+  preview?: string;
+}
+
 export interface TalkEntry {
   id: string;
   title: string;
@@ -39,8 +50,8 @@ export interface TalkState {
   current: string | null;
   approvalsWaiting: number;
   error?: string;
-  /** approval ids still pending, by their bare id */
-  pending: string[];
+  /** approvals still pending, by their bare id, oldest first */
+  pending: TalkApproval[];
   /** highest seq handled per thread: a reconnect resends the feed with `replay`, and what was drawn is dropped */
   drawn: Record<string, number>;
 }
@@ -72,13 +83,40 @@ export function chatFrame(messages: readonly TalkMessage[], text: string): Frame
 
 const bare = (id: unknown) => String(id ?? '').replace(/^approval-/, '');
 
-function withPending(s: TalkState, pending: string[]): TalkState {
+const DETAIL_MAX = 400;
+
+/** The card's fields from an approval row, read as cockpit/approvals.js reads them: the
+ * engine nests the tool, the agent and the arguments in `payload`. */
+export function approvalOf(id: string, value: Frame = {}): TalkApproval {
+  const payload = value.payload ?? {};
+  const what = payload.tool || value.tool || payload.action || value.action
+    || value.capability || value.summary || value.description || 'action';
+  const who = payload.agent || value.agent_name || value.agent || value.agent_id;
+  const raw = payload.arguments ?? value.arguments ?? value.detail ?? value.reason;
+  const detail = raw === undefined ? undefined : (typeof raw === 'string' ? raw : JSON.stringify(raw));
+  return {
+    id, what: String(what), ...(who ? { who: String(who) } : {}),
+    ...(detail ? { detail: detail.length > DETAIL_MAX ? `${detail.slice(0, DETAIL_MAX)}…` : detail } : {}),
+    ...(payload.preview ? { preview: String(payload.preview) } : {}),
+  };
+}
+
+/** The only frame that answers a card: the one the cockpit sends. Never `always`: hai-surface
+ * keeps a phone's answer to this one call anyway. */
+export function approvalFrame(id: string, decision: 'approve' | 'deny'): Frame {
+  return { type: 'approval', id, decision };
+}
+
+function withPending(s: TalkState, pending: TalkApproval[]): TalkState {
   return { ...s, pending, approvalsWaiting: pending.length };
 }
 
-function setApproval(s: TalkState, id: string, waiting: boolean): TalkState {
-  const rest = s.pending.filter((p) => p !== id);
-  return withPending(s, waiting ? [...rest, id] : rest);
+/** A status change with no row (an ACTIVITY_DELTA) keeps the card it already has. */
+function setApproval(s: TalkState, id: string, waiting: boolean, value?: Frame): TalkState {
+  const had = s.pending.find((p) => p.id === id);
+  const rest = s.pending.filter((p) => p.id !== id);
+  if (!waiting) return withPending(s, rest);
+  return withPending(s, [...rest, value || !had ? approvalOf(id, value) : had]);
 }
 
 /** The reply a tool belongs to: state.py puts a call on the open assistant message. */
@@ -123,9 +161,11 @@ function custom(s: TalkState, ev: Frame): TalkState {
         messages: s.messages.map((m) => (m.id === value.id ? { ...m, stopped: true, open: false } : m)),
       };
     case 'approval.requested':
-      return setApproval(s, bare(value.approval_id ?? value.id), true);
+      return setApproval(s, bare(value.approval_id ?? value.id ?? value.action_id), true, value);
     case 'approval.resolved':
-      return setApproval(s, bare(value.approval_id ?? value.id), false);
+      return setApproval(s, bare(value.approval_id ?? value.id ?? value.action_id), false);
+    case 'approval.failed':
+      return { ...s, error: `The answer did not reach the engine: ${String(value.reason ?? 'unknown')}` };
     default:
       return s;
   }
@@ -143,7 +183,8 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
   switch (ev.type) {
     case 'STATE_SNAPSHOT': {
       const rows = Object.entries<Frame>(ev.snapshot?.activity ?? {});
-      const pending = rows.filter(([, r]) => r.activityType === 'approval' && r.status === 'pending').map(([id]) => bare(id));
+      const pending = rows.filter(([, r]) => r.activityType === 'approval' && r.status === 'pending')
+        .map(([id, r]) => approvalOf(bare(id), r));
       return { ...withPending(s, pending), replying: !!ev.snapshot?.chat_turn };
     }
     case 'STATE_DELTA': {
@@ -176,7 +217,8 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
     case 'RUN_ERROR':
       return { ...s, error: String(ev.message ?? 'The run failed') };
     case 'ACTIVITY_SNAPSHOT':
-      return ev.activityType === 'approval' ? setApproval(s, bare(ev.messageId), ev.content?.status === 'pending') : s;
+      return ev.activityType === 'approval'
+        ? setApproval(s, bare(ev.messageId), ev.content?.status === 'pending', ev.content) : s;
     case 'ACTIVITY_DELTA': {
       if (ev.activityType !== 'approval') return s;
       const status = (ev.patch ?? []).find((p: Frame) => p.path === '/status')?.value;

@@ -1,6 +1,6 @@
 """A stand-in for the door's /talk socket and its health and model routes, for talk.mjs.
-Sends hai-surface's frames: a snapshot with two messages and a pending approval, a talk list, and a
-streamed reply with a tool call to a chat frame. Every frame the page sends is appended to the log.
+Sends hai-surface's frames: a snapshot with two messages and a pending approval, a talk list, a
+streamed reply with a tool call to a chat frame, and the approval resolved once the page answers it. Every frame the page sends is appended to the log.
 Usage: faketalk.py <port> <log>   (EvolveJarvis/.venv has websockets)"""
 import asyncio, json, sys, time
 from websockets.asyncio.server import serve
@@ -32,7 +32,9 @@ def http(connection, request):
 
 async def handler(ws):
     await ws.send(ev("STATE_SNAPSHOT", snapshot={"avatar": {"mode": "idle"}, "impaired": {}, "activity": {
-        "approval-a1": {"activityType": "approval", "status": "pending"}}}))
+        "approval-a1": {"activityType": "approval", "status": "pending", "approval_id": "a1",
+                        "payload": {"tool": "code", "agent": "surface",
+                                    "arguments": {"task": "list the TODOs in README"}}}}}))
     await ws.send(ev("MESSAGES_SNAPSHOT", messages=[
         {"id": "m1", "role": "user", "content": "What is on my plate today?"},
         {"id": "m2", "role": "assistant", "content": "Two meetings and the **Talk** page review."}]))
@@ -40,7 +42,12 @@ async def handler(ws):
         with open(LOG, "a") as log:
             log.write(raw + "\n")
         frame = json.loads(raw)
-        if frame.get("type") == "talk.list":
+        if frame.get("type") == "approval":
+            done = {"approval_id": frame["id"], "decision": frame["decision"]}
+            await ws.send(custom("approval.resolved", done))
+            await ws.send(ev("ACTIVITY_SNAPSHOT", messageId=f"approval-{frame['id']}",
+                             activityType="approval", content={"status": frame["decision"], **done}))
+        elif frame.get("type") == "talk.list":
             await ws.send(custom("talk.list", TALKS))
         elif frame.get("type") == "chat":
             await ws.send(ev("STATE_DELTA", delta=[{"op": "add", "path": "/chat_turn", "value": True}]))

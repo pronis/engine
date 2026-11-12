@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { List, Plus, Send, Square } from 'lucide-react';
+import { Check, List, Plus, Send, Square, X } from 'lucide-react';
 import { MessageBubble } from '../components/Chat/MessageBubble';
 import { getBase } from '../lib/api';
 import type { ChatMessage, ToolCallInfo } from '../types';
 import {
-  TALK_MARK, chatFrame, connectTalk, initialTalk, reduce, talkSocketUrl,
-  type LinkStatus, type TalkLink, type TalkMessage,
+  TALK_MARK, approvalFrame, chatFrame, connectTalk, initialTalk, reduce, talkSocketUrl,
+  type LinkStatus, type TalkApproval, type TalkLink, type TalkMessage,
 } from '../lib/talk';
 
 const STATUS_WORDS: Record<LinkStatus, string> = {
@@ -22,11 +22,40 @@ function toChatMessage(m: TalkMessage, i: number): ChatMessage {
   };
 }
 
+function ApprovalCard({ a, answering, onAnswer }: {
+  a: TalkApproval; answering: boolean; onAnswer: (decision: 'approve' | 'deny') => void;
+}) {
+  const muted = { color: 'var(--color-text-secondary)' };
+  return (
+    <div className="mx-3 mb-2 p-3 rounded-lg text-sm" data-talk-approval={a.id}
+      style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
+      <div className="font-medium break-words">{a.what}</div>
+      {a.who && <div className="text-xs" style={muted}>{a.who}</div>}
+      {a.preview && <pre className="mt-1 text-xs whitespace-pre-wrap break-words max-h-40 overflow-y-auto">{a.preview}</pre>}
+      {a.detail && <code className="block mt-1 text-xs break-all max-h-24 overflow-y-auto" style={muted}>{a.detail}</code>}
+      <div className="flex gap-2 mt-2">
+        <button onClick={() => onAnswer('approve')} disabled={answering} aria-label="Approve"
+          className="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg cursor-pointer disabled:opacity-40"
+          style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none' }}>
+          <Check size={16} /> Approve
+        </button>
+        <button onClick={() => onAnswer('deny')} disabled={answering} aria-label="Deny"
+          className="flex-1 flex items-center justify-center gap-1 px-3 py-2 rounded-lg cursor-pointer disabled:opacity-40"
+          style={{ background: 'transparent', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}>
+          <X size={16} /> Deny
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function TalkPage() {
   const [talk, dispatch] = useReducer(reduce, initialTalk);
   const [status, setStatus] = useState<{ status: LinkStatus; reason: string }>({ status: 'connecting', reason: '' });
   const [draft, setDraft] = useState('');
   const [drawer, setDrawer] = useState(false);
+  // Cards answered here and not yet resolved: their buttons wait, as the cockpit's do.
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   const link = useRef<TalkLink | null>(null);
   const list = useRef<HTMLDivElement>(null);
 
@@ -50,6 +79,11 @@ export default function TalkPage() {
   }, [talk.view, talk.replying]);
 
   const ask = useCallback((frame: Record<string, unknown>) => link.current?.send(frame), []);
+  // A failed answer comes back as an error: the card is answerable again.
+  useEffect(() => { if (talk.error) setAnswering(new Set()); }, [talk.error]);
+  const answer = (id: string, decision: 'approve' | 'deny') => {
+    if (ask(approvalFrame(id, decision))) setAnswering((prev) => new Set(prev).add(id));
+  };
   const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.current))?.title ?? 'New talk';
   const live = status.status === 'live';
   const submit = () => {
@@ -108,8 +142,12 @@ export default function TalkPage() {
       </div>
 
       {talk.error && <p className="px-4 py-1 text-xs shrink-0" role="alert" style={{ color: 'var(--color-error)' }}>{talk.error}</p>}
-      {talk.approvalsWaiting > 0 && (
-        <p className="px-4 py-1 text-xs shrink-0" style={{ color: 'var(--color-text-secondary)' }}>An approval waits in the cockpit</p>
+      {talk.pending.length > 0 && (
+        <div className="shrink-0 max-h-[45%] overflow-y-auto pt-2" data-talk-approvals>
+          {talk.pending.map((a) => (
+            <ApprovalCard key={a.id} a={a} answering={answering.has(a.id)} onAnswer={(d) => answer(a.id, d)} />
+          ))}
+        </div>
       )}
       {talk.view && (
         <p className="px-4 py-1 text-xs shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
