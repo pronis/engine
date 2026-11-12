@@ -1,0 +1,258 @@
+// The owner's phone build reads the cockpit's Talk thread over the door's /talk socket. The frames
+// are hai-surface's AG-UI frames, reduced the way cockpit/app.js reduces them; this module is
+// reached only from pages/TalkPage.tsx, which only the VITE_OWNER_TALK build imports.
+
+/** Unique to this module: the bundle check greps for it to prove a friend's build carries no Talk code. */
+export const TALK_MARK = 'hai-owner-talk';
+
+export interface TalkTool {
+  id: string;
+  name: string;
+  args: string;
+  /** null while the call runs */
+  result: string | null;
+}
+
+export interface TalkMessage {
+  id: string;
+  role: string;
+  content: string;
+  tools?: TalkTool[];
+  open?: boolean;
+  stopped?: boolean;
+}
+
+export interface TalkEntry {
+  id: string;
+  title: string;
+  updated: string;
+  count: number;
+}
+
+export interface TalkState {
+  /** the live thread, shared with the cockpit */
+  messages: TalkMessage[];
+  /** a talk opened to read while an answer is still being written (talk.list `view`); live frames never touch it */
+  view: { id: string; messages: TalkMessage[] } | null;
+  replying: boolean;
+  talks: TalkEntry[];
+  current: string | null;
+  approvalsWaiting: number;
+  error?: string;
+  /** approval ids still pending, by their bare id */
+  pending: string[];
+  /** highest seq handled per thread: a reconnect resends the feed with `replay`, and what was drawn is dropped */
+  drawn: Record<string, number>;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Frame = Record<string, any>;
+
+export const initialTalk: TalkState = {
+  messages: [], view: null, replying: false, talks: [], current: null,
+  approvalsWaiting: 0, pending: [], drawn: {},
+};
+
+/** `wss://host:port/talk` for the build's engine URL (`https://host:port/agent`): same origin, path `/talk`. */
+export function talkSocketUrl(apiUrl: string): string {
+  const u = new URL(apiUrl);
+  return `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}/talk`;
+}
+
+/** Messages a turn carries as context, as the cockpit's MAX_CHAT (hai-surface cockpit/model.js);
+ * a long thread sent whole would also pass the door's 256 KiB frame cap and close the socket. */
+export const MAX_CHAT = 40;
+
+/** The only frame that starts a turn: the thread's last lines, then the new one. */
+export function chatFrame(messages: readonly TalkMessage[], text: string): Frame {
+  const prior = messages.filter((m) => m.content && m.role !== 'note').slice(-MAX_CHAT)
+    .map((m) => ({ role: m.role, content: m.content }));
+  return { type: 'chat', messages: [...prior, { role: 'user', content: text }] };
+}
+
+const bare = (id: unknown) => String(id ?? '').replace(/^approval-/, '');
+
+function withPending(s: TalkState, pending: string[]): TalkState {
+  return { ...s, pending, approvalsWaiting: pending.length };
+}
+
+function setApproval(s: TalkState, id: string, waiting: boolean): TalkState {
+  const rest = s.pending.filter((p) => p !== id);
+  return withPending(s, waiting ? [...rest, id] : rest);
+}
+
+/** The reply a tool belongs to: state.py puts a call on the open assistant message. */
+function onOpenReply(s: TalkState, change: (m: TalkMessage) => TalkMessage): TalkState {
+  for (let i = s.messages.length - 1; i >= 0; i--) {
+    const m = s.messages[i];
+    if (m.open && m.role !== 'user') {
+      const messages = s.messages.slice();
+      messages[i] = change(m);
+      return { ...s, messages };
+    }
+  }
+  return s;
+}
+
+function patchTool(s: TalkState, id: string, change: (t: TalkTool) => TalkTool): TalkState {
+  return {
+    ...s,
+    messages: s.messages.map((m) => (m.tools?.some((t) => t.id === id)
+      ? { ...m, tools: m.tools.map((t) => (t.id === id ? change(t) : t)) } : m)),
+  };
+}
+
+function custom(s: TalkState, ev: Frame): TalkState {
+  const value = ev.value ?? {};
+  switch (ev.name) {
+    case 'refused':
+    case 'error':
+      return { ...s, error: String(value.error ?? ev.name) };
+    case 'talk.list': {
+      if (value.error) return { ...s, error: String(value.error) };
+      const talks: TalkEntry[] = Array.isArray(value.talks) ? value.talks : s.talks;
+      let view = s.view;
+      if (value.view) view = { id: String(value.view.id), messages: value.view.messages ?? [] };
+      // The answer ended and the talk read meanwhile became the live one.
+      else if (view && value.current === view.id) view = null;
+      return { ...s, talks, current: value.current ?? s.current, view, error: undefined };
+    }
+    case 'talk.stopped':
+      return {
+        ...s,
+        messages: s.messages.map((m) => (m.id === value.id ? { ...m, stopped: true, open: false } : m)),
+      };
+    case 'approval.requested':
+      return setApproval(s, bare(value.approval_id ?? value.id), true);
+    case 'approval.resolved':
+      return setApproval(s, bare(value.approval_id ?? value.id), false);
+    default:
+      return s;
+  }
+}
+
+/** One frame in, the next state out. */
+export function reduce(prev: TalkState, ev: Frame): TalkState {
+  if (!ev || typeof ev !== 'object') return prev;
+  let s = prev;
+  if (ev.seq != null && ev.type !== 'STATE_SNAPSHOT' && ev.type !== 'MESSAGES_SNAPSHOT') {
+    const seen = s.drawn[ev.threadId] ?? 0;
+    if (ev.replay && ev.seq <= seen) return prev;
+    s = { ...s, drawn: { ...s.drawn, [ev.threadId]: Math.max(seen, ev.seq) } };
+  }
+  switch (ev.type) {
+    case 'STATE_SNAPSHOT': {
+      const rows = Object.entries<Frame>(ev.snapshot?.activity ?? {});
+      const pending = rows.filter(([, r]) => r.activityType === 'approval' && r.status === 'pending').map(([id]) => bare(id));
+      return { ...withPending(s, pending), replying: !!ev.snapshot?.chat_turn };
+    }
+    case 'STATE_DELTA': {
+      for (const op of ev.delta ?? []) {
+        if (op.path === '/chat_turn') s = { ...s, replying: !!op.value, ...(op.value ? { error: undefined } : {}) };
+      }
+      return s;
+    }
+    case 'MESSAGES_SNAPSHOT':
+      // A note is for the owner's eyes in the cockpit; the phone keeps to the conversation.
+      return { ...s, view: null, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
+    case 'TEXT_MESSAGE_START':
+      if (s.messages.some((m) => m.id === ev.messageId)) return s;
+      return { ...s, messages: [...s.messages, { id: ev.messageId, role: ev.role ?? 'assistant', content: '', open: true }] };
+    case 'TEXT_MESSAGE_CONTENT':
+      return { ...s, messages: s.messages.map((m) => (m.id === ev.messageId ? { ...m, content: m.content + (ev.delta ?? '') } : m)) };
+    case 'TEXT_MESSAGE_END':
+      return { ...s, messages: s.messages.map((m) => (m.id === ev.messageId ? { ...m, open: false } : m)) };
+    // A replayed tool event is in the MESSAGES_SNAPSHOT that precedes it already.
+    case 'TOOL_CALL_START':
+      if (ev.replay) return s;
+      return onOpenReply(s, (m) => ({
+        ...m,
+        tools: [...(m.tools ?? []), { id: ev.toolCallId, name: ev.toolCallName ?? 'tool', args: '', result: null }],
+      }));
+    case 'TOOL_CALL_ARGS':
+      return ev.replay ? s : patchTool(s, ev.toolCallId, (t) => ({ ...t, args: t.args + (ev.delta ?? '') }));
+    case 'TOOL_CALL_RESULT':
+      return ev.replay ? s : patchTool(s, ev.toolCallId, (t) => ({ ...t, result: ev.content ?? '' }));
+    case 'RUN_ERROR':
+      return { ...s, error: String(ev.message ?? 'The run failed') };
+    case 'ACTIVITY_SNAPSHOT':
+      return ev.activityType === 'approval' ? setApproval(s, bare(ev.messageId), ev.content?.status === 'pending') : s;
+    case 'ACTIVITY_DELTA': {
+      if (ev.activityType !== 'approval') return s;
+      const status = (ev.patch ?? []).find((p: Frame) => p.path === '/status')?.value;
+      return status ? setApproval(s, bare(ev.messageId), status === 'pending') : s;
+    }
+    case 'CUSTOM':
+      return custom(s, ev);
+    default:
+      return s;
+  }
+}
+
+export type LinkStatus = 'connecting' | 'live' | 'offline' | 'refused';
+
+export interface TalkLink {
+  send(frame: Frame): boolean;
+  close(): void;
+}
+
+const RETRY_MAX = 10000;
+
+/** The socket with a backoff reconnect. 1008 (the door refused this phone) and 1011 (the door
+ * could not reach the cockpit) stop it: retrying changes nothing, and the reason is worth reading. */
+export function connectTalk(
+  url: string,
+  onFrame: (frame: Frame) => void,
+  onStatus: (status: LinkStatus, reason: string) => void,
+): TalkLink {
+  let socket: WebSocket | null = null;
+  let backoff = 500;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const connect = () => {
+    onStatus('connecting', '');
+    const ws = new WebSocket(url);
+    socket = ws;
+    let spoke = false;
+    ws.onopen = () => {
+      backoff = 500;
+      onStatus('live', '');
+    };
+    ws.onmessage = (m) => {
+      let frame: Frame;
+      try { frame = JSON.parse(String(m.data)); } catch { return; }
+      // Nothing goes out before the server speaks; the list is the first thing the page asks for.
+      if (!spoke) {
+        spoke = true;
+        ws.send(JSON.stringify({ type: 'talk.list' }));
+      }
+      onFrame(frame);
+    };
+    ws.onclose = (e) => {
+      if (stopped) return;
+      if (e.code === 1008 || e.code === 1011) {
+        onStatus('refused', e.reason || (e.code === 1008 ? 'The door refused this phone' : 'The door could not reach the cockpit'));
+        return;
+      }
+      onStatus('offline', e.reason || '');
+      timer = setTimeout(connect, backoff);
+      backoff = Math.min(backoff * 2, RETRY_MAX);
+    };
+    ws.onerror = () => ws.close();
+  };
+  connect();
+
+  return {
+    send: (frame) => {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      socket.send(JSON.stringify(frame));
+      return true;
+    },
+    close: () => {
+      stopped = true;
+      clearTimeout(timer);
+      socket?.close();
+    },
+  };
+}
