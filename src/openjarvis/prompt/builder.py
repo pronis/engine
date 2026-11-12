@@ -72,11 +72,13 @@ class SystemPromptBuilder:
 
     @property
     def private_session(self) -> bool:
-        """When True the MEMORY section is left out of every prompt.
+        """When True the MEMORY and USER sections are left out of every prompt.
 
         Set per turn by the channel ingest path for a message from an
-        unknown sender: a stranger must not be answered out of the owner's
-        accumulated memory. Flipping it invalidates the frozen prefix.
+        unknown sender, and for a managed agent created ``private`` (someone
+        the owner lets ask, never him): neither may be answered out of the
+        owner's accumulated memory or his profile. Flipping it invalidates
+        the frozen prefix.
         """
         return self._private_session
 
@@ -156,9 +158,13 @@ class SystemPromptBuilder:
         )
         if memory:
             sections.append(f"## Agent Memory\n\n{memory}")
-        user = self._load_file(
-            self._mf_config.user_path,
-            self._sp_config.user_max_chars,
+        user = (
+            ""
+            if self._private_session
+            else self._load_file(
+                self._mf_config.user_path,
+                self._sp_config.user_max_chars,
+            )
         )
         if user:
             sections.append(f"## User Profile\n\n{user}")
@@ -254,13 +260,13 @@ class SystemPromptBuilder:
                 path_str=self._mf_config.memory_path,
                 max_chars=self._sp_config.memory_max_chars,
             )
-        self._append_file_section(
-            sections=sections,
-            name="user",
-            heading="User Profile",
-            path_str=self._mf_config.user_path,
-            max_chars=self._sp_config.user_max_chars,
-        )
+            self._append_file_section(
+                sections=sections,
+                name="user",
+                heading="User Profile",
+                path_str=self._mf_config.user_path,
+                max_chars=self._sp_config.user_max_chars,
+            )
         return sections
 
     def _append_file_section(

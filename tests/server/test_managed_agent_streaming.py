@@ -227,6 +227,30 @@ class TestBuildManagedSystemPrompt:
         # ...alongside the agent's own template.
         assert "You are a helpful assistant." in result
 
+    def test_a_private_agent_gets_neither_the_owners_memory_nor_his_profile(
+        self, tmp_path
+    ):
+        from openjarvis.core.config import MemoryFilesConfig, SystemPromptConfig
+
+        files = {}
+        for name, text in (("SOUL", "soul-rules"), ("MEMORY", "owner-memory"),
+                           ("USER", "owner-profile")):
+            files[name] = tmp_path / f"{name}.md"
+            files[name].write_text(text)
+        app_config = SimpleNamespace(
+            memory_files=MemoryFilesConfig(
+                soul_path=str(files["SOUL"]),
+                memory_path=str(files["MEMORY"]),
+                user_path=str(files["USER"]),
+            ),
+            system_prompt=SystemPromptConfig(),
+        )
+        shared = _build_managed_system_prompt("Agent.", app_config)
+        private = _build_managed_system_prompt("Agent.", app_config, private=True)
+        assert all(t in shared for t in ("soul-rules", "owner-memory", "owner-profile"))
+        assert "soul-rules" in private
+        assert "owner-memory" not in private and "owner-profile" not in private
+
     def test_agent_template_is_preserved(self, tmp_path):
         from openjarvis.core.config import MemoryFilesConfig, SystemPromptConfig
 

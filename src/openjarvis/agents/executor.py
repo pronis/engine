@@ -615,6 +615,10 @@ class AgentExecutor:
                     memory_files_config=getattr(cfg, "memory_files", None),
                     system_prompt_config=getattr(cfg, "system_prompt", None),
                 )
+                # A private agent answers someone other than the owner.
+                state_kwargs["prompt_builder"].private_session = (
+                    config.get("private") is True
+                )
 
         try:
             try:
@@ -743,6 +747,7 @@ class AgentExecutor:
             and getattr(self._system, "memory_backend", None)
             and getattr(self._system, "config", None)
             and self._system.config.agent.context_from_memory
+            and (agent.get("config") or {}).get("private") is not True
         ):
             try:
                 from openjarvis.tools.storage.context import (
