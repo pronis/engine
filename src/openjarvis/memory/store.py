@@ -200,6 +200,11 @@ class FactStore(ABC):
         del expected_text
         return self.set_trust(index, TRUST_TRUSTED)
 
+    def forget(self, index: int, expected_text: str) -> bool:
+        """Remove the *index*-th fact if its text is still *expected_text*.
+        Returns True if a fact was removed."""
+        raise NotImplementedError
+
     @abstractmethod
     def list(self) -> List[Fact]:
         """Return all stored facts, oldest first."""
@@ -361,6 +366,18 @@ class LocalFactStore(FactStore):
             if fact.text != expected_text or fact.trusted_for_recall:
                 return False
             fact.trust = TRUST_TRUSTED
+            self._flush()
+        return True
+
+    def forget(self, index: int, expected_text: str) -> bool:
+        """Atomically remove exactly the fact a user chose to delete."""
+        with self._lock, _cross_process_lock(self._lock_path()):
+            self._sync_from_disk_locked()
+            if not 0 <= index < len(self._facts):
+                return False
+            if self._facts[index].text != expected_text:
+                return False
+            del self._facts[index]
             self._flush()
         return True
 

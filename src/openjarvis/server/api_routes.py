@@ -65,6 +65,11 @@ class MemoryIndexRequest(BaseModel):
     path: str
 
 
+class MemoryForgetRequest(BaseModel):
+    index: int
+    text: str
+
+
 class BudgetLimitsRequest(BaseModel):
     max_tokens_per_day: Optional[int] = None
     max_requests_per_hour: Optional[int] = None
@@ -295,6 +300,63 @@ def memory_wrap_save(req: MemoryWrapSaveRequest, request: Request):
 def memory_wrap_cancel(req: MemoryWrapCancelRequest, request: Request):
     """Close the open wrap without saving; its episodes wait for the next one."""
     return {"detail": _wrap_call(_wrap_backend(request).wrap_cancel, req.wrap_token)}
+
+
+def _fact_store(request: Request):
+    """The long-term fact store, for a caller ``memory_write_principals`` admits.
+
+    Built from config rather than the running service, so a person who turned
+    memory off can still see and delete what was kept before. The facts are
+    as private as the chats they came from: empty list means every caller,
+    as for writes (``server/routes.py``).
+    """
+    config = getattr(request.app.state, "config", None)
+    security = getattr(config, "security", None)
+    writers = getattr(security, "memory_write_principals", None)
+    if writers and getattr(request.state, "principal", None) not in writers:
+        raise HTTPException(status_code=403, detail="not yours to read or change")
+    from openjarvis.memory.store import create_fact_store
+
+    memory = config.memory
+    store = create_fact_store(
+        memory.backend, path=memory.facts_path, max_facts=memory.max_facts
+    )
+    return memory, store
+
+
+@memory_router.get("/facts")
+def memory_facts(request: Request):
+    """What the engine remembers about the person, oldest first, and whether
+    long-term memory (``[memory] enabled``) is on."""
+    memory, store = _fact_store(request)
+    facts = [
+        {
+            "index": i,
+            "text": f.text,
+            "source": f.source,
+            "created_at": f.created_at,
+        }
+        for i, f in enumerate(store.list())
+    ]
+    return {"enabled": bool(memory.enabled), "facts": facts}
+
+
+@memory_router.post("/facts/forget")
+def memory_facts_forget(req: MemoryForgetRequest, request: Request):
+    """Delete one fact; 409 when the list changed since the person saw it."""
+    _, store = _fact_store(request)
+    if not store.forget(req.index, req.text):
+        raise HTTPException(
+            status_code=409, detail="that fact has changed; reload the list"
+        )
+    return {"status": "forgotten"}
+
+
+@memory_router.post("/facts/clear")
+def memory_facts_clear(request: Request):
+    """Delete every fact."""
+    _, store = _fact_store(request)
+    return {"removed": store.clear()}
 
 
 @memory_router.post("/store")
