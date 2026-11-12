@@ -83,6 +83,29 @@ class TestToolConfirmation:
         result = executor.execute(call)
         assert result.success is False
         assert "denied by user" in result.content
+        assert "Do not call 'dangerous' again in this turn" in result.content
+
+    def test_a_call_its_precheck_refuses_never_asks(self) -> None:
+        """A doomed call fails with the tool's reason, and nobody is asked about it."""
+        asked: list[str] = []
+
+        class _Picky(_DangerousTool):
+            def precheck(self, params: dict) -> str | None:
+                return "no such folder" if params.get("cwd") == "/nowhere" else None
+
+        executor = ToolExecutor(
+            [_Picky()],
+            interactive=True,
+            confirm_callback=lambda m: asked.append(m) or True,
+        )
+        doomed = executor.execute(
+            ToolCall(id="1", name="dangerous", arguments='{"cwd": "/nowhere"}')
+        )
+        assert (doomed.success, doomed.content, asked) == (False, "no such folder", [])
+        fine = executor.execute(
+            ToolCall(id="2", name="dangerous", arguments='{"cwd": "/ok"}')
+        )
+        assert fine.success is True and len(asked) == 1
 
     def test_requires_confirmation_approved(self) -> None:
         """Tool requiring confirmation, callback returns True → executes."""

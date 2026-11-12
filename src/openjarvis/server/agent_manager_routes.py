@@ -561,18 +561,20 @@ def _replay_history_messages(
         elif direction == "agent_to_user":
             stored = m.get("tool_calls")
             if stored:
-                calls = []
-                results = []
+                # One call per step, then the answer: replayed as one message
+                # holding every call of the turn, a small model copied it and
+                # sent six to nine calls per reply (2026-11-12).
                 for i, tc in enumerate(stored):
                     call_id = f"hist-{m.get('id', '')}-{i}"
-                    calls.append(
-                        ToolCall(
-                            id=call_id,
-                            name=tc.get("tool", ""),
-                            arguments=tc.get("arguments") or "",
-                        )
+                    call = ToolCall(
+                        id=call_id,
+                        name=tc.get("tool", ""),
+                        arguments=tc.get("arguments") or "",
                     )
-                    results.append(
+                    messages.append(
+                        Message(role=Role.ASSISTANT, content=None, tool_calls=[call])
+                    )
+                    messages.append(
                         Message(
                             role=Role.TOOL,
                             content=str(tc.get("result", "")),
@@ -580,14 +582,8 @@ def _replay_history_messages(
                             name=tc.get("tool", ""),
                         )
                     )
-                messages.append(
-                    Message(
-                        role=Role.ASSISTANT,
-                        content=m.get("content") or None,
-                        tool_calls=calls,
-                    )
-                )
-                messages.extend(results)
+                if m.get("content"):
+                    messages.append(Message(role=Role.ASSISTANT, content=m["content"]))
             else:
                 messages.append(
                     Message(role=Role.ASSISTANT, content=m.get("content") or "")
