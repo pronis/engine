@@ -107,6 +107,13 @@ export function approvalFrame(id: string, decision: 'approve' | 'deny'): Frame {
   return { type: 'approval', id, decision };
 }
 
+/** Approvals not told about yet, as notification lines; their ids join `told`, once per id. */
+export function untold(pending: readonly TalkApproval[], told: Set<string>): { title: string; body: string }[] {
+  const fresh = pending.filter((a) => !told.has(a.id));
+  for (const a of fresh) told.add(a.id);
+  return fresh.map((a) => ({ title: 'Approval waiting', body: a.who ? `${a.what} · ${a.who}` : a.what }));
+}
+
 function withPending(s: TalkState, pending: TalkApproval[]): TalkState {
   return { ...s, pending, approvalsWaiting: pending.length };
 }

@@ -1,6 +1,7 @@
 """A stand-in for the door's /talk socket and its health and model routes, for talk.mjs.
 Sends hai-surface's frames: a snapshot with two messages and a pending approval, a talk list, a
-streamed reply with a tool call to a chat frame, and the approval resolved once the page answers it. Every frame the page sends is appended to the log.
+streamed reply with a tool call to a chat frame, the approval resolved once the page answers it, and a new
+approval to every open socket on a GET of /push-approval (the notification check). Every frame the page sends is appended to the log.
 Usage: faketalk.py <port> <log>   (EvolveJarvis/.venv has websockets)"""
 import asyncio, json, sys, time
 from websockets.asyncio.server import serve
@@ -10,6 +11,8 @@ from websockets.datastructures import Headers
 PORT, LOG = int(sys.argv[1]), sys.argv[2]
 T = "session-fake"
 seq = 0
+SOCKETS = set()
+PUSHED = []
 
 def ev(type_, **kw):
     global seq
@@ -26,11 +29,17 @@ TALKS = {"current": "t-now", "talks": [
 def http(connection, request):
     if request.path == "/talk":
         return None
+    if request.path == "/push-approval":
+        PUSHED.append(f"p{len(PUSHED) + 1}")
+        for ws in SOCKETS:
+            asyncio.ensure_future(ws.send(ev("ACTIVITY_SNAPSHOT", messageId=f"approval-{PUSHED[-1]}", activityType="approval",
+                content={"status": "pending", "approval_id": PUSHED[-1], "payload": {"tool": "shell_exec", "agent": "coder"}})))
     body = json.dumps({"status": "ok", "object": "list", "data": [{"id": "fake", "object": "model", "owned_by": "door"}]}).encode()
     return Response(200, "OK", Headers({"Content-Type": "application/json", "Access-Control-Allow-Origin": "*",
                                          "Access-Control-Allow-Headers": "*", "Content-Length": str(len(body))}), body)
 
 async def handler(ws):
+    SOCKETS.add(ws)
     await ws.send(ev("STATE_SNAPSHOT", snapshot={"avatar": {"mode": "idle"}, "impaired": {}, "activity": {
         "approval-a1": {"activityType": "approval", "status": "pending", "approval_id": "a1",
                         "payload": {"tool": "code", "agent": "surface",

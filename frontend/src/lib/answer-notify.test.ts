@@ -9,7 +9,7 @@ vi.mock('@tauri-apps/plugin-notification', () => ({
   sendNotification: (...a: unknown[]) => send(...a),
 }));
 
-import { notifyAnswerReady, previewText } from './answer-notify';
+import { notifyAnswerReady, notifyWhenAway, previewText } from './answer-notify';
 
 const setTauri = (on: boolean) => vi.stubGlobal('window', on ? { __TAURI_INTERNALS__: {} } : {});
 const setFocus = (v: boolean, visibility: 'visible' | 'hidden' = 'visible') =>
@@ -35,6 +35,13 @@ describe('notifyAnswerReady', () => {
     expect(body.startsWith('Title bold link word')).toBe(true);
     expect(body.length).toBe(101);
     expect(body.endsWith('…')).toBe(true);
+  });
+
+  it('notifyWhenAway sends the given title and body', async () => {
+    setTauri(true);
+    setFocus(false, 'hidden');
+    await notifyWhenAway('Approval waiting', 'bash · coder');
+    expect(send).toHaveBeenCalledWith({ title: 'Approval waiting', body: 'bash · coder' });
   });
 
   it('stays silent while focused', async () => {

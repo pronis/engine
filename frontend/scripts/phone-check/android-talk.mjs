@@ -79,4 +79,13 @@ await ev(`document.querySelector('button[aria-label="Talks"]').click()`);
 await sleep(500);
 console.log('drawer talks', await ev(`document.querySelectorAll('[data-talk-drawer] button').length`));
 await shot('android-talk-drawer');
+// In the background, a new approval: one system notification while the process still runs.
+const { execFileSync } = await import('node:child_process');
+execFileSync('adb', ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
+for (let i = 0; i < 40 && (await ev(`document.visibilityState`)) !== 'hidden'; i++) await sleep(250);
+console.log('page visibility in background', await ev(`document.visibilityState`));
+await fetch(`${fake}/push-approval`);
+await sleep(3000);
+const posted = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
+console.log('notification "Approval waiting" posted', /Approval waiting/.test(posted), /shell_exec · coder/.test(posted));
 ws.close();
