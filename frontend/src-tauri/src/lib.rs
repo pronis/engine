@@ -2906,6 +2906,35 @@ async fn reload_cloud_keys_for_owned_backend_at(
     reload_cloud_keys_at(reload_url, keys).await;
 }
 
+/// The name the save dialog offers: the file name alone, never a path, so the
+/// page cannot pick where the file lands; the person does, in the dialog.
+fn save_name(name: &str) -> String {
+    let kept: String = name
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
+        .collect();
+    let kept = kept.trim().trim_start_matches('.').trim().to_string();
+    if kept.is_empty() { "document".to_string() } else { kept }
+}
+
+/// Save bytes the page made (a document, a picture) where the person picks.
+/// WebKitGTK drops `<a download>` here (no download handler is set), so the
+/// desktop saves through this dialog. `None` when the person cancels.
+#[tauri::command]
+async fn save_file_as(
+    app: tauri::AppHandle,
+    name: String,
+    bytes: Vec<u8>,
+) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let Some(picked) = app.dialog().file().set_file_name(save_name(&name)).blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// Save a single cloud API key to secure desktop storage.
 #[tauri::command]
 async fn save_cloud_key(
@@ -4535,6 +4564,7 @@ pub fn run() {
             pull_ollama_model,
             delete_ollama_model,
             save_cloud_key,
+            save_file_as,
             get_cloud_key_status,
             get_inference_source,
             set_inference_source,
@@ -4562,6 +4592,14 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_saved_file_is_offered_under_its_own_name_and_never_a_path() {
+        assert_eq!(super::save_name("Lettre à Marie.docx"), "Lettre à Marie.docx");
+        assert_eq!(super::save_name("../../.bashrc"), "bashrc");
+        assert_eq!(super::save_name("a/b\\c:d.pdf"), "abcd.pdf");
+        assert_eq!(super::save_name("  \n "), "document");
+    }
 
     #[test]
     fn a_service_worker_left_by_an_older_build_is_cleared_and_storage_kept() {

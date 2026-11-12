@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Loader2, CheckCircle2, XCircle } from 'lucid
 import type { ToolCallInfo } from '../../types';
 import { serializeToolCallArguments } from '../../lib/tool-call';
 import { GeneratedImage } from './GeneratedImage';
+import { DocumentCard } from './DocumentCard';
 
 interface Props {
   toolCall: ToolCallInfo;
@@ -197,6 +198,7 @@ export function ToolCallCard({ toolCall }: Props) {
       )}
     </div>
     {toolCall.image && <GeneratedImage name={toolCall.image} />}
+    {toolCall.document && <DocumentCard name={toolCall.document} title={toolCall.title || 'Document'} />}
     </>
   );
 }

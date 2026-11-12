@@ -562,6 +562,10 @@ export function InputArea() {
               tc.latency = data.latency;
               tc.result = data.result;
               if (typeof data.metadata?.image === 'string') tc.image = data.metadata.image;
+              if (typeof data.metadata?.document === 'string') {
+                tc.document = data.metadata.document;
+                tc.title = typeof data.metadata.title === 'string' ? data.metadata.title : '';
+              }
               // The same id as the start: the row grows from arguments to result.
               useAppStore.getState().pushActivity({ source: 'tool', call: { ...tc } });
             }
