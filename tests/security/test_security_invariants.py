@@ -439,7 +439,7 @@ class TestAlwaysAskTools:
     def test_the_population_is_not_empty(self) -> None:
         from openjarvis.security.approval_policy import ALWAYS_ASK
 
-        assert "research_private" in ALWAYS_ASK
+        assert {"research_private", "vault_read"} <= ALWAYS_ASK
 
     def test_no_bar_and_no_remembered_rule_answers_it(self, store) -> None:
         from openjarvis.security.approval_policy import ALWAYS_ASK, CLASSES, CONTEXTS
