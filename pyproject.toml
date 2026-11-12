@@ -97,6 +97,8 @@ desktop = [
     # Attaching a PDF or Word file in the chat extracts its text on the engine.
     "pdfplumber>=0.10",
     "python-docx>=1.1",
+    # The chat makes a document and renders it to PDF on the engine.
+    "fpdf2>=2.8",
     # 1.24.x declares Python 3.10 support but publishes no cp310 wheels (#917).
     "onnxruntime<1.24; python_version < '3.11'",
     "numpy>=1.24",
@@ -160,6 +162,7 @@ browser = ["playwright>=1.40"]
 media = ["openai>=1.30"]
 mining-pearl-vllm = ["docker>=7.0", "httpx>=0.27"]
 pdf = ["pdfplumber>=0.10", "python-docx>=1.1"]
+documents = ["python-docx>=1.1", "fpdf2>=2.8"]
 # Kept as a compatibility extra for existing install commands. Cron support is
 # a core scheduler contract now, so croniter is also installed unconditionally.
 scheduler = ["croniter>=2.0"]
