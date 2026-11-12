@@ -20,7 +20,7 @@ import type { ManagedAgent, PendingApproval } from './api';
 import { appendActivity, toActivityRow } from './activity';
 import type { ActivityInput, ActivityRow } from './activity';
 import { isEmbedOnlyModel } from './model-capabilities';
-import { guestNoticeHidden, getGuestMode, panelStartsOpen } from './guest';
+import { guestNoticeHidden, getGuestMode, ownerGuestView, panelStartsOpen } from './guest';
 import { appendNotification, NOTIFICATIONS_CAP, toNotification, unreadCount } from './notifications';
 import type { Notification, NotificationInput } from './notifications';
 import { serializeToolCallArguments } from './tool-call';
@@ -157,7 +157,7 @@ function loadSettings(): Settings {
     speechDefaultOn: true,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
-    showAdvancedPages: false,
+    showAdvancedPages: ownerGuestView(import.meta.env),
     shareReviews: 'unset',
   };
   try {
