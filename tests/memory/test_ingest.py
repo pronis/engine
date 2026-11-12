@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 
 import pytest
@@ -57,8 +58,10 @@ def test_read_document_utf8_fallback(tmp_path: Path):
 def test_read_document_pdf_missing_dep(tmp_path: Path):
     p = tmp_path / "doc.pdf"
     p.write_bytes(b"%PDF-1.4 fake pdf content")
-    # Should raise ImportError when pdfplumber not installed
-    # or succeed if it IS installed — either way just check it's handled
+    # The documents extra installs pdfplumber, which then fails on this fake file
+    # with its own parse error: the message under test is for when it is absent.
+    if importlib.util.find_spec("pdfplumber") is not None:
+        pytest.skip("pdfplumber is installed")
     try:
         read_document(p)
     except ImportError as exc:
