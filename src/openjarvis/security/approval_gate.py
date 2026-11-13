@@ -16,6 +16,7 @@ import threading
 import time
 from typing import Any, Callable, Optional
 
+from openjarvis.security import talk_scope
 from openjarvis.security.approval_policy import (
     ALWAYS_ASK,
     AUTONOMOUS,
@@ -163,6 +164,15 @@ class ApprovalGate:
             payload["class"] = cls
             payload["context"] = self._context
             payload.update(current_origin() or {})
+        # One approved read covers the rest of the cockpit talk; a taint ask
+        # never rides it.
+        talk = talk_scope.current()
+        grantable = bool(talk) and not (labels or uncovered_taint_ask)
+        if talk:
+            payload["talk"] = talk
+        if grantable and talk_scope.granted(talk, tool):
+            logger.info("%s approved by this talk's earlier approval", tool)
+            return True
         # An install, or an ALWAYS_ASK tool, always asks: neither the bar nor a
         # remembered rule covers it.
         # Neither the bar nor a remembered rule answers a taint ask put to the
@@ -194,6 +204,8 @@ class ApprovalGate:
             current = store.get_action(action.id)
             status = current.status if current is not None else STATUS_DENIED
             if status == STATUS_APPROVED:
+                if grantable:
+                    talk_scope.grant(talk, tool)
                 if cls is not None:
                     self._local.action_id = action.id
                 return True
