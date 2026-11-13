@@ -26,6 +26,7 @@ describe('describeChatError', () => {
     // the engine relays a door refusal as {error: {code, status, message}} before its own text
     ['engine frame, owner_busy', chatErrorFromBody(503, { error: { code: 'owner_busy', status: 503, message: 'Sorry, an error occurred: …' } }), /owner is using/],
     ['engine frame, unreachable', chatErrorFromBody(0, { error: { code: 'unreachable', status: null, message: 'm' } }), /not reachable/],
+    ['no_vision', door(400, 'no_vision'), /can’t see pictures/],
     ['no code, 401', new ChatError(401, '', ''), /signed out/],
     ['no code, 500', new ChatError(500, '', ''), /error 500/],
   ];

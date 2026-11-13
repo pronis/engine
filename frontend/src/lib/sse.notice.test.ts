@@ -23,6 +23,14 @@ describe('readNotice', () => {
       .toEqual({ kind: 'error', message: 'too long' });
   });
 
+  it('carries the door’s queue detail beside the message', () => {
+    const queue = { ahead: 2, owner_requests: 1, friend_answered: false, friends_ahead: 1 };
+    expect(readNotice({ event: 'status', data: JSON.stringify({ message: 'Waiting', queue }) }))
+      .toEqual({ kind: 'status', message: 'Waiting', queue });
+    expect(readNotice({ event: 'status', data: '{"message":"Waiting","queue":{"ahead":"x"}}' }))
+      .toEqual({ kind: 'status', message: 'Waiting' });
+  });
+
   it('leaves chunks and other named events alone', () => {
     expect(readNotice({ data: '{"choices":[]}' })).toBeNull();
     expect(readNotice({ event: 'tool_call_start', data: '{}' })).toBeNull();

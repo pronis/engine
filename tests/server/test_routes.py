@@ -2005,3 +2005,34 @@ def test_queued_stream_sends_a_status_event_before_the_answer():
     assert body.count("event: status") == 2
     order = [body.index(x) for x in ("2 ahead", "next", "Hi")]
     assert order == sorted(order)
+
+
+def test_queued_stream_status_carries_the_door_detail():
+    from openjarvis.engine._stubs import QueueStatus
+
+    engine = _make_engine()
+    detail = {"owner_requests": 1, "friend_answered": True, "friends_ahead": 0}
+
+    async def queued_stream(messages, *, model, **kwargs):
+        yield QueueStatus(1, detail)
+        yield QueueStatus(0)
+        yield "Hi"
+
+    engine.stream = queued_stream
+    client = TestClient(create_app(engine, "test-model", config=_test_config()))
+    resp = client.post(
+        "/v1/chat/completions",
+        json={
+            "model": "test-model",
+            "messages": [{"role": "user", "content": "hello"}],
+            "stream": True,
+        },
+    )
+    events = [
+        json.loads(b.split("data: ", 1)[1])
+        for b in resp.text.split("\n\n")
+        if b.startswith("event: status")
+    ]
+    assert events[0]["queue"] == {"ahead": 1, **detail}
+    assert events[0]["message"].endswith("1 ahead")
+    assert events[1]["queue"] == {"ahead": 0}

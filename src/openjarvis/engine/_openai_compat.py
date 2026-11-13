@@ -44,6 +44,17 @@ def _queued_ahead(line: str) -> int | None:
     return None
 
 
+def _queue_detail(line: str) -> dict | None:
+    """The door's ``: queue-detail {json}`` comment: why the request waits."""
+    if line.startswith(": queue-detail "):
+        try:
+            detail = json.loads(line[len(": queue-detail ") :])
+        except ValueError:
+            return None
+        return detail if isinstance(detail, dict) else None
+    return None
+
+
 def _raise_error_frame(chunk: dict) -> None:
     """A ``{"error": {...}}`` frame (e.g. the door's ``queue_timeout``) is a failure."""
     err = chunk.get("error")
@@ -192,11 +203,13 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 if not r.is_success:
                     r.read()
                     return r
+                detail = None
                 for line in r.iter_lines():
+                    detail = _queue_detail(line) or detail
                     ahead = _queued_ahead(line)
                     if ahead is not None:
                         if listener:
-                            listener(ahead)
+                            listener(QueueStatus(ahead, detail))
                         continue
                     chunk = _data_frame(line)
                     if chunk == "[DONE]":
@@ -325,10 +338,12 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     # a streaming response is otherwise unread.
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
+                detail = None
                 async for line in resp.aiter_lines():
+                    detail = _queue_detail(line) or detail
                     ahead = _queued_ahead(line)
                     if ahead is not None:
-                        yield QueueStatus(ahead)
+                        yield QueueStatus(ahead, detail)
                         continue
                     chunk = _data_frame(line)
                     if chunk == "[DONE]":

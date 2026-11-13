@@ -19,21 +19,26 @@ class QueueStatus(str):
     """An empty token from ``stream()`` saying the request waits in a queue.
 
     Empty, so a consumer that joins or ``if token:``-tests tokens never sees
-    it; ``ahead`` is the number of requests in front (0 = next).
+    it; ``ahead`` is the number of requests in front (0 = next). ``detail`` is
+    the door's ``: queue-detail`` JSON (why it waits), empty from an older door.
     """
 
     ahead: int
+    detail: Dict[str, Any]
 
-    def __new__(cls, ahead: int) -> "QueueStatus":
+    def __new__(
+        cls, ahead: int, detail: Optional[Dict[str, Any]] = None
+    ) -> "QueueStatus":
         obj = super().__new__(cls, "")
         obj.ahead = ahead
+        obj.detail = detail or {}
         return obj
 
 
 # Set around a blocking ``generate()`` call chain (a context copied into
 # ``asyncio.to_thread``) so the engine streams the request and reports the
 # door's queue position, which a non-streamed request never receives.
-queue_listener: ContextVar[Callable[[int], None] | None] = ContextVar(
+queue_listener: ContextVar[Callable[[QueueStatus], None] | None] = ContextVar(
     "queue_listener", default=None
 )
 
