@@ -39,6 +39,14 @@ def _boot_id() -> str | None:
         return None
 
 
+def _pid_ns() -> str | None:
+    """This process's pid namespace on Linux, or None where it is not exposed."""
+    try:
+        return os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return None
+
+
 def _pid_alive(pid: int) -> bool:
     """Return whether *pid* identifies a running process without signaling it."""
     if not process_alive(pid):
@@ -49,6 +57,16 @@ def _pid_alive(pid: int) -> bool:
     recorded = state.get("boot_id")
     current = _boot_id()
     if state.get("pid") == pid and recorded and current and recorded != current:
+        return False
+    # A pid recorded inside a sandbox's pid namespace names another process here.
+    recorded_ns = state.get("pid_ns")
+    current_ns = _pid_ns()
+    if (
+        state.get("pid") == pid
+        and recorded_ns
+        and current_ns
+        and recorded_ns != current_ns
+    ):
         return False
     return True
 
@@ -165,6 +183,9 @@ def _write_pid_unlocked(
         boot_id = _boot_id()
         if boot_id is not None:
             state["boot_id"] = boot_id
+        pid_ns = _pid_ns()
+        if pid_ns is not None:
+            state["pid_ns"] = pid_ns
         secure_write_json(_STATE_FILE, state)
     else:
         _STATE_FILE.unlink(missing_ok=True)

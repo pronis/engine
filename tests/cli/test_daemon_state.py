@@ -22,6 +22,7 @@ def state_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon_cmd, "_STATE_FILE", tmp_path / "server.json")
     monkeypatch.setattr(daemon_cmd, "DEFAULT_CONFIG_DIR", tmp_path)
     monkeypatch.setattr(daemon_cmd, "_boot_id", lambda: None)
+    monkeypatch.setattr(daemon_cmd, "_pid_ns", lambda: None)
     return tmp_path
 
 
@@ -280,6 +281,22 @@ def test_pid_from_a_previous_boot_is_not_alive(state_dir, monkeypatch):
     assert daemon_cmd._pid_alive(os.getpid()) is True
 
     monkeypatch.setattr(daemon_cmd, "_boot_id", lambda: "boot-after")
+    assert daemon_cmd._pid_alive(os.getpid()) is False
+    daemon_cmd._write_pid(os.getpid() + 1, "127.0.0.1", 8000)
+    assert daemon_cmd._read_pid_file() == os.getpid() + 1
+
+
+def test_pid_from_another_pid_namespace_is_not_alive(state_dir, monkeypatch):
+    # A server started inside a sandbox (bwrap, pasta) records its namespace pid;
+    # here that number named a kernel thread and the gateway crash-looped.
+    import os
+
+    monkeypatch.setattr(daemon_cmd, "_pid_ns", lambda: "pid:[1]")
+    daemon_cmd._write_pid(os.getpid(), "127.0.0.1", 8899)
+    assert daemon_cmd._read_state()["pid_ns"] == "pid:[1]"
+    assert daemon_cmd._pid_alive(os.getpid()) is True
+
+    monkeypatch.setattr(daemon_cmd, "_pid_ns", lambda: "pid:[2]")
     assert daemon_cmd._pid_alive(os.getpid()) is False
     daemon_cmd._write_pid(os.getpid() + 1, "127.0.0.1", 8000)
     assert daemon_cmd._read_pid_file() == os.getpid() + 1
