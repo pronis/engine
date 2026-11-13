@@ -379,3 +379,21 @@ def written_sidecar(sidecar_path: Path, sample_sidecar_payload: dict) -> Path:
     """A written mining sidecar JSON file; returns the path."""
     sidecar_path.write_text(json.dumps(sample_sidecar_payload))
     return sidecar_path
+
+
+@pytest.fixture
+def serve_page(monkeypatch: pytest.MonkeyPatch):
+    """``serve_page(text, content_type)``: every httpx request through the
+    default transport answers 200 with that body, streamed like a real site."""
+    import httpx
+
+    def serve(text: str, content_type: str = "text/html") -> None:
+        monkeypatch.setattr(
+            httpx.HTTPTransport,
+            "handle_request",
+            lambda transport, request: httpx.Response(
+                200, text=text, headers={"content-type": content_type}
+            ),
+        )
+
+    return serve

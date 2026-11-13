@@ -25,6 +25,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import urljoin
@@ -59,6 +60,13 @@ READINGS = ("snippets", "pages")
 PAGE_NEW_WORDS_SHARE = 0.3
 # Kept text stops growing at this many ``page_chars``, however many pages remain.
 PAGE_BUDGET_PAGES = 4
+# A page gets this long, redirects and body included: some sites (Grundfos,
+# 2026-11-13) hold a non-browser reader open without ever answering, and
+# httpx's own timeout is per read, so a trickle never ends.
+PAGE_FETCH_S = 8.0
+# ``pages`` reading stops opening pages after this long, so the search and the
+# pages already read come back before the tool's 30 s limit throws them away.
+PAGE_READ_S = 15.0
 _WORD = re.compile(r"[^\W\d_]{3,}")
 _STOP_WORDS = frozenset(
     "the and for are was were who what when where which how why with from this "
@@ -322,9 +330,26 @@ class WebSearchTool(BaseTool):
         return ""
 
     @staticmethod
-    def _fetch_url(url: str, max_chars: int = 6000) -> str:
-        """Fetch a URL and return extracted text after checking each redirect."""
+    def _fetch_url(
+        url: str, max_chars: int = 6000, deadline: float | None = None
+    ) -> str:
+        """Fetch a URL and return extracted text after checking each redirect.
+
+        Gives up with :class:`TimeoutError` at ``deadline`` (``time.monotonic``),
+        by default :data:`PAGE_FETCH_S` from now. A chunk already awaited can
+        overrun it by at most the time that was left when its request started.
+        """
         import httpx
+
+        if deadline is None:
+            deadline = time.monotonic() + PAGE_FETCH_S
+        limit = f"the page did not answer within {PAGE_FETCH_S:.0f} s"
+
+        def left() -> float:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(limit)
+            return remaining
 
         url = WebSearchTool._normalize_url(url)
         current_url = url.strip()
@@ -341,7 +366,16 @@ class WebSearchTool(BaseTool):
                 ssrf_error = check_ssrf(current_url)
                 if ssrf_error:
                     raise ValueError(ssrf_error)
-                resp = client.get(current_url)
+                try:
+                    with client.stream(
+                        "GET", current_url, timeout=httpx.Timeout(left())
+                    ) as resp:
+                        body = bytearray()
+                        for chunk in resp.iter_bytes():
+                            body += chunk
+                            left()
+                except httpx.TimeoutException as exc:
+                    raise TimeoutError(limit) from exc
                 if resp.status_code not in _REDIRECT_STATUS_CODES:
                     resp.raise_for_status()
                     break
@@ -360,7 +394,8 @@ class WebSearchTool(BaseTool):
                 "[This URL points to a PDF file which"
                 f" cannot be read directly. URL: {url}]"
             )
-        text = WebSearchTool._html_text(resp.text)
+        html = bytes(body).decode(resp.encoding or "utf-8", errors="replace")
+        text = WebSearchTool._html_text(html)
         if len(text) > max_chars:
             text = text[:max_chars] + "\n\n[Content truncated]"
         return text
@@ -674,6 +709,17 @@ class WebSearchTool(BaseTool):
                     success=True,
                     metadata={"url": url, "mode": "fetch", "extractor": "local"},
                 )
+            except TimeoutError as exc:
+                return ToolResult(
+                    tool_name="web_search",
+                    content=(
+                        f"Failed to fetch URL: {exc}. The site may be down or refuse"
+                        " automated readers. Do not fetch it again: tell the person"
+                        " the page would not load, and search for the same"
+                        " information on other sites instead."
+                    ),
+                    success=False,
+                )
             except Exception as exc:
                 return ToolResult(
                     tool_name="web_search",
@@ -758,15 +804,21 @@ class WebSearchTool(BaseTool):
         kept: list[tuple[str, str]] = []
         skipped: list[dict[str, str]] = []
         quiet = total = 0
+        stop = time.monotonic() + PAGE_READ_S
         for url in urls[:max_results]:
             if (
-                quiet >= self._quiet_pages
+                time.monotonic() >= stop
+                or quiet >= self._quiet_pages
                 or total >= PAGE_BUDGET_PAGES * self._page_chars
             ):
                 break
             read.append(url)
             try:
-                text = self._fetch_url(url, max_chars=self._page_chars)
+                text = self._fetch_url(
+                    url,
+                    max_chars=self._page_chars,
+                    deadline=min(stop, time.monotonic() + PAGE_FETCH_S),
+                )
             except Exception as exc:
                 skipped.append({"url": url, "reason": f"{type(exc).__name__}: {exc}"})
                 continue

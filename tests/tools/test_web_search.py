@@ -440,57 +440,39 @@ class TestUrlFetching:
 
         monkeypatch.setattr(_ws, "check_ssrf", lambda url: None)
 
-    def test_fetch_url_success(self, monkeypatch):
+    def test_fetch_url_success(self, monkeypatch, serve_page):
         """Mocked HTTP GET returns HTML, stripped to text."""
-        import httpx
 
         self._mock_ssrf(monkeypatch)
-        mock_resp = MagicMock()
-        mock_resp.text = "<html><body><p>Hello world</p></body></html>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page("<html><body><p>Hello world</p></body></html>", "text/html")
 
         content = WebSearchTool._fetch_url("https://example.com")
         assert "Hello world" in content
 
-    def test_fetch_url_strips_scripts(self, monkeypatch):
-        import httpx
+    def test_fetch_url_strips_scripts(self, monkeypatch, serve_page):
 
         self._mock_ssrf(monkeypatch)
-        mock_resp = MagicMock()
-        mock_resp.text = "<html><script>var x=1;</script><body>Content</body></html>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page(
+            "<html><script>var x=1;</script><body>Content</body></html>", "text/html"
+        )
 
         content = WebSearchTool._fetch_url("https://example.com")
         assert "var x" not in content
         assert "Content" in content
 
-    def test_fetch_url_truncates_long_content(self, monkeypatch):
-        import httpx
+    def test_fetch_url_truncates_long_content(self, monkeypatch, serve_page):
 
         self._mock_ssrf(monkeypatch)
-        mock_resp = MagicMock()
-        mock_resp.text = "<p>" + "x" * 10000 + "</p>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page("<p>" + "x" * 10000 + "</p>", "text/html")
 
         content = WebSearchTool._fetch_url("https://example.com", max_chars=100)
         assert len(content) < 200
         assert "[Content truncated]" in content
 
-    def test_fetch_url_pdf_content_type(self, monkeypatch):
-        import httpx
+    def test_fetch_url_pdf_content_type(self, monkeypatch, serve_page):
 
         self._mock_ssrf(monkeypatch)
-        mock_resp = MagicMock()
-        mock_resp.text = "%PDF-1.4 binary data"
-        mock_resp.headers = {"content-type": "application/pdf"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page("%PDF-1.4 binary data", "application/pdf")
 
         content = WebSearchTool._fetch_url("https://example.com/file.pdf")
         assert "PDF" in content
@@ -660,16 +642,11 @@ class TestExecuteWithUrl:
 
         monkeypatch.setattr(_ws, "check_ssrf", lambda url: None)
 
-    def test_execute_with_url_query(self, monkeypatch):
+    def test_execute_with_url_query(self, monkeypatch, serve_page):
         """When query is a URL, fetch instead of search."""
-        import httpx
 
         self._mock_ssrf(monkeypatch)
-        mock_resp = MagicMock()
-        mock_resp.text = "<html><body>Page content here</body></html>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page("<html><body>Page content here</body></html>", "text/html")
 
         tool = WebSearchTool(api_key="test-key")
         result = tool.execute(query="https://example.com/article")
@@ -677,16 +654,11 @@ class TestExecuteWithUrl:
         assert "Page content here" in result.content
         assert result.metadata.get("mode") == "fetch"
 
-    def test_execute_with_embedded_url(self, monkeypatch):
+    def test_execute_with_embedded_url(self, monkeypatch, serve_page):
         """When query contains a URL within text, detect and fetch it."""
-        import httpx
 
         self._mock_ssrf(monkeypatch)
-        mock_resp = MagicMock()
-        mock_resp.text = "<html><body>Article text</body></html>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page("<html><body>Article text</body></html>", "text/html")
 
         tool = WebSearchTool(api_key="test-key")
         result = tool.execute(query="Summarize https://example.com/article please")
@@ -1286,17 +1258,13 @@ class TestYouComContentsExtraction:
         assert result.metadata["extractor"] == "youcom_contents"
         assert post.call_args.kwargs["json"]["formats"] == ["markdown"]
 
-    def test_keyless_url_query_uses_local_fetch(self, monkeypatch):
+    def test_keyless_url_query_uses_local_fetch(self, monkeypatch, serve_page):
         """Contents needs a key, so keyless installs keep the local fetch."""
         self._mock_ssrf(monkeypatch)
         monkeypatch.delenv("YOUDOTCOM_API_KEY", raising=False)
         import httpx
 
-        resp = MagicMock()
-        resp.text = "<html><body>Local text</body></html>"
-        resp.headers = {"content-type": "text/html"}
-        resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=resp))
+        serve_page("<html><body>Local text</body></html>", "text/html")
         monkeypatch.setattr(
             httpx, "post", MagicMock(side_effect=AssertionError("must not be called"))
         )
@@ -1306,7 +1274,7 @@ class TestYouComContentsExtraction:
         assert "Local text" in result.content
         assert result.metadata["extractor"] == "local"
 
-    def test_contents_failure_falls_back_to_local_fetch(self, monkeypatch):
+    def test_contents_failure_falls_back_to_local_fetch(self, monkeypatch, serve_page):
         self._mock_ssrf(monkeypatch)
         monkeypatch.setenv("YOUDOTCOM_API_KEY", "ydc-key")
         import httpx
@@ -1314,11 +1282,7 @@ class TestYouComContentsExtraction:
         monkeypatch.setattr(
             httpx, "post", MagicMock(side_effect=httpx.ConnectError("down"))
         )
-        resp = MagicMock()
-        resp.text = "<html><body>Local text</body></html>"
-        resp.headers = {"content-type": "text/html"}
-        resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=resp))
+        serve_page("<html><body>Local text</body></html>", "text/html")
 
         result = WebSearchTool(engine="youcom").execute(query="https://example.com/a")
 

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import socket
 import sys
+import threading
+import time
 from unittest.mock import MagicMock
 
 import pytest
 
+from openjarvis.tools import web_search
 from openjarvis.tools.web_search import WebSearchTool
 
 ROWS = [
@@ -36,7 +40,7 @@ def _fetch(monkeypatch, pages):
     """``pages`` maps URL to text, or to an exception to raise."""
     seen = []
 
-    def fake(url, max_chars=6000):
+    def fake(url, max_chars=6000, deadline=None):
         seen.append(url)
         page = pages[url]
         if isinstance(page, str):
@@ -194,3 +198,82 @@ def test_page_text_without_main_drops_menus_and_keeps_the_body():
 
 def test_page_text_falls_back_when_a_menu_is_never_closed():
     assert WebSearchTool._html_text("<nav>only <p>text here") == "only text here"
+
+
+def _server(reply):
+    """A local site run by ``reply(conn)``; returns its URL."""
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+
+    def serve():
+        while True:
+            try:
+                conn, _ = sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=reply, args=(conn,), daemon=True).start()
+
+    threading.Thread(target=serve, daemon=True).start()
+    return f"http://127.0.0.1:{sock.getsockname()[1]}/", sock
+
+
+def _never_answers(conn):
+    time.sleep(30)
+    conn.close()
+
+
+def _trickles(conn):
+    conn.recv(4096)
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n")
+    try:
+        for _ in range(300):
+            conn.sendall(b"x")
+            time.sleep(0.1)
+    except OSError:
+        pass
+    conn.close()
+
+
+@pytest.fixture
+def _local(monkeypatch):
+    monkeypatch.setattr(web_search, "check_ssrf", lambda url: None)
+    monkeypatch.setattr(web_search, "PAGE_FETCH_S", 1.0)
+
+
+@pytest.mark.parametrize("reply", [_never_answers, _trickles])
+def test_a_page_that_never_finishes_is_given_up_on_at_the_deadline(_local, reply):
+    url, sock = _server(reply)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="did not answer within 1 s"):
+        WebSearchTool._fetch_url(url)
+    sock.close()
+    assert time.monotonic() - started < 2.5
+
+
+def test_a_url_that_never_answers_tells_the_model_not_to_retry(_local):
+    url, sock = _server(_never_answers)
+    result = _tool().execute(query=url)
+    sock.close()
+    assert not result.success
+    assert "did not answer within 1 s" in result.content
+    assert "Do not fetch it again" in result.content
+
+
+def test_a_hanging_page_keeps_the_search_and_the_pages_already_read(monkeypatch):
+    monkeypatch.setattr(web_search, "PAGE_READ_S", 0.5)
+
+    def fake(url, max_chars=6000, deadline=None):
+        if url == "https://s1.test/":
+            return RELEVANT
+        time.sleep(max(0.0, deadline - time.monotonic()))
+        raise TimeoutError("the page did not answer within 1 s")
+
+    monkeypatch.setattr(WebSearchTool, "_fetch_url", staticmethod(fake))
+    started = time.monotonic()
+    result = _tool(reading="pages", quiet_pages=5).execute(query=QUERY)
+    assert time.monotonic() - started < 1.5
+    assert result.success
+    assert result.content.startswith(SNIPPETS)
+    assert result.metadata["kept"] == ["https://s1.test/"]
+    assert result.metadata["read"] == ["https://s1.test/", "https://s2.test/"]
