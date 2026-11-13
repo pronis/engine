@@ -238,7 +238,20 @@ class TestStreamIsAsyncAndBounded:
         assert engine._timeout == 180.0
         client = engine._make_async_client()
         try:
-            assert client.timeout == httpx.Timeout(180.0)
+            assert client.timeout == httpx.Timeout(180.0, connect=10.0)
+        finally:
+            await client.aclose()
+
+    @pytest.mark.asyncio
+    async def test_a_host_that_never_answers_is_given_up_on_in_seconds(self) -> None:
+        # A switched-off computer over a tailnet drops the connect instead of refusing
+        # it: with only the 600 s request bound, startup's model listing hung there.
+        engine = VLLMEngine(host="http://testhost:8000")
+        assert engine._client.timeout.connect == 10.0
+        assert engine._client.timeout.read == 600.0
+        client = engine._make_async_client()
+        try:
+            assert client.timeout.connect == 10.0
         finally:
             await client.aclose()
 

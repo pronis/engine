@@ -43,6 +43,15 @@ _CONTEXT_LENGTH_USER_MESSAGE = (
 )
 
 
+# A host that is off but routable (a laptop asleep on a tailnet) drops the SYN instead
+# of refusing it; the connect gives up after this, whatever the request's own bound.
+CONNECT_TIMEOUT_S = 10.0
+
+
+def bounded_timeout(timeout: float) -> httpx.Timeout:
+    return httpx.Timeout(timeout, connect=min(timeout, CONNECT_TIMEOUT_S))
+
+
 class AsyncHTTPEngineMixin:
     """Async streaming plumbing shared by httpx-backed engines.
 
@@ -69,7 +78,7 @@ class AsyncHTTPEngineMixin:
         """Build an async client that honours the configured timeout."""
         return httpx.AsyncClient(
             base_url=self._host,
-            timeout=self._timeout,
+            timeout=bounded_timeout(self._timeout),
             headers=getattr(self, "_headers", None),
             transport=self._async_transport,
         )
