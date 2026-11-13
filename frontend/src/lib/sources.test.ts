@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./api', () => ({
   checkHealth: vi.fn(),
+  healthState: vi.fn(),
   fetchPendingApprovals: vi.fn(),
   fetchSavings: vi.fn(),
   fetchSpeechHealth: vi.fn(),
@@ -10,6 +11,8 @@ vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.f
 
 import { STARTING_MAX_MS, SOURCES, createSourceRegistry, durationSince, loadWhenOk } from './sources';
 import type { ProbeResult } from './sources';
+import { MODEL_DOWN } from './chat-error';
+import { healthState } from './api';
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
 
@@ -77,6 +80,30 @@ describe('source registry', () => {
     apiUp = false;
     await vi.advanceTimersByTimeAsync(100);
     expect(reg.get('api').state).toBe('offline');
+  });
+
+  it('a 503 from the engine is offline at once and ends starting for the other sources', async () => {
+    const reg = createSourceRegistry(
+      [
+        { id: 'api', label: 'API', intervalMs: 100000, probe: async () => ({ state: 'offline', detail: MODEL_DOWN }) },
+        { id: 'speech', label: 'Speech', intervalMs: 100000, probe: async () => { throw new Error('Load failed'); } },
+      ],
+      () => 0,
+    );
+    reg.subscribeAll(() => {});
+    await flush();
+    expect(reg.get('api')).toMatchObject({ state: 'offline', detail: MODEL_DOWN });
+    expect(reg.get('speech')).toMatchObject({ state: 'offline', detail: 'Load failed' });
+  });
+
+  it('the api source maps the health three-way to ok, MODEL_DOWN and unreachable', async () => {
+    const api = SOURCES.find((s) => s.id === 'api')!;
+    vi.mocked(healthState).mockResolvedValueOnce('ok');
+    expect(await api.probe()).toEqual({ state: 'ok' });
+    vi.mocked(healthState).mockResolvedValueOnce('model-down');
+    expect(await api.probe()).toEqual({ state: 'offline', detail: MODEL_DOWN });
+    vi.mocked(healthState).mockResolvedValueOnce('down');
+    expect(await api.probe()).toEqual({ state: 'offline', detail: 'unreachable' });
   });
 
   it('stops calling it starting after the cap when the engine never answers', async () => {

@@ -22,14 +22,18 @@ export async function chatErrorFromResponse(res: Response): Promise<ChatError> {
   return chatErrorFromBody(res.status, await res.json().catch(() => null));
 }
 
+/** The `api` source detail when the engine answers 503: its process is up, the door behind it is not. Read verbatim by the ribbon and notifications. */
+export const MODEL_DOWN = 'model unreachable';
+
 /**
  * The app's own server cannot be reached, so a message can wait for it: the `api` source sees it
- * come back. Not this: a refusal, which keeps its worded error; `box_unreachable`, a model box behind
- * a running door; and the engine's `unreachable` (a desktop engine up, the door behind it down),
- * which no source polls, so a queue there would never be sent.
+ * come back. That includes the engine's `unreachable` (a desktop engine up, the door behind it down):
+ * its /health answers 503 then, which the `api` source polls. Not this: a refusal, which keeps its
+ * worded error, and `box_unreachable`, a model box behind a running door.
  */
 export function isOffline(err: unknown): boolean {
   if (err instanceof TypeError) return true;
+  if (err instanceof ChatError && err.code === 'unreachable') return true;
   // Tailscale serve in front of a stopped door answers an HTML 502 with no error body
   return err instanceof ChatError && err.status === 502 && err.code === '';
 }
@@ -38,6 +42,14 @@ export const OFFLINE_NOTE: Record<Lang, string> = {
   en: 'The assistant is offline. Messages you send are kept on this device and sent when it is back.',
   fr: 'L’assistant est hors ligne. Les messages que vous envoyez sont gardés sur cet appareil et envoyés à son retour.',
 };
+
+/** A guest's note while the owner's computer does not answer. */
+export function waitingOwnerNote(lang: Lang, owner: string): string {
+  const who = owner.trim();
+  return lang === 'fr'
+    ? `En attente de l’ordinateur de ${who || 'l’hôte'}. Il est peut-être éteint ou en train de redémarrer ; les messages que vous envoyez restent sur cet appareil et partent quand il répond.`
+    : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. It may be off or restarting; messages you send stay on this device and go out when it answers.`;
+}
 
 export const WAITING_MARK: Record<Lang, string> = {
   en: 'Waiting to send',

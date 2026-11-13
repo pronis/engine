@@ -79,12 +79,28 @@ export default function App() {
 
   // Fetch models on mount
   useEffect(() => {
+    let live = true;
+    let stop = () => {};
     fetchModels()
       .then((m) => {
         setModels(m);
       })
       .catch(() => setModels([]))
-      .finally(() => setModelsLoading(false));
+      .finally(() => {
+        setModelsLoading(false);
+        // the model's computer was off at launch: list again once the engine reads ok, so waiting messages can go
+        if (live && !useAppStore.getState().models.length) {
+          stop = loadWhenOk(registry, 'api', async () => {
+            const m = await fetchModels();
+            if (!m.length) throw new Error('no model listed yet');
+            setModels(m);
+          });
+        }
+      });
+    return () => {
+      live = false;
+      stop();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fetch server info
