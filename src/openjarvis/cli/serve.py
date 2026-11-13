@@ -20,6 +20,7 @@ from openjarvis.engine import (
     discover_models,
     get_engine,
 )
+from openjarvis.engine._discovery import _make_engine
 from openjarvis.intelligence import (
     merge_discovered_models,
     register_builtin_models,
@@ -85,7 +86,19 @@ def _resolve_engine(
     engine_key: str | None,
     model: str | None,
     wait_s: float | None = None,
+    allow_down: bool = False,
 ):
+    # allow_down: a pinned engine on another computer (the guest app's door) may be
+    # off for hours; the server starts anyway, /health answers 503 until it is back.
+    if allow_down and engine_key:
+        resolved = get_engine(config, engine_key, model=model)
+        if resolved is None:
+            try:
+                resolved = (engine_key, _make_engine(engine_key, config))
+            except KeyError:  # not a registered engine: nothing to start with
+                return None
+            logger.warning("Engine %r not answering; starting without it", engine_key)
+        return resolved
     if wait_s is None:
         wait_s = float(os.environ.get("OPENJARVIS_ENGINE_WAIT_S", PINNED_ENGINE_WAIT_S))
     deadline = time.monotonic() + wait_s
@@ -151,6 +164,12 @@ def _resolve_server_model(
 @click.option("-e", "--engine", "engine_key", default=None, help="Engine backend.")
 @click.option("-m", "--model", "model_name", default=None, help="Default model.")
 @click.option(
+    "--allow-engine-down",
+    is_flag=True,
+    default=False,
+    help="Start even if the pinned engine (-e) does not answer yet.",
+)
+@click.option(
     "-a",
     "--agent",
     "agent_name",
@@ -164,6 +183,7 @@ def serve(
     port: int | None,
     engine_key: str | None,
     model_name: str | None,
+    allow_engine_down: bool,
     agent_name: str | None,
 ) -> None:
     """Start the OpenAI-compatible API server."""
@@ -226,7 +246,9 @@ def serve(
     selection_model = (
         model_name or config.server.model or config.intelligence.default_model or None
     )
-    resolved = _resolve_engine(config, engine_key, selection_model)
+    resolved = _resolve_engine(
+        config, engine_key, selection_model, allow_down=allow_engine_down
+    )
     if resolved is None:
         console.print(
             "[red bold]No inference engine available.[/red bold]\n\n"

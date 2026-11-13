@@ -126,6 +126,9 @@ struct BootPlan {
     engine_host: Option<(String, String)>,
     /// Args appended after `uv run jarvis serve --port <port>`.
     serve_args: Vec<String>,
+    /// The model is on another person's computer (a guest build's door), which may
+    /// be off: start without it and wait for it, instead of failing setup.
+    door_optional: bool,
 }
 
 /// Default OpenAI-compatible engine key used when a custom endpoint config
@@ -149,6 +152,7 @@ fn boot_plan(cfg: &InferenceConfig, ram_gb: f64, guest: bool) -> BootPlan {
                 model_to_pull: Some(model.clone()),
                 engine_host: None,
                 serve_args: vec!["--engine".into(), "ollama".into(), "--model".into(), model],
+                door_optional: false,
             }
         }
         SourceKind::Custom => {
@@ -173,13 +177,27 @@ fn boot_plan(cfg: &InferenceConfig, ram_gb: f64, guest: bool) -> BootPlan {
                 model_to_pull: None,
                 engine_host,
                 serve_args: vec!["--engine".into(), engine, "--model".into(), model],
+                door_optional: false,
             }
         }
     };
-    if !guest {
+    if guest {
+        plan.door_optional = true;
+        plan.serve_args.push("--allow-engine-down".into());
+    } else {
         plan.serve_args.extend(["--agent".into(), "simple".into()]);
     }
     plan
+}
+
+/// What says `jarvis serve` is up. `/health` also asks the model, which is 503
+/// while an optional door is off; `/livez` answers once the process serves.
+fn ready_path(plan: &BootPlan) -> &'static str {
+    if plan.door_optional {
+        "/livez"
+    } else {
+        "/health"
+    }
 }
 
 /// Get the user home directory, handling both Unix (HOME) and Windows (USERPROFILE).
@@ -1378,7 +1396,11 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             s.phase = "model".into();
             s.detail = format!("Connecting to {}...", host);
         }
-        if host.is_empty() || !endpoint_reachable(&host, Duration::from_secs(15)).await {
+        // A guest's door may be off (the owner's computer asleep): the app opens and
+        // waits for it, so only an own server's absence stops setup.
+        if host.is_empty()
+            || (!endpoint_reachable(&host, Duration::from_secs(15)).await && !plan.door_optional)
+        {
             let mut s = status.lock().await;
             s.error = Some(format!(
                 "Could not reach your custom inference server at {}. \
@@ -1613,7 +1635,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             .build()
             .unwrap();
         match client
-            .get(format!("http://127.0.0.1:{}/health", JARVIS_PORT))
+            .get(format!("http://127.0.0.1:{}{}", JARVIS_PORT, ready_path(&plan)))
             .send()
             .await
         {
@@ -1624,7 +1646,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 // snapshot. Small sleep between to give the server room.
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let confirm = client
-                    .get(format!("http://127.0.0.1:{}/health", JARVIS_PORT))
+                    .get(format!("http://127.0.0.1:{}{}", JARVIS_PORT, ready_path(&plan)))
                     .send()
                     .await
                     .map(|r| r.status().is_success())
@@ -1901,7 +1923,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         }
     }
 
-    let server_url = format!("http://127.0.0.1:{}/health", JARVIS_PORT);
+    let server_url = format!("http://127.0.0.1:{}{}", JARVIS_PORT, ready_path(&plan));
     let health = wait_for_jarvis_health(&server_url, Duration::from_secs(600), &backend);
     tokio::pin!(health);
     let started = tokio::time::Instant::now();
@@ -2109,6 +2131,10 @@ async fn check_health(api_url: String) -> Result<serde_json::Value, String> {
     let resp = reqwest::get(&url)
         .await
         .map_err(|e| format!("Connection failed: {}", e))?;
+    // 503 is the engine up with its model unreachable; the app tells that apart.
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
     resp.json()
         .await
         .map_err(|e| format!("Invalid response: {}", e))
@@ -5357,6 +5383,27 @@ mod tests {
             .serve_args
             .windows(2)
             .any(|w| w == ["--agent", "simple"]));
+    }
+
+    #[test]
+    fn boot_plan_guest_opens_while_the_owners_computer_is_off() {
+        // The door is another person's computer: off for the night, the app must
+        // still open and wait for it, not stop at "Could not reach".
+        let cfg = InferenceConfig {
+            kind: SourceKind::Custom,
+            confirmed: true,
+            model: Some("m".into()),
+            host: Some("http://h:1".into()),
+            engine: None,
+        };
+        let guest = boot_plan(&cfg, 16.0, true);
+        assert!(guest.door_optional);
+        assert!(guest.serve_args.contains(&"--allow-engine-down".to_string()));
+        assert_eq!(super::ready_path(&guest), "/livez");
+        let own = boot_plan(&cfg, 16.0, false);
+        assert!(!own.door_optional);
+        assert!(!own.serve_args.contains(&"--allow-engine-down".to_string()));
+        assert_eq!(super::ready_path(&own), "/health");
     }
 
     #[test]

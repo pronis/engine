@@ -46,3 +46,37 @@ def test_a_pinned_engine_that_never_answers_gives_up(monkeypatch):
 
     assert serve_mod._resolve_engine(None, "llamacpp", "m", wait_s=60.0) is None
     assert 2 <= len(calls) <= 8
+
+
+def test_a_pinned_engine_that_is_down_starts_unprobed_when_allowed(monkeypatch):
+    # The guest app's model is the owner's computer: switched off, the app still opens.
+    get_engine, calls = _fake_get_engine([None])
+    monkeypatch.setattr(serve_mod, "get_engine", get_engine)
+    monkeypatch.setattr(serve_mod, "_make_engine", lambda key, cfg: f"unprobed {key}")
+
+    def no_wait(seconds):
+        raise AssertionError("waited for the engine")
+
+    monkeypatch.setattr(serve_mod.time, "sleep", no_wait)
+
+    assert serve_mod._resolve_engine(None, "lmstudio", "m", allow_down=True) == (
+        "lmstudio",
+        "unprobed lmstudio",
+    )
+    assert calls == ["lmstudio"]
+
+
+def test_allowing_a_down_engine_still_uses_one_that_answers(monkeypatch):
+    get_engine, _ = _fake_get_engine([("lmstudio", "probed")])
+    monkeypatch.setattr(serve_mod, "get_engine", get_engine)
+
+    resolved = serve_mod._resolve_engine(None, "lmstudio", "m", allow_down=True)
+    assert resolved == ("lmstudio", "probed")
+
+
+def test_allowing_a_down_engine_needs_a_pinned_one(monkeypatch):
+    get_engine, _ = _fake_get_engine([None])
+    monkeypatch.setattr(serve_mod, "get_engine", get_engine)
+    monkeypatch.setattr(serve_mod.time, "sleep", lambda s: None)
+
+    assert serve_mod._resolve_engine(None, None, "m", allow_down=True) is None
