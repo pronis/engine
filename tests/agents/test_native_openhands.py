@@ -547,14 +547,9 @@ class TestUrlExpansion:
         assert text == "What is 2+2?"
         assert expanded is False
 
-    def test_url_detected_returns_true(self, monkeypatch):
-        import httpx
+    def test_url_detected_returns_true(self, monkeypatch, serve_page):
 
-        mock_resp = MagicMock()
-        mock_resp.text = "<html><body>Page content</body></html>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page("<html><body>Page content</body></html>", "text/html")
 
         agent = NativeOpenHandsAgent(MagicMock(), "test-model")
         text, expanded = agent._expand_urls("Summarize: https://example.com/article")
@@ -591,7 +586,7 @@ class TestUrlExpansion:
                 return True, 0.0
 
         fetch = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", fetch)
+        monkeypatch.setattr(httpx.Client, "stream", fetch)
         policy = CapabilityPolicy(default_deny=True)
         policy.grant("_default", "network:fetch")
         policy.deny("restricted-native", "network:fetch")
@@ -619,15 +614,10 @@ class TestUrlExpansion:
             for event in bus.history
         )
 
-    def test_url_expanded_uses_direct_path(self, monkeypatch):
+    def test_url_expanded_uses_direct_path(self, monkeypatch, serve_page):
         """When URL is expanded, agent bypasses tool loop."""
-        import httpx
 
-        mock_resp = MagicMock()
-        mock_resp.text = "<html><body>Article text here</body></html>"
-        mock_resp.headers = {"content-type": "text/html"}
-        mock_resp.raise_for_status = MagicMock()
-        monkeypatch.setattr(httpx.Client, "get", MagicMock(return_value=mock_resp))
+        serve_page("<html><body>Article text here</body></html>", "text/html")
 
         engine = MagicMock()
         engine.engine_id = "mock"
