@@ -11,6 +11,8 @@ export interface TalkTool {
   args: string;
   /** null while the call runs */
   result: string | null;
+  /** how much of the reply was written when the call began (hai-surface state.py): the reply is cut there */
+  at?: number;
 }
 
 export interface TalkMessage {
@@ -31,6 +33,8 @@ export interface TalkApproval {
   detail?: string;
   /** a chat send's text: what is approved, shown whole */
   preview?: string;
+  /** the engine's row as hai-surface relayed it, for the dock's approvals list */
+  row?: Frame;
 }
 
 export interface TalkEntry {
@@ -98,7 +102,39 @@ export function approvalOf(id: string, value: Frame = {}): TalkApproval {
     id, what: String(what), ...(who ? { who: String(who) } : {}),
     ...(detail ? { detail: detail.length > DETAIL_MAX ? `${detail.slice(0, DETAIL_MAX)}…` : detail } : {}),
     ...(payload.preview ? { preview: String(payload.preview) } : {}),
+    ...(Object.keys(value).length ? { row: value } : {}),
   };
+}
+
+/** The only frame that deletes a past talk: hai-surface refuses the one on screen and moves the file to the Trash. */
+export function deleteFrame(id: string): Frame {
+  return { type: 'talk.delete', id };
+}
+
+/** One stretch of a reply: the tool calls made at a point, then the text written after them. */
+export interface TalkPart {
+  tools: TalkTool[];
+  content: string;
+}
+
+/** A reply cut where its tools ran, as the cockpit's drawThread cuts it: text written before a call
+ * stays above it. A tool with no `at` (a talk saved before it existed) goes above the whole text. */
+export function partsOf(m: TalkMessage): TalkPart[] {
+  const text = m.content;
+  const parts: TalkPart[] = [{ tools: [], content: '' }];
+  let from = 0;
+  for (const t of m.tools ?? []) {
+    const at = Math.min(t.at ?? 0, text.length);
+    if (at > from) {
+      parts[parts.length - 1].content = text.slice(from, at);
+      parts.push({ tools: [], content: '' });
+      from = at;
+    }
+    parts[parts.length - 1].tools.push(t);
+  }
+  parts[parts.length - 1].content = text.slice(from);
+  const kept = parts.filter((p) => p.tools.length || p.content);
+  return kept.length ? kept : [parts[0]];
 }
 
 /** The only frame that answers a card: the one the cockpit sends. Never `always`: hai-surface
@@ -202,7 +238,9 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
     }
     case 'MESSAGES_SNAPSHOT':
       // A note is for the owner's eyes in the cockpit; the phone keeps to the conversation.
-      return { ...s, view: null, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
+      // A talk being read stays: a reconnect or a resync mid-answer resends the live thread, and the
+      // switch that ends the reading is told by its own talk.list (current === view.id), as talk.js does.
+      return { ...s, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
     case 'TEXT_MESSAGE_START':
       if (s.messages.some((m) => m.id === ev.messageId)) return s;
       return { ...s, messages: [...s.messages, { id: ev.messageId, role: ev.role ?? 'assistant', content: '', open: true }] };
@@ -215,7 +253,7 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
       if (ev.replay) return s;
       return onOpenReply(s, (m) => ({
         ...m,
-        tools: [...(m.tools ?? []), { id: ev.toolCallId, name: ev.toolCallName ?? 'tool', args: '', result: null }],
+        tools: [...(m.tools ?? []), { id: ev.toolCallId, name: ev.toolCallName ?? 'tool', args: '', result: null, at: m.content.length }],
       }));
     case 'TOOL_CALL_ARGS':
       return ev.replay ? s : patchTool(s, ev.toolCallId, (t) => ({ ...t, args: t.args + (ev.delta ?? '') }));

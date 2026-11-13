@@ -238,7 +238,10 @@ export const SOURCES: SourceDef[] = [
     fix: '/settings',
     intervalMs: 10000,
     probe: async () => {
-      const pending = await fetchPendingApprovals();
+      // The owner's own approvals come over the Talk socket; `/agent` is his small per-login engine.
+      const pending = import.meta.env.VITE_OWNER_TALK === '1'
+        ? (await import('./talkLive')).pendingApprovals()
+        : await fetchPendingApprovals();
       return { state: pending.length ? 'ok' : 'empty', data: pending };
     },
   },

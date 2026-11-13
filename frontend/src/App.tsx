@@ -25,6 +25,11 @@ import { loadWhenOk, registry } from './lib/sources';
 const TalkPage = import.meta.env.VITE_OWNER_TALK === '1' ? lazy(() => import('./pages/TalkPage')) : null;
 
 export default function App() {
+  // The owner build's Talk socket opens with the app, so the approvals bell and its notification
+  // work from every page, not only while Talk is on screen.
+  useEffect(() => {
+    if (import.meta.env.VITE_OWNER_TALK === '1') void import('./lib/talkLive').then((m) => m.startTalk());
+  }, []);
   const [setupDone, setSetupDone] = useState(!isTauri());
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);

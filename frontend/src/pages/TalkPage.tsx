@@ -1,26 +1,48 @@
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { Check, List, Plus, Send, Square, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, List, Plus, Send, Square, Trash2, X } from 'lucide-react';
 import { MessageBubble } from '../components/Chat/MessageBubble';
-import { getBase } from '../lib/api';
-import { notifyWhenAway } from '../lib/answer-notify';
 import type { ChatMessage, ToolCallInfo } from '../types';
 import {
-  TALK_MARK, approvalFrame, chatFrame, connectTalk, initialTalk, reduce, talkSocketUrl, untold,
-  type LinkStatus, type TalkApproval, type TalkLink, type TalkMessage,
+  TALK_MARK, chatFrame, deleteFrame, partsOf,
+  type LinkStatus, type TalkApproval, type TalkMessage, type TalkPart,
 } from '../lib/talk';
+import { answerApproval, sendTalk, startTalk, useTalkLive } from '../lib/talkLive';
 
 const STATUS_WORDS: Record<LinkStatus, string> = {
   connecting: 'Connecting', live: 'Live', offline: 'Offline, retrying', refused: 'Not connected',
 };
 
-function toChatMessage(m: TalkMessage, i: number): ChatMessage {
-  const toolCalls: ToolCallInfo[] = (m.tools ?? []).filter((t) => t.name !== 'thinking').map((t) => ({
+/** One bubble per stretch of a reply: the tools called at that point above the text written after them. */
+function toChatMessage(m: TalkMessage, part: TalkPart, id: string): ChatMessage {
+  const toolCalls: ToolCallInfo[] = part.tools.filter((t) => t.name !== 'thinking').map((t) => ({
     id: t.id, tool: t.name, arguments: t.args, status: t.result === null ? 'running' : 'success', result: t.result ?? undefined,
   }));
   return {
-    id: m.id || `m${i}`, role: m.role === 'user' ? 'user' : 'assistant', content: m.content, timestamp: 0,
+    id, role: m.role === 'user' ? 'user' : 'assistant', content: part.content, timestamp: 0,
     ...(toolCalls.length ? { toolCalls } : {}),
   };
+}
+
+/** Two taps, like the cockpit's cross: the first arms it for three seconds. */
+function DeleteTalk({ disabled, onDelete }: { disabled: boolean; onDelete: () => void }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3000);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      data-talk-delete data-armed={armed || undefined} disabled={disabled}
+      aria-label={armed ? 'Tap again to delete' : 'Delete talk'}
+      title={disabled ? 'The talk on screen cannot be deleted' : armed ? 'Tap again to delete' : 'Move this talk to the Trash'}
+      onClick={() => { if (armed) { setArmed(false); onDelete(); } else setArmed(true); }}
+      className="shrink-0 flex items-center gap-1 px-2 rounded-lg text-xs cursor-pointer disabled:opacity-30 disabled:cursor-default"
+      style={{ color: armed ? 'var(--color-error)' : 'var(--color-text-tertiary)', border: `1px solid ${armed ? 'var(--color-error)' : 'transparent'}` }}
+    >
+      <Trash2 size={15} />{armed && 'Delete'}
+    </button>
+  );
 }
 
 function ApprovalCard({ a, answering, onAnswer }: {
@@ -51,45 +73,29 @@ function ApprovalCard({ a, answering, onAnswer }: {
 }
 
 export default function TalkPage() {
-  const [talk, dispatch] = useReducer(reduce, initialTalk);
-  const [status, setStatus] = useState<{ status: LinkStatus; reason: string }>({ status: 'connecting', reason: '' });
+  const { talk, ...status } = useTalkLive();
   const [draft, setDraft] = useState('');
   const [drawer, setDrawer] = useState(false);
   // Cards answered here and not yet resolved: their buttons wait, as the cockpit's do.
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
-  const link = useRef<TalkLink | null>(null);
   const list = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    let url: string;
-    try { url = talkSocketUrl(getBase()); } catch {
-      setStatus({ status: 'refused', reason: 'No door address in this build' });
-      return;
-    }
-    const l = connectTalk(url, dispatch, (s, reason) => setStatus({ status: s, reason }));
-    link.current = l;
-    return () => l.close();
-  }, []);
+  // The app opens the socket at start (App.tsx); this covers a page reached before that ran.
+  useEffect(() => startTalk(), []);
 
   const shown = talk.view?.messages ?? talk.messages;
   useEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [shown]);
 
   // A talk read while an answer was coming becomes the live one when it ends, so Send lands in it.
   useEffect(() => {
-    if (talk.view && !talk.replying) link.current?.send({ type: 'talk.open', id: talk.view.id });
+    if (talk.view && !talk.replying) sendTalk({ type: 'talk.open', id: talk.view.id });
   }, [talk.view, talk.replying]);
 
-  // A new card while the app is away: one system notification per approval id.
-  const told = useRef(new Set<string>());
-  useEffect(() => {
-    for (const n of untold(talk.pending, told.current)) void notifyWhenAway(n.title, n.body);
-  }, [talk.pending]);
-
-  const ask = useCallback((frame: Record<string, unknown>) => link.current?.send(frame), []);
+  const ask = sendTalk;
   // A failed answer comes back as an error: the card is answerable again.
   useEffect(() => { if (talk.error) setAnswering(new Set()); }, [talk.error]);
   const answer = (id: string, decision: 'approve' | 'deny') => {
-    if (ask(approvalFrame(id, decision))) setAnswering((prev) => new Set(prev).add(id));
+    if (answerApproval(id, decision)) setAnswering((prev) => new Set(prev).add(id));
   };
   const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.current))?.title ?? 'New talk';
   const live = status.status === 'live';
@@ -125,16 +131,21 @@ export default function TalkPage() {
             <Plus size={16} /> New talk
           </button>
           {talk.talks.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => { if (t.id !== talk.current) ask({ type: 'talk.open', id: t.id }); setDrawer(false); }}
-              aria-current={t.id === (talk.view?.id ?? talk.current)}
-              className="block w-full text-left px-3 py-2 mb-1 rounded-lg text-sm cursor-pointer"
-              style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
-            >
-              <span className="block truncate">{t.title}</span>
-              <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t.count} messages</span>
-            </button>
+            <div key={t.id} className="flex gap-1 mb-1 rounded-lg"
+              style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
+              <button
+                data-talk-row
+                onClick={() => { if (t.id !== talk.current) ask({ type: 'talk.open', id: t.id }); setDrawer(false); }}
+                aria-current={t.id === (talk.view?.id ?? talk.current)}
+                className="min-w-0 flex-1 text-left px-3 py-2 text-sm cursor-pointer"
+                style={{ background: 'transparent', border: 'none', color: 'var(--color-text)' }}
+              >
+                <span className="block truncate">{t.title}</span>
+                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t.count} messages</span>
+              </button>
+              {/* The live talk and the one being read are still on screen: hai-surface refuses them. */}
+              <DeleteTalk disabled={t.id === talk.current || t.id === talk.view?.id} onDelete={() => ask(deleteFrame(t.id))} />
+            </div>
           ))}
         </div>
       )}
@@ -143,9 +154,13 @@ export default function TalkPage() {
         {shown.length === 0 && (
           <p className="text-sm text-center mt-8" style={{ color: 'var(--color-text-secondary)' }}>Nothing said yet.</p>
         )}
-        {shown.map((m, i) => (
-          <MessageBubble key={m.id || i} message={toChatMessage(m, i)} isLive={!!m.open && !talk.view} />
-        ))}
+        {shown.flatMap((m, i) => {
+          const parts = partsOf(m);
+          return parts.map((part, j) => (
+            <MessageBubble key={`${m.id || i}:${j}`} message={toChatMessage(m, part, `${m.id || `m${i}`}:${j}`)}
+              isLive={!!m.open && !talk.view && j === parts.length - 1} />
+          ));
+        })}
       </div>
 
       {talk.error && <p className="px-4 py-1 text-xs shrink-0" role="alert" style={{ color: 'var(--color-error)' }}>{talk.error}</p>}

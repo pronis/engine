@@ -62,7 +62,13 @@ function ApprovalRow({ action, last }: { action: PendingApproval; last: boolean 
   const decide = async (decision: 'approved' | 'denied') => {
     setBusy(true);
     try {
-      await (decision === 'approved' ? approveAction(action.id) : denyAction(action.id));
+      if (import.meta.env.VITE_OWNER_TALK === '1') {
+        // The row is the main engine's, relayed by the Talk socket: answered there, as the Talk card is.
+        const { answerApproval } = await import('../../lib/talkLive');
+        if (!answerApproval(action.id, decision === 'approved' ? 'approve' : 'deny')) throw new Error('Talk is not connected');
+      } else {
+        await (decision === 'approved' ? approveAction(action.id) : denyAction(action.id));
+      }
       recordDecision(action, decision);
       // Re-probe so every consumer of the list — ribbon count included — drops the row now.
       await registry.refresh('approvals');
