@@ -21,6 +21,7 @@ from openjarvis.engine._base import (
 from openjarvis.engine._http_async import (
     STREAM_TRANSPORT_ERRORS,
     AsyncHTTPEngineMixin,
+    bounded_timeout,
 )
 from openjarvis.engine._stubs import (
     QueueStatus,
@@ -157,7 +158,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # server. ``None`` in production so httpx uses its default networking.
         self._async_transport: httpx.AsyncBaseTransport | None = None
         self._client = httpx.Client(
-            base_url=self._host, timeout=timeout, headers=headers
+            base_url=self._host, timeout=bounded_timeout(timeout), headers=headers
         )
 
     # -- InferenceEngine interface ------------------------------------------
