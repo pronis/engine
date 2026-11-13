@@ -42,4 +42,13 @@ describe('Settings memory status', () => {
     expect(html).toContain('Not configured');
     expect(html).not.toContain('0 entries');
   });
+
+  it('says Starting while the engine has not answered yet, never Unavailable', () => {
+    const html = renderToStaticMarkup(
+      <MemoryStatusRow starting status={{ kind: 'error', message: 'Load failed' }} onRetry={vi.fn()} />,
+    );
+    expect(html).toContain('Starting');
+    expect(html).not.toContain('Unavailable');
+    expect(html).not.toContain('Load failed');
+  });
 });

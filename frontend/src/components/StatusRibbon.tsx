@@ -53,7 +53,7 @@ export function StatusRibbon() {
   }, []);
 
   useEffect(() => {
-    if (api.state === 'offline') {
+    if (api.state === 'offline' || api.state === 'starting') {
       setHasRunningAgent(false);
       return;
     }
@@ -71,7 +71,7 @@ export function StatusRibbon() {
   if (hasRunningAgent) state = 'agent-active';
   const config = PULSE_CONFIG[state];
   const isTravel = state === 'agent-active';
-  const impaired = statuses.filter((s) => s.state === 'offline' || s.state === 'absent');
+  const impaired = statuses.filter((s) => s.state === 'offline' || s.state === 'absent' || s.state === 'starting');
   // A malformed ui.json is a chip here, never a changed layout.
   if (layout.status) impaired.push(layout.status);
   // A count only when the queue is readable; otherwise its chip above is the answer,

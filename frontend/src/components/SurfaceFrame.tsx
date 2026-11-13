@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { sourceHiddenInGuest, useGuestMode } from '../lib/guest';
-import { durationSince, useSource } from '../lib/sources';
+import { durationSince, startingText, useSource } from '../lib/sources';
 import type { SourceStatus } from '../lib/sources';
 
 const STATE_COLOR: Record<SourceStatus['state'], string> = {
@@ -9,6 +9,7 @@ const STATE_COLOR: Record<SourceStatus['state'], string> = {
   empty: 'var(--color-text-tertiary)',
   offline: 'var(--color-error)',
   absent: 'var(--color-warning)',
+  starting: 'var(--color-text-tertiary)',
 };
 
 /** The chip a non-ok source shows: who, what, for how long, where to fix it. */
@@ -32,7 +33,7 @@ export function SourceChip({ status, now }: { status: SourceStatus; now?: number
         title={status.detail}
         style={{ color: 'var(--color-text-secondary)' }}
       >
-        {state === 'absent' ? 'not configured' : state === 'offline' ? (status.detail ?? 'unreachable') : state}
+        {state === 'starting' ? startingText() : state === 'absent' ? 'not configured' : state === 'offline' ? (status.detail ?? 'unreachable') : state}
       </span>
       {state === 'offline' && <span className="max-md:hidden" style={{ color: 'var(--color-text-tertiary)' }}>{durationSince(status.since, now)}</span>}
       {state === 'absent' && status.detail && (
@@ -91,6 +92,11 @@ export function SurfaceFrame({ source, title, empty, children, keep, status: giv
       {!quiet && status.state === 'offline' && (
         <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
           {status.label} is configured but unreachable right now.
+        </p>
+      )}
+      {!quiet && status.state === 'starting' && (
+        <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
+          {startingText()}
         </p>
       )}
       {!quiet && status.state === 'absent' && (

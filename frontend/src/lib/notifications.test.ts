@@ -190,6 +190,11 @@ describe('source notices while the engine starts', () => {
     expect(reduceNotifications(pushed)).toEqual([]);
   });
 
+  it('raises nothing for a source that is starting', () => {
+    const starting: SourceStatus = { id: 'speech', label: 'Speech backend', state: 'starting', since: 1000, detail: 'Load failed' };
+    expect(toNotification({ source: 'source', status: starting })).toBeNull();
+  });
+
   it('still raises a source that stays down after the backend answers', async () => {
     const states: Record<string, SourceStatus> = {
       api: { ...offline(2000), state: 'ok' },
