@@ -183,6 +183,7 @@ const INITIAL_STREAM: StreamState = {
   elapsedMs: 0,
   activeToolCalls: [],
   content: '',
+  queue: null,
 };
 
 interface AppState {
@@ -550,7 +551,9 @@ export const useAppStore = create<AppState>((set, get) => {
     },
 
     setStreamState: (partial: Partial<StreamState>) => {
-      set((s) => ({ streamState: { ...s.streamState, ...partial } }));
+      // A new phase ends the wait in line unless the same update carries the line itself.
+      const queue = 'queue' in partial || !('phase' in partial) ? {} : { queue: null };
+      set((s) => ({ streamState: { ...s.streamState, ...partial, ...queue } }));
     },
 
     resetStream: () => {

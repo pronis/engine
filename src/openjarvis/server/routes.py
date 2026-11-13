@@ -497,6 +497,17 @@ def queue_message(ahead: int) -> str:
     )
 
 
+def queue_event(status: QueueStatus) -> dict:
+    """The status event's data: the English line for older apps, the detail for new."""
+    d = status.detail
+    queue = {"ahead": status.ahead}
+    if d:
+        queue["owner_requests"] = int(d.get("owner_requests") or 0)
+        queue["friend_answered"] = bool(d.get("friend_answered"))
+        queue["friends_ahead"] = int(d.get("friends_ahead") or 0)
+    return {"message": queue_message(status.ahead), "queue": queue}
+
+
 def _sse_event(name: str, data: dict) -> str:
     return f"event: {name}\ndata: {json.dumps(data)}\n\n"
 
@@ -1084,15 +1095,15 @@ async def _handle_agent_stream(
         # The agent's engine calls report the shared door's queue position
         # through this listener; the thread's own context copy holds it.
         loop = asyncio.get_running_loop()
-        positions: asyncio.Queue[tuple[str, int | str]] = asyncio.Queue()
+        positions: asyncio.Queue[tuple[str, QueueStatus | str]] = asyncio.Queue()
         answered: list[str] = []
         streamed: list[str] = []
 
         def _run_agent():
             answered_model.set(answered)
             queue_listener.set(
-                lambda ahead: loop.call_soon_threadsafe(
-                    positions.put_nowait, ("status", ahead)
+                lambda status: loop.call_soon_threadsafe(
+                    positions.put_nowait, ("status", status)
                 )
             )
             # Each model token goes to the client as it arrives, not after the loop.
@@ -1137,7 +1148,7 @@ async def _handle_agent_stream(
                 streamed.append(value)
                 return _chunk_frame(chunk_id, model, DeltaMessage(content=value), None)
             if kind == "status":
-                return _sse_event("status", {"message": queue_message(value)})
+                return _sse_event("status", queue_event(value))
             if kind == "tool_call_start":
                 # The text before a tool call is the model narrating its step, not the
                 # answer: the app starts the answer over here, so the tail is cut
@@ -1468,7 +1479,7 @@ async def _handle_stream(
                     )
             async for token in token_iter:
                 if isinstance(token, QueueStatus):
-                    yield _sse_event("status", {"message": queue_message(token.ahead)})
+                    yield _sse_event("status", queue_event(token))
                     continue
                 full_content += token
                 chunk = ChatCompletionChunk(

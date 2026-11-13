@@ -180,6 +180,16 @@ export interface StreamState {
   elapsedMs: number;
   activeToolCalls: ToolCallInfo[];
   content: string;
+  /** Why the shared door holds the request, while it waits in line; null otherwise. */
+  queue: QueueInfo | null;
+}
+
+/** The door's line position (`ahead`) and, from a door that says it, why the request waits. */
+export interface QueueInfo {
+  ahead: number;
+  owner_requests?: number;
+  friend_answered?: boolean;
+  friends_ahead?: number;
 }
 
 // --- API Types ---

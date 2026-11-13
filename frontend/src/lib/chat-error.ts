@@ -121,6 +121,10 @@ const BY_CODE: Record<string, Text> = {
     en: 'The owner’s budget for this model is used up. Try again later.',
     fr: 'Le budget de l’hôte pour ce modèle est épuisé. Réessayez plus tard.',
   },
+  no_vision: {
+    en: 'This model can’t see pictures. Ask the owner to lend a model that reads images.',
+    fr: 'Ce modèle ne voit pas les images. Demandez à l’hôte de prêter un modèle qui lit les images.',
+  },
   sharing_off: {
     en: 'The owner is not sharing the assistant right now. Try again later.',
     fr: 'L’hôte ne partage pas l’assistant pour le moment. Réessayez plus tard.',

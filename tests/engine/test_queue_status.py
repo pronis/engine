@@ -160,14 +160,14 @@ def test_generate_with_listener_streams_and_matches_the_plain_result():
     engine = _sync_engine(handler)
     plain = engine.generate(MSGS, model="m")
 
-    got: list[int] = []
+    got: list[QueueStatus] = []
     token = queue_listener.set(got.append)
     try:
         streamed = engine.generate(MSGS, model="m")
     finally:
         queue_listener.reset(token)
 
-    assert got == [2, 1]
+    assert [g.ahead for g in got] == [2, 1]
     assert streamed == plain
     assert streamed["tool_calls"] == [
         {"id": "call_1", "name": "web_search", "arguments": '{"query": "brussels"}'}
@@ -222,3 +222,37 @@ def test_generate_hands_each_content_delta_to_the_token_listener():
     assert got == ["Hel", "lo"]
     assert result["content"] == "Hello"
     assert seen[0]["stream"] is True
+
+
+DETAIL = (
+    ': queue-detail {"owner_requests": 2, "friend_answered": false, '
+    '"friends_ahead": 1}'
+)
+
+
+@pytest.mark.asyncio
+async def test_stream_carries_the_door_detail_on_the_queue_marker():
+    engine = _engine([DETAIL, ": queued 3", "", ": queued 0", CHUNK, "data: [DONE]"])
+    out = [t async for t in engine.stream(MSGS, model="m")]
+    assert out[0].ahead == 3
+    assert out[0].detail == {
+        "owner_requests": 2,
+        "friend_answered": False,
+        "friends_ahead": 1,
+    }
+    assert out[1].detail == out[0].detail
+    assert "".join(out) == "Hi"
+
+
+@pytest.mark.asyncio
+async def test_old_door_without_detail_gives_an_empty_detail():
+    engine = _engine([": queued 1", CHUNK, "data: [DONE]"])
+    out = [t async for t in engine.stream(MSGS, model="m")]
+    assert out[0].detail == {}
+
+
+@pytest.mark.asyncio
+async def test_malformed_detail_is_ignored():
+    engine = _engine([": queue-detail {oops", ": queued 1", CHUNK, "data: [DONE]"])
+    out = [t async for t in engine.stream(MSGS, model="m")]
+    assert out[0].ahead == 1 and out[0].detail == {}

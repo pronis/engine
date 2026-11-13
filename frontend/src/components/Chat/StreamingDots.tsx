@@ -1,8 +1,15 @@
+import { useAppStore } from '../../lib/store';
+import { useReviewContext } from '../ReviewConsent';
+import { QueueCard } from './QueueCard';
+
 interface Props {
   phase: string;
 }
 
 export function StreamingDots({ phase }: Props) {
+  const queue = useAppStore((s) => s.streamState.queue);
+  const { owner, lang } = useReviewContext();
+  if (queue) return <QueueCard queue={queue} owner={owner} lang={lang} />;
   return (
     <div className="flex items-center gap-2 py-2">
       <div className="flex gap-1">

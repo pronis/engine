@@ -11,7 +11,11 @@ import pytest
 pytest.importorskip("fastapi")
 
 from openjarvis.agents._stubs import AgentResult  # noqa: E402
-from openjarvis.engine._stubs import queue_listener, token_listener  # noqa: E402
+from openjarvis.engine._stubs import (  # noqa: E402
+    QueueStatus,
+    queue_listener,
+    token_listener,
+)
 from openjarvis.server.models import ChatCompletionRequest  # noqa: E402
 from openjarvis.server.routes import (  # noqa: E402
     _handle_agent_stream,
@@ -27,8 +31,8 @@ class _QueuedAgent:
     def run(self, input_text, context=None):  # noqa: ARG002
         listener = queue_listener.get()
         assert listener is not None
-        listener(2)
-        listener(0)
+        listener(QueueStatus(2))
+        listener(QueueStatus(0))
         return AgentResult(content="Done.", tool_results=[], metadata={})
 
 

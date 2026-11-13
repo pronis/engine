@@ -31,6 +31,8 @@ import {
   modelNameFromCompletionChunk,
   resolveChatEngine,
 } from '../../lib/chat-telemetry';
+import { useReviewContext } from '../ReviewConsent';
+import { BusyLine } from './QueueCard';
 import { MicButton } from './MicButton';
 import { TranscriptPreview } from './TranscriptPreview';
 import { AttachmentChip, AttachStatus, PasteHint } from './AttachmentBar';
@@ -128,6 +130,7 @@ export function InputArea() {
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const streamState = useAppStore((s) => s.streamState);
+  const review = useReviewContext();
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
   const maxTokens = useAppStore((s) => s.settings.maxTokens);
@@ -511,7 +514,7 @@ export function InputArea() {
         } else if (notice?.kind === 'error') {
           throw new Error(notice.message);
         } else if (notice) {
-          setStreamState({ phase: notice.message });
+          setStreamState({ phase: notice.message, queue: notice.queue ?? null });
         } else if (eventName === 'agent_turn_start') {
           setStreamState({ phase: 'Agent thinking...' });
         } else if (eventName === 'inference_start') {
@@ -873,6 +876,7 @@ export function InputArea() {
           ))}
         </div>
       )}
+      <BusyLine door={review.door} model={selectedModel ?? ''} active={!streamState.isStreaming} owner={review.owner} lang={review.lang} />
       <div
         className="flex items-center gap-2 rounded-2xl px-4 py-3 transition-shadow"
         style={{

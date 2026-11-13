@@ -1,4 +1,4 @@
-import type { ResearchEvent, SSEEvent } from '../types';
+import type { QueueInfo, ResearchEvent, SSEEvent } from '../types';
 import { getBase, authHeaders } from './api';
 import { chatErrorFromResponse } from './chat-error';
 import { watchHidden, whenResumed } from './resume';
@@ -162,11 +162,16 @@ export function answerAfter(text: string, event: string | undefined, content?: s
   return content ? text + content : text;
 }
 
-export function readNotice(ev: SSEEvent): { kind: 'status' | 'error'; message: string } | null {
+export function readNotice(
+  ev: SSEEvent,
+): { kind: 'status' | 'error'; message: string; queue?: QueueInfo } | null {
   if (ev.event !== 'status' && ev.event !== 'error') return null;
   try {
-    const message = JSON.parse(ev.data)?.message;
-    if (typeof message === 'string' && message) return { kind: ev.event, message };
+    const data = JSON.parse(ev.data);
+    const message = data?.message;
+    const q = data?.queue;
+    const queue = ev.event === 'status' && q && typeof q.ahead === 'number' ? (q as QueueInfo) : undefined;
+    if (typeof message === 'string' && message) return { kind: ev.event, message, ...(queue && { queue }) };
   } catch {
     // Fall through to the generic error below.
   }
