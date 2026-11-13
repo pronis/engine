@@ -10,8 +10,7 @@ import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X }
 import { listConnectors } from '../../lib/connectors-api';
 import { emptyChatCardsShown, emptyChatHint, useGuestMode } from '../../lib/guest';
 import { useApprovalCardDuringChat } from '../Dock/ApprovalsTab';
-import { ShareChatButton, useReviewContext } from '../ReviewConsent';
-import { shareChatShown } from '../../lib/reviews';
+import { useReviewContext } from '../ReviewConsent';
 
 function getGreeting(): string {
   const hour = new Date().getHours();
@@ -36,7 +35,7 @@ export function ChatArea() {
   const lastScrollTop = useRef(0);
   const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
   useApprovalCardDuringChat(isCurrentChatStreaming);
-  const reviewDoor = useReviewContext().door;
+  const review = useReviewContext();
 
   // Autoplay: speak a reply once it is finished, never while it streams -- a
   // partial sentence would be synthesized and then cut off by the next chunk.
@@ -155,17 +154,15 @@ export function ChatArea() {
   // the store keeps the open chat's live messages beside the saved list
   const conversation = conversations.find((c) => c.id === activeId);
   const shareable = conversation ? { ...conversation, messages } : undefined;
-  const shareShown = shareChatShown(reviewDoor, shareable);
   const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
   return (
     <div className="flex flex-col h-full">
       {/* Toggle bar */}
-      <div className={`flex items-center justify-end px-3 py-1.5 shrink-0 ${shareShown ? '' : 'max-md:hidden'}`}>
-        <ShareChatButton conversation={shareable} />
+      <div className="flex items-center justify-end px-3 py-1.5 shrink-0 max-md:hidden">
         <button
           onClick={toggleSystemPanel}
-          className="p-1.5 rounded-md transition-colors cursor-pointer max-md:hidden"
+          className="p-1.5 rounded-md transition-colors cursor-pointer"
           style={{ color: 'var(--color-text-tertiary)' }}
           title={`${systemPanelOpen ? 'Collapse' : 'Open'} dock (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+I)`}
         >
@@ -272,6 +269,7 @@ export function ChatArea() {
                   onRegenerate={
                     idle && asked ? () => resendFrom(activeId, asked.id, asked.content) : undefined
                   }
+                  report={shareable ? { door: review.door, conversation: shareable, owner: review.owner, lang: review.lang } : undefined}
                   onEdit={
                     idle && msg.role === 'user'
                       ? (content) => resendFrom(activeId, msg.id, content)

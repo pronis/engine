@@ -46,6 +46,24 @@ describe('copy controls', () => {
   });
 });
 
+describe('report button', () => {
+  const conversation = { id: 'c', title: 't', createdAt: 0, updatedAt: 0, messages: [question, answer] } as any;
+  const guest = (door: string | null) => ({ door, conversation, owner: 'Sam', lang: 'en' as const });
+  const label = 'title="Report a problem with this answer"';
+
+  it('shows beside copy in a guest build on a finished answer', () => {
+    expect(renderToStaticMarkup(<MessageBubble message={answer} report={guest('http://door')} />)).toContain(label);
+  });
+
+  it('is absent without a door, without the prop, while streaming, on a question and on a queued answer', () => {
+    expect(renderToStaticMarkup(<MessageBubble message={answer} report={guest(null)} />)).not.toContain('Report a problem');
+    expect(renderToStaticMarkup(<MessageBubble message={answer} />)).not.toContain('Report a problem');
+    expect(renderToStaticMarkup(<MessageBubble message={answer} isLive report={guest('http://door')} />)).not.toContain('Report a problem');
+    expect(renderToStaticMarkup(<MessageBubble message={question} report={guest('http://door')} />)).not.toContain('Report a problem');
+    expect(renderToStaticMarkup(<MessageBubble message={{ ...answer, queued: true }} report={guest('http://door')} />)).not.toContain('Report a problem');
+  });
+});
+
 describe('a sent question with attached documents', () => {
   const sent = composeMessage('Compare them', [
     { name: 'report.pdf', kind: 'document', text: 'SECRET-BODY-ONE' },

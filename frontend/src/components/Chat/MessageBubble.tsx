@@ -15,7 +15,10 @@ import { rehypeCitations } from '../../lib/rehype-citations';
 import { XRayFooter } from './XRayFooter';
 import { UiBlocks } from '../../lib/a2ui/render';
 import { SpeakMessageButton } from './SpeakMessageButton';
-import type { ChatMessage } from '../../types';
+import type { ChatMessage, Conversation } from '../../types';
+import type { Lang } from '../../lib/guestGuide';
+import { ReportAnswerButton } from '../ReviewConsent';
+import { reportShown } from '../../lib/reviews';
 import { stripThinkTags } from '../../lib/message-text';
 import { attachedNames, classifyFile, splitComposed } from '../../lib/attachments';
 import { picturesOf, picturesVersion, subscribePictures } from '../../lib/pictures';
@@ -28,6 +31,8 @@ interface Props {
   onRegenerate?: () => void;
   /** Send an edited question in place of this one, dropping everything after it. */
   onEdit?: (content: string) => void;
+  /** Guest build only: the open chat and who to report to; absent elsewhere, so no report button. */
+  report?: { door: string | null; conversation: Conversation; owner: string; lang: Lang };
 }
 
 function getTextContent(node: any): string {
@@ -186,7 +191,7 @@ function CopyMessageButton({ content }: { content: string }) {
   );
 }
 
-export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }: Props) {
+export function MessageBubble({ message, isLive = false, onRegenerate, onEdit, report }: Props) {
   const isUser = message.role === 'user';
   const [editing, setEditing] = useState(false);
   useSyncExternalStore(subscribePictures, picturesVersion, picturesVersion);
@@ -342,6 +347,9 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit }:
       >
         {!isLive && <CopyMessageButton content={cleanContent} />}
         {!isLive && onRegenerate && <RegenerateButton onClick={onRegenerate} />}
+        {report && reportShown(report.door, message, isLive) && (
+          <ReportAnswerButton conversation={report.conversation} message={message} owner={report.owner} lang={report.lang} />
+        )}
         {!isUser && !isLive && (
           <SpeakMessageButton messageId={message.id} content={cleanContent} />
         )}
