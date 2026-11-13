@@ -709,9 +709,21 @@ def test_connect_weather_requires_location(app, tmp_path: Path) -> None:
         _instances.pop("weather", None)
 
 
-def test_connect_news_rss_requires_and_persists_feeds(app, tmp_path: Path) -> None:
+def test_connect_news_rss_requires_and_persists_feeds(
+    app, tmp_path: Path, monkeypatch
+) -> None:
     """A local connector with required setup cannot claim success for ``{}``."""
+    import socket
+
     from openjarvis.connectors.news_rss import NewsRSSConnector
+
+    # Connect resolves the feed's host; a box without DNS must not fail the test.
+    monkeypatch.setattr(
+        "openjarvis.connectors.news_rss.socket.getaddrinfo",
+        lambda *a, **k: [
+            (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.215.14", 443))
+        ],
+    )
     from openjarvis.server.connectors_router import _instances
 
     path = tmp_path / "news_rss.json"
