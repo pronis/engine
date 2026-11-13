@@ -64,20 +64,22 @@ export function ShareChatDialog({
         <h2 id="share-chat-title" className="text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
           {t.title}
         </h2>
-        <p className="text-sm mb-5" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
-          {t.body}
-        </p>
-        <label className="block text-sm mb-5" style={{ color: 'var(--color-text)' }}>
+        {/* the note is what the friend came to write; the privacy terms follow it */}
+        <label className="block text-sm mb-4" style={{ color: 'var(--color-text)' }}>
           {t.noteLabel}
           <textarea
             value={note}
             onChange={(e) => setNote(e.target.value)}
             maxLength={NOTE_MAX}
             rows={3}
+            autoFocus
             className="w-full mt-1.5 p-2 rounded-lg text-sm"
             style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
           />
         </label>
+        <p className="text-xs mb-5" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
+          {t.body}
+        </p>
         <div className="flex flex-wrap gap-2 justify-end">
           <button
             onClick={onCancel}
