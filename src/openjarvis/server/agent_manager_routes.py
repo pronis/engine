@@ -1447,6 +1447,7 @@ async def _stream_managed_agent(
         except Exception as _qs_exc:
             logger.warning("Log query_start failed: %s", _qs_exc)
 
+        current_finish_reason = None
         while turns < max_turns:
             turns += 1
             turn_content = ""
@@ -1650,7 +1651,9 @@ async def _stream_managed_agent(
             persist_state["tool_calls"] = list(collected_tool_calls)
             break
 
-        # Final chunk with finish_reason
+        # Final chunk with finish_reason. A reply the token cap cut keeps
+        # "length": a caller that posts it on (an @jarvis chat answer) must
+        # not take a half sentence for the answer.
         final_data = {
             "id": chunk_id,
             "object": "chat.completion.chunk",
@@ -1659,7 +1662,9 @@ async def _stream_managed_agent(
                 {
                     "index": 0,
                     "delta": {},
-                    "finish_reason": "stop",
+                    "finish_reason": (
+                        "length" if current_finish_reason == "length" else "stop"
+                    ),
                 }
             ],
         }

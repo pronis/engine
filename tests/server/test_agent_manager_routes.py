@@ -498,6 +498,41 @@ class TestAgentManagerStreaming:
         # Last chunk should have finish_reason="stop"
         assert chunks[-1]["choices"][0]["finish_reason"] == "stop"
 
+    def test_send_message_stream_keeps_length_finish(self, manager, _mock_engine):
+        """A reply the model's token cap cut ends 'length', never 'stop'.
+
+        A caller posting the reply on (an @jarvis answer into a chat) must be
+        able to tell it was cut mid-sentence.
+        """
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient as TC
+
+        from openjarvis.engine._stubs import StreamChunk
+        from openjarvis.server.agent_manager_routes import create_agent_manager_router
+
+        async def _cut(messages, *, model, **kwargs):
+            yield StreamChunk(content="I need to understand what the owner")
+            yield StreamChunk(finish_reason="length")
+
+        _mock_engine.stream_full = _cut
+        app = FastAPI()
+        app.state.engine = _mock_engine
+        app.state.bus = None
+        for r in create_agent_manager_router(manager):
+            app.include_router(r)
+        agent = manager.create_agent(name="cut", agent_type="simple")
+        resp = TC(app).post(
+            f"/v1/managed-agents/{agent['id']}/messages",
+            json={"content": "long one", "stream": True},
+        )
+        chunks = [
+            json.loads(ln[5:])
+            for ln in resp.text.split("\n")
+            if ln.startswith("data:") and "[DONE]" not in ln
+        ]
+        assert chunks, resp.text
+        assert chunks[-1]["choices"][0]["finish_reason"] == "length"
+
     def test_send_message_stream_error_handling(self, manager):
         """Engine errors are reported gracefully via SSE."""
 
