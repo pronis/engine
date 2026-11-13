@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ChatError, chatErrorFromBody, chatErrorFromResponse, describeChatError, isOffline } from './chat-error';
+import { ChatError, chatErrorFromBody, chatErrorFromResponse, describeChatError, isOffline, waitingOwnerNote } from './chat-error';
 
 const door = (status: number, code: string, message = 'x') =>
   chatErrorFromBody(status, { error: { message, type: code, code } });
@@ -70,7 +70,7 @@ describe('describeChatError', () => {
 describe('isOffline', () => {
   const cases: Array<[string, unknown, boolean]> = [
     ['fetch TypeError', new TypeError('Failed to fetch'), true],
-    ['engine unreachable frame (no source polls the door behind it)', door(0, 'unreachable'), false],
+    ['engine unreachable frame (the api source polls its 503 health)', door(0, 'unreachable'), true],
     ['HTML 502 from a stopped door', new ChatError(502, '', ''), true],
     ['502 box_unreachable', door(502, 'box_unreachable'), false],
     ['503 owner_busy', door(503, 'owner_busy'), false],
@@ -79,5 +79,20 @@ describe('isOffline', () => {
   ];
   it.each(cases)('%s', (_n, err, want) => {
     expect(isOffline(err)).toBe(want);
+  });
+});
+
+describe('waitingOwnerNote', () => {
+  it('names the owner in English and French', () => {
+    expect(waitingOwnerNote('en', 'Sam')).toBe(
+      'Waiting for Sam’s computer. It may be off or restarting; messages you send stay on this device and go out when it answers.',
+    );
+    expect(waitingOwnerNote('fr', 'Sam')).toBe(
+      'En attente de l’ordinateur de Sam. Il est peut-être éteint ou en train de redémarrer ; les messages que vous envoyez restent sur cet appareil et partent quand il répond.',
+    );
+  });
+  it('falls back without a name', () => {
+    expect(waitingOwnerNote('en', '')).toContain('Waiting for the owner’s computer.');
+    expect(waitingOwnerNote('fr', ' ')).toContain('En attente de l’ordinateur de l’hôte.');
   });
 });

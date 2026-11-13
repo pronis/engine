@@ -1,6 +1,7 @@
 import { useMemo, useSyncExternalStore } from 'react';
 import {
   checkHealth,
+  healthState,
   fetchPendingApprovals,
   fetchSavings,
   fetchSpeechHealth,
@@ -8,6 +9,7 @@ import {
 import { buildWsProtocols, buildWsUrl } from './useAgentEvents';
 import { hiddenInGuestMode, useGuestMode } from './guest';
 import { savedLang, type Lang } from './guestGuide';
+import { MODEL_DOWN } from './chat-error';
 import { watchHidden, whenResumed } from './resume';
 
 /** `starting`: the probe failed before the engine ever answered, so the source is loading, not down. */
@@ -150,7 +152,7 @@ export function createSourceRegistry(defs: SourceDef[], now: () => number = Date
       void whenResumed().then(() => probe(entry));
       return;
     }
-    if (def.id === 'api' && result.state !== 'offline' && !engineAnswered) {
+    if (def.id === 'api' && (result.state !== 'offline' || result.detail === MODEL_DOWN) && !engineAnswered) {
       engineAnswered = true;
       // what failed while the engine booted is asked again now, not at the next 30 s tick
       for (const e of entries.values()) if (e.status.state === 'starting') void probe(e);
@@ -238,7 +240,10 @@ export const SOURCES: SourceDef[] = [
     id: 'api',
     label: 'OpenJarvis backend',
     fix: '/settings',
-    probe: async () => ((await checkHealth()) ? { state: 'ok' } : { state: 'offline', detail: 'unreachable' }),
+    probe: async () => {
+      const h = await healthState();
+      return h === 'ok' ? { state: 'ok' } : { state: 'offline', detail: h === 'model-down' ? MODEL_DOWN : 'unreachable' };
+    },
   },
   {
     id: 'agents-ws',

@@ -4,7 +4,7 @@ import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-reac
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { answerAfter, streamChat, streamResearch, readNotice } from '../../lib/sse';
-import { ChatError, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline } from '../../lib/chat-error';
+import { ChatError, MODEL_DOWN, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline, waitingOwnerNote } from '../../lib/chat-error';
 import { savedLang } from '../../lib/guestGuide';
 import { registry, useSource } from '../../lib/sources';
 import { notifyAnswerReady } from '../../lib/answer-notify';
@@ -107,10 +107,12 @@ function useResearchCorpusSync(enabled: boolean): {
 
 /**
  * The server is known to be down. A desktop engine reads offline for the minutes it boots, so there
- * only once it has answered; the phone's server is the door, which is either there or not.
+ * only once it has answered (a 503 counts); the phone's server is the door, which is either there or not.
  */
-function offlineKnown(seenOk: boolean): boolean {
-  return registry.get('api').state === 'offline' && (phoneBuild() || sourceNoticesReady(getGuestMode(), seenOk));
+export function offlineKnown(seenOk: boolean): boolean {
+  const api = registry.get('api');
+  // MODEL_DOWN: the engine answered 503, so this is not a boot, whether or not it ever read ok
+  return api.state === 'offline' && (phoneBuild() || api.detail === MODEL_DOWN || sourceNoticesReady(getGuestMode(), seenOk));
 }
 
 export function InputArea() {
@@ -804,7 +806,7 @@ export function InputArea() {
     >
       {offlineNow && (
         <p role="status" className="mb-2 text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
-          {OFFLINE_NOTE[savedLang()]}
+          {getGuestMode() ? waitingOwnerNote(savedLang(), review.owner) : OFFLINE_NOTE[savedLang()]}
         </p>
       )}
       <div className="mb-2 flex flex-col gap-1">

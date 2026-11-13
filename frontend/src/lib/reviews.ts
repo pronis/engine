@@ -80,15 +80,31 @@ export async function shareChat(
   }
 }
 
-/** The owner's first name from the door; empty on any failure. */
+const OWNER_KEY = 'hai-owner-name';
+
+/** The owner's first name from the door; the last one seen while the door is down; empty if never. */
 export async function fetchOwner(door: string): Promise<string> {
+  const stored = (): string => {
+    try {
+      return localStorage.getItem(OWNER_KEY) ?? '';
+    } catch {
+      return '';
+    }
+  };
   try {
     const res = await fetch(`${door}/reviews/owner`);
-    if (!res.ok) return '';
+    if (!res.ok) return stored();
     const data = await res.json();
-    return typeof data?.owner === 'string' ? data.owner.trim() : '';
+    const name = typeof data?.owner === 'string' ? data.owner.trim() : '';
+    if (!name) return stored();
+    try {
+      localStorage.setItem(OWNER_KEY, name);
+    } catch {
+      // storage blocked: the name just is not remembered
+    }
+    return name;
   } catch {
-    return '';
+    return stored();
   }
 }
 

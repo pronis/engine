@@ -278,13 +278,16 @@ export async function fetchServerInfo(): Promise<ServerInfo> {
   return res.json();
 }
 
-export async function checkHealth(): Promise<boolean> {
+/** `model-down`: the engine answers 503, its process is up and the door behind it is not. */
+export type Health = 'ok' | 'down' | 'model-down';
+
+export async function healthState(): Promise<Health> {
   if (isTauri()) {
     try {
       await tauriInvoke('check_health', { apiUrl: getBase() });
-      return true;
-    } catch {
-      return false;
+      return 'ok';
+    } catch (e) {
+      return String(e).startsWith('HTTP 503') ? 'model-down' : 'down';
     }
   }
   // The phone's own origin answers any path, so only the server's base can say it is down.
@@ -292,9 +295,9 @@ export async function checkHealth(): Promise<boolean> {
     try {
       // a switched-off laptop on the tailnet never refuses: the connect would hang for minutes
       const signal = AbortSignal.timeout(8000);
-      return (await fetch(`${getBase().replace(/\/+$/, '')}/health`, { cache: 'no-store', signal })).ok;
+      return (await fetch(`${getBase().replace(/\/+$/, '')}/health`, { cache: 'no-store', signal })).ok ? 'ok' : 'down';
     } catch {
-      return false;
+      return 'down';
     }
   }
   // In the browser, hit /health relative to the page origin so the request
@@ -307,22 +310,30 @@ export async function checkHealth(): Promise<boolean> {
   // worker, etc.) fall back to an arbitrary API endpoint we know the rest
   // of the app polls successfully. If THAT also fails we genuinely can't
   // reach the backend.
-  const probe = async (url: string): Promise<boolean> => {
+  const probe = async (url: string): Promise<Health> => {
     try {
       const res = await fetch(url, { cache: 'no-store' });
-      return res.ok;
+      return res.ok ? 'ok' : res.status === 503 ? 'model-down' : 'down';
     } catch {
-      return false;
+      return 'down';
     }
   };
   // In browser mode Vite serves the SPA on a different port than the API.
   // Probe the configured API base first; the relative fallback supports
   // production deployments where both are served from one origin.
   const base = getBase().replace(/\/+$/, '');
-  if (base && await probe(`${base}/health`)) return true;
-  if (await probe('/health')) return true;
-  if (base && await probe(`${base}/v1/connectors`)) return true;
-  return probe('/v1/connectors');
+  if (base) {
+    const h = await probe(`${base}/health`);
+    if (h !== 'down') return h;
+  }
+  const rel = await probe('/health');
+  if (rel !== 'down') return rel;
+  if (base && (await probe(`${base}/v1/connectors`)) === 'ok') return 'ok';
+  return (await probe('/v1/connectors')) === 'ok' ? 'ok' : 'down';
+}
+
+export async function checkHealth(): Promise<boolean> {
+  return (await healthState()) === 'ok';
 }
 
 export async function fetchEnergy(): Promise<unknown> {

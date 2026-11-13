@@ -161,12 +161,25 @@ describe('sharing one chat', () => {
     expect(src).not.toContain("lib/reviews'");
   });
 
-  it('the owner name comes from the door, empty on failure', async () => {
+  it('the owner name comes from the door, the remembered one on failure', async () => {
     const { reviews, fetchMock } = await load({ guest: true });
     fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ owner: ' Sam ' }) });
     expect(await reviews.fetchOwner(DOOR)).toBe('Sam');
     fetchMock.mockRejectedValueOnce(new Error('x'));
+    // a door that fails after answering once gives the remembered name
+    expect(await reviews.fetchOwner(DOOR)).toBe('Sam');
+  });
+
+  it('the owner name is remembered and returned while the door is down', async () => {
+    const { reviews, fetchMock } = await load({ guest: true });
+    fetchMock.mockRejectedValueOnce(new Error('x'));
     expect(await reviews.fetchOwner(DOOR)).toBe('');
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ owner: 'Sam' }) });
+    expect(await reviews.fetchOwner(DOOR)).toBe('Sam');
+    fetchMock.mockRejectedValueOnce(new Error('x'));
+    expect(await reviews.fetchOwner(DOOR)).toBe('Sam');
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503 });
+    expect(await reviews.fetchOwner(DOOR)).toBe('Sam');
   });
 
   it('the owner fallback keeps the grammar in both languages', async () => {
