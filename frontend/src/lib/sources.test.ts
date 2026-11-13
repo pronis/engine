@@ -8,7 +8,7 @@ vi.mock('./api', () => ({
 }));
 vi.mock('./useAgentEvents', () => ({ buildWsUrl: vi.fn(), buildWsProtocols: vi.fn() }));
 
-import { SOURCES, createSourceRegistry, durationSince, loadWhenOk } from './sources';
+import { STARTING_MAX_MS, SOURCES, createSourceRegistry, durationSince, loadWhenOk } from './sources';
 import type { ProbeResult } from './sources';
 
 const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -49,6 +49,48 @@ describe('source registry', () => {
     expect(reg.get('x')).toMatchObject({ state: 'ok', since: 3000 });
     expect(reg.get('x').detail).toBeUndefined();
     expect(seen).toEqual(['ok', 'offline', 'ok']);
+  });
+
+  it('reports starting, not offline, until the engine has answered once', async () => {
+    let apiUp = false;
+    const down = async (): Promise<ProbeResult> => {
+      throw new Error('Load failed');
+    };
+    let clock = 0;
+    const reg = createSourceRegistry(
+      [
+        { id: 'api', label: 'API', intervalMs: 100, probe: async () => (apiUp ? { state: 'ok' } : { state: 'offline', detail: 'unreachable' }) },
+        { id: 'speech', label: 'Speech', intervalMs: 100000, probe: async () => (apiUp ? { state: 'ok' } : down()) },
+      ],
+      () => clock,
+    );
+    reg.subscribeAll(() => {});
+    await flush();
+    expect(reg.get('api').state).toBe('starting');
+    expect(reg.get('speech')).toMatchObject({ state: 'starting', detail: 'Load failed' });
+
+    apiUp = true;
+    await vi.advanceTimersByTimeAsync(100);
+    // speech was re-asked when the engine answered, long before its own 100 s tick
+    expect(reg.get('speech').state).toBe('ok');
+
+    apiUp = false;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reg.get('api').state).toBe('offline');
+  });
+
+  it('stops calling it starting after the cap when the engine never answers', async () => {
+    let clock = 0;
+    const reg = createSourceRegistry(
+      [{ id: 'api', label: 'API', intervalMs: 100, probe: async () => ({ state: 'offline', detail: 'unreachable' }) }],
+      () => clock,
+    );
+    reg.subscribe('api', () => {});
+    await flush();
+    expect(reg.get('api').state).toBe('starting');
+    clock = STARTING_MAX_MS + 1;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(reg.get('api').state).toBe('offline');
   });
 
   it('shares a single interval between two subscribers and stops with the last', async () => {
@@ -124,7 +166,7 @@ describe('loadWhenOk', () => {
     const stop = loadWhenOk(reg, 'api', load);
 
     await vi.advanceTimersByTimeAsync(250);
-    expect(reg.get('api').state).toBe('offline');
+    expect(reg.get('api').state).toBe('starting');
     expect(load).not.toHaveBeenCalled();
 
     next = { state: 'ok' };

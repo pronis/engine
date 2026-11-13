@@ -7,9 +7,11 @@ import {
 } from './api';
 import { buildWsProtocols, buildWsUrl } from './useAgentEvents';
 import { hiddenInGuestMode, useGuestMode } from './guest';
+import { savedLang, type Lang } from './guestGuide';
 import { watchHidden, whenResumed } from './resume';
 
-export type SourceState = 'ok' | 'empty' | 'offline' | 'absent';
+/** `starting`: the probe failed before the engine ever answered, so the source is loading, not down. */
+export type SourceState = 'ok' | 'empty' | 'offline' | 'absent' | 'starting';
 
 export interface SourceStatus {
   id: string;
@@ -63,6 +65,10 @@ export interface SourceRegistry {
 }
 
 const DEFAULT_INTERVAL_MS = 30000;
+/** A box where the engine never answers stops being "starting" after this; a fresh install takes minutes, not more. */
+export const STARTING_MAX_MS = 5 * 60 * 1000;
+
+export const startingText = (lang: Lang = savedLang()): string => (lang === 'fr' ? 'Démarrage…' : 'Starting…');
 
 function unknownStatus(id: string): SourceStatus {
   return { id, label: id, state: 'absent', since: 0, detail: `No source registered as "${id}"` };
@@ -75,6 +81,8 @@ function unknownStatus(id: string): SourceStatus {
  */
 export function createSourceRegistry(defs: SourceDef[], now: () => number = Date.now): SourceRegistry {
   const entries = new Map<string, Entry>();
+  const created = now();
+  let engineAnswered = false;
   const allListeners = new Set<Listener>();
   let snapshot: SourceStatus[] = [];
   // useSyncExternalStore compares snapshots by identity, so an unregistered id must answer the same object every time.
@@ -141,6 +149,14 @@ export function createSourceRegistry(defs: SourceDef[], now: () => number = Date
       // Keep the last status and ask again once the app is back.
       void whenResumed().then(() => probe(entry));
       return;
+    }
+    if (def.id === 'api' && result.state !== 'offline' && !engineAnswered) {
+      engineAnswered = true;
+      // what failed while the engine booted is asked again now, not at the next 30 s tick
+      for (const e of entries.values()) if (e.status.state === 'starting') void probe(e);
+    }
+    if (result.state === 'offline' && entries.has('api') && !engineAnswered && now() - created < STARTING_MAX_MS) {
+      result = { ...result, state: 'starting' };
     }
     set(entry, result.state === 'absent' && !result.detail ? { ...result, detail: def.needs } : result);
   };

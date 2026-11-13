@@ -18,6 +18,7 @@ import {
   Brain,
   RefreshCw,
 } from 'lucide-react';
+import { startingText, useSource } from '../lib/sources';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
 import { checkAndroidUpdate, doorOf, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
@@ -403,13 +404,16 @@ type MemoryStatus =
 export function MemoryStatusRow({
   status,
   onRetry,
+  starting = false,
 }: {
   status: MemoryStatus;
   onRetry: () => void;
+  /** the engine has not answered since the app opened: a failed read is loading, not broken */
+  starting?: boolean;
 }) {
   const stats = status.kind === 'ready' ? status.stats : null;
   const description = status.kind === 'error'
-    ? status.message
+    ? (starting ? startingText() : status.message)
     : status.kind === 'loading'
       ? 'Checking memory backend...'
       : stats?.backend === 'none'
@@ -421,7 +425,7 @@ export function MemoryStatusRow({
       ? 'Not configured'
       : stats
         ? `${stats.entries} entries`
-        : 'Unavailable';
+        : starting ? startingText() : 'Unavailable';
 
   return (
     <SettingRow label="Memory status" description={description}>
@@ -460,6 +464,7 @@ export function SettingsPage() {
   const phone = phoneBuild();
   const conversations = useAppStore((s) => s.conversations);
   const serverInfo = useAppStore((s) => s.serverInfo);
+  const engineStarting = useSource('api').state === 'starting';
   const [healthy, setHealthy] = useState<boolean | null>(null);
   const [speechBackendAvailable, setSpeechBackendAvailable] = useState<boolean | null>(null);
   const [ttsBackend, setTtsBackend] = useState<{ available: boolean; backend?: string; voice_id?: string } | null>(null);
@@ -574,7 +579,7 @@ export function SettingsPage() {
       window.removeEventListener('focus', onFocus);
       ++memoryRequestId.current;
     };
-  }, [refreshMemoryStatus, settings.apiUrl]);
+  }, [refreshMemoryStatus, settings.apiUrl, engineStarting]);
 
   useEffect(() => {
     checkHealth().then(setHealthy);
@@ -584,7 +589,7 @@ export function SettingsPage() {
     fetchTtsHealth()
       .then((h) => setTtsBackend(h))
       .catch(() => setTtsBackend({ available: false }));
-  }, []);
+  }, [engineStarting]);
 
   const showSaved = () => {
     setSaved(true);
@@ -879,7 +884,7 @@ export function SettingsPage() {
             {/* A friend's desktop engine keeps facts on their computer; the document-store
                 knobs below are the owner's and only touch this browser's storage. */}
             {guestMode === true && !phone ? <RememberedFactsSection /> : (<>
-            <MemoryStatusRow status={memoryStatus} onRetry={() => { void refreshMemoryStatus(); }} />
+            <MemoryStatusRow starting={engineStarting} status={memoryStatus} onRetry={() => { void refreshMemoryStatus(); }} />
             <SettingRow label="Use memory context" description="Automatically inject relevant memories into conversations">
               <button
                 onClick={() => {
@@ -1100,11 +1105,12 @@ export function SettingsPage() {
                 <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                   {speechBackendAvailable === null ? 'Checking...'
                     : speechBackendAvailable ? 'Available'
+                    : engineStarting ? startingText()
                     : 'Not configured'}
                 </span>
               </div>
             </SettingRow>
-            {!speechBackendAvailable && speechBackendAvailable !== null && (
+            {!speechBackendAvailable && speechBackendAvailable !== null && !engineStarting && (
               <div className="text-xs mt-2 px-1" style={{ color: 'var(--color-text-tertiary)' }}>
                 Set up a speech backend to use voice input.
                 See the <a href="https://open-jarvis.github.io/OpenJarvis/user-guide/tools/" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)' }}>documentation</a> for details.
