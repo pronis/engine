@@ -1,8 +1,9 @@
 """A stand-in for the door's /talk socket and its health and model routes, for talk.mjs.
 Sends hai-surface's frames: a snapshot with two messages and a pending approval, a talk list, a
-streamed reply with a tool call to a chat frame, the approval resolved once the page answers it, and a new
+streamed reply (text, a tool call, more text) to a chat frame, a talk opened during it coming
+back as a view to read and the live thread resent right after (a resync), a talk deleted, the approval resolved once the page answers it, and a new
 approval to every open socket on a GET of /push-approval (the notification check). Every frame the page sends is appended to the log.
-Usage: faketalk.py <port> <log>   (EvolveJarvis/.venv has websockets)"""
+Usage: faketalk.py <port> <log> [seconds before the tool call]   (EvolveJarvis/.venv has websockets)"""
 import asyncio, json, sys, time
 from websockets.asyncio.server import serve
 from websockets.http11 import Response
@@ -13,6 +14,10 @@ T = "session-fake"
 seq = 0
 SOCKETS = set()
 PUSHED = []
+LIVE = [{"id": "m1", "role": "user", "content": "What is on my plate today?"},
+        {"id": "m2", "role": "assistant", "content": "Two meetings and the **Talk** page review."}]
+TURN = []  # the reply streaming, if any
+SLOW = float(sys.argv[3]) if len(sys.argv) > 3 else 0.4  # seconds between the first text and the tool
 
 def ev(type_, **kw):
     global seq
@@ -44,9 +49,7 @@ async def handler(ws):
         "approval-a1": {"activityType": "approval", "status": "pending", "approval_id": "a1",
                         "payload": {"tool": "code", "agent": "surface",
                                     "arguments": {"task": "list the TODOs in README"}}}}}))
-    await ws.send(ev("MESSAGES_SNAPSHOT", messages=[
-        {"id": "m1", "role": "user", "content": "What is on my plate today?"},
-        {"id": "m2", "role": "assistant", "content": "Two meetings and the **Talk** page review."}]))
+    await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))
     async for raw in ws:
         with open(LOG, "a") as log:
             log.write(raw + "\n")
@@ -58,20 +61,63 @@ async def handler(ws):
                              activityType="approval", content={"status": frame["decision"], **done}))
         elif frame.get("type") == "talk.list":
             await ws.send(custom("talk.list", TALKS))
+        elif frame.get("type") == "talk.open":
+            # hai-surface's switch_talk: during an answer the talk comes back to read, not live.
+            opened = {"id": frame["id"], "messages": [
+                {"id": "o1", "role": "user", "content": "When does the train leave?"},
+                {"id": "o2", "role": "assistant", "content": "At 9:12 from platform 4."}]}
+            if TURN:
+                await ws.send(custom("talk.list", {**TALKS, "view": opened}))
+                # What hai-surface sends a client that fell 256 frames behind, or one that reconnects.
+                await asyncio.sleep(0.3)
+                await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))
+            else:
+                TALKS["current"] = frame["id"]
+                LIVE[:] = opened["messages"]
+                await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))
+                await ws.send(custom("talk.list", TALKS))
+        elif frame.get("type") == "talk.delete":
+            if frame.get("id") == TALKS["current"]:
+                await ws.send(custom("talk.list", {"error": "the talk on screen cannot be deleted; open another one first"}))
+            else:
+                TALKS["talks"] = [t for t in TALKS["talks"] if t["id"] != frame.get("id")]
+                await ws.send(custom("talk.list", TALKS))
         elif frame.get("type") == "chat":
-            await ws.send(ev("STATE_DELTA", delta=[{"op": "add", "path": "/chat_turn", "value": True}]))
-            await ws.send(ev("TEXT_MESSAGE_START", messageId="u3", role="user"))
-            await ws.send(ev("TEXT_MESSAGE_CONTENT", messageId="u3", delta=frame["messages"][-1]["content"]))
-            await ws.send(ev("TEXT_MESSAGE_END", messageId="u3"))
-            await ws.send(ev("TEXT_MESSAGE_START", messageId="a4", role="assistant"))
-            await ws.send(ev("TOOL_CALL_START", toolCallId="c1", toolCallName="clock"))
-            await ws.send(ev("TOOL_CALL_ARGS", toolCallId="c1", delta='{"zone": "local"}'))
-            await ws.send(ev("TOOL_CALL_RESULT", toolCallId="c1", content="10:00"))
-            for word in "It is ten o'clock, and the cockpit heard you.".split(" "):
-                await ws.send(ev("TEXT_MESSAGE_CONTENT", messageId="a4", delta=word + " "))
-                await asyncio.sleep(0.05)
-            await ws.send(ev("TEXT_MESSAGE_END", messageId="a4"))
-            await ws.send(ev("STATE_DELTA", delta=[{"op": "add", "path": "/chat_turn", "value": False}]))
+            TURN.append(asyncio.ensure_future(reply(ws, frame)))
+
+async def reply(ws, frame):
+    """Text, a tool call, more text: the live order of a turn that calls a tool mid-answer. Slow
+    enough (SLOW before the tool) for talk-turn.mjs to open another talk while it streams. LIVE
+    follows along, the way state.py's snapshot carries the reply in flight with its tools' `at`."""
+    n = len(LIVE)
+    user, mine = f"u{n}", f"a{n + 1}"
+    said = {"id": mine, "role": "assistant", "content": "", "tools": [], "open": True}
+    LIVE.append({"id": user, "role": "user", "content": frame["messages"][-1]["content"]})
+    LIVE.append(said)
+
+    async def text(delta):
+        said["content"] += delta
+        await ws.send(ev("TEXT_MESSAGE_CONTENT", messageId=mine, delta=delta))
+
+    await ws.send(ev("STATE_DELTA", delta=[{"op": "add", "path": "/chat_turn", "value": True}]))
+    await ws.send(ev("TEXT_MESSAGE_START", messageId=user, role="user"))
+    await ws.send(ev("TEXT_MESSAGE_CONTENT", messageId=user, delta=LIVE[n]["content"]))
+    await ws.send(ev("TEXT_MESSAGE_END", messageId=user))
+    await ws.send(ev("TEXT_MESSAGE_START", messageId=mine, role="assistant"))
+    await text("One moment, let me look. ")
+    await asyncio.sleep(SLOW)
+    said["tools"].append({"id": f"c{n}", "name": "clock", "args": '{"zone": "local"}', "result": "10:00",
+                          "at": len(said["content"])})
+    await ws.send(ev("TOOL_CALL_START", toolCallId=f"c{n}", toolCallName="clock"))
+    await ws.send(ev("TOOL_CALL_ARGS", toolCallId=f"c{n}", delta='{"zone": "local"}'))
+    await ws.send(ev("TOOL_CALL_RESULT", toolCallId=f"c{n}", content="10:00"))
+    for word in "It is ten o'clock, and the cockpit heard you.".split(" "):
+        await text(word + " ")
+        await asyncio.sleep(SLOW / 8)
+    said["open"] = False
+    await ws.send(ev("TEXT_MESSAGE_END", messageId=mine))
+    await ws.send(ev("STATE_DELTA", delta=[{"op": "add", "path": "/chat_turn", "value": False}]))
+    TURN.clear()
 
 async def main():
     async with serve(handler, "127.0.0.1", PORT, process_request=http):

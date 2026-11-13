@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT, approvalFrame, chatFrame, initialTalk, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
+import { MAX_CHAT, approvalFrame, chatFrame, deleteFrame, initialTalk, partsOf, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
 
 const T = 'session-abc';
 let seq = 0;
@@ -51,7 +51,7 @@ describe('reduce', () => {
     expect(s.messages.length).toBe(4);
     const reply = s.messages[3];
     expect(reply).toMatchObject({ content: 'It is 10:00', open: false });
-    expect(reply.tools).toEqual([{ id: 'c1', name: 'clock', args: '{"tz":"x"}', result: '10:00' }]);
+    expect(reply.tools).toEqual([{ id: 'c1', name: 'clock', args: '{"tz":"x"}', result: '10:00', at: 0 }]);
     expect(s.messages[2].content).toBe('what time');
     expect(s.replying).toBe(false);
   });
@@ -95,6 +95,40 @@ describe('reduce', () => {
     expect(reduce(v, custom('talk.list', { current: 't2', talks })).view).toBeNull();
   });
 
+  it('keeps the talk being read when the live thread is resent mid-answer (a reconnect or a resync)', () => {
+    const talks = [{ id: 't1', title: 'First', updated: '', count: 2 }, { id: 't2', title: 'Second', updated: 'x', count: 4 }];
+    const v = run([...snapshot, custom('talk.list', { current: 't1', talks, view: { id: 't2', messages: [{ id: 'x', role: 'user', content: 'old' }] } })]);
+    const resent = reduce(v, f('MESSAGES_SNAPSHOT', { messages: [{ id: 'm1', role: 'user', content: 'hello' }] }));
+    expect(resent.view?.id).toBe('t2');
+    expect(resent.messages.map((m) => m.id)).toEqual(['m1']);
+  });
+
+  it('records where a reply stood when each tool began, and cuts it there', () => {
+    const s = run([
+      ...snapshot,
+      f('TEXT_MESSAGE_START', { messageId: 'a5', role: 'assistant' }),
+      f('TEXT_MESSAGE_CONTENT', { messageId: 'a5', delta: 'Let me look. ' }),
+      f('TOOL_CALL_START', { toolCallId: 'c1', toolCallName: 'clock' }),
+      f('TOOL_CALL_START', { toolCallId: 'c2', toolCallName: 'calendar' }),
+      f('TEXT_MESSAGE_CONTENT', { messageId: 'a5', delta: 'It is ten.' }),
+    ]);
+    const reply = s.messages[s.messages.length - 1];
+    expect(reply.tools?.map((t) => t.at)).toEqual([13, 13]);
+    expect(partsOf(reply).map((p) => [p.tools.map((t) => t.id), p.content])).toEqual([
+      [[], 'Let me look. '], [['c1', 'c2'], 'It is ten.'],
+    ]);
+  });
+
+  it('cuts a saved reply on its rows\' `at`, and keeps a row without one above the text', () => {
+    const tool = (id: string, at?: number) => ({ id, name: 't', args: '', result: 'r', ...(at === undefined ? {} : { at }) });
+    const m = { id: 'm', role: 'assistant', content: 'abcdef', tools: [tool('a', 0), tool('b', 2), tool('c', 4)] };
+    expect(partsOf(m).map((p) => [p.tools.map((t) => t.id), p.content])).toEqual([
+      [['a'], 'ab'], [['b'], 'cd'], [['c'], 'ef'],
+    ]);
+    expect(partsOf({ ...m, tools: [tool('old')] }).map((p) => [p.tools.length, p.content])).toEqual([[1, 'abcdef']]);
+    expect(partsOf({ id: 'e', role: 'assistant', content: '' })).toEqual([{ tools: [], content: '' }]);
+  });
+
   it('shows a refusal and an error, and a failed list', () => {
     expect(run([custom('refused', { type: 'x', error: "principal 'phone' may not send 'x'" })]).error).toContain('may not send');
     expect(run([custom('error', { type: 'chat', error: 'boom' })]).error).toBe('boom');
@@ -120,7 +154,8 @@ describe('reduce', () => {
       custom('approval.requested', { approval_id: 'd4', tool: 'web_search', arguments: 'x'.repeat(500) }),
     ]);
     expect(s.pending.map((p) => p.id)).toEqual(['c3', 'd4']);
-    expect(s.pending[0]).toEqual({ id: 'c3', what: 'code', who: 'surface', detail: '{"command":"ls"}', preview: 'to a family member: hello' });
+    expect(s.pending[0]).toMatchObject({ id: 'c3', what: 'code', who: 'surface', detail: '{"command":"ls"}', preview: 'to a family member: hello' });
+    expect(s.pending[0].row?.description).toBe('run code');
     expect(s.pending[1].what).toBe('web_search');
     expect(s.pending[1].detail?.length).toBe(401);
     // A status-only change keeps the card it had.
@@ -134,6 +169,12 @@ describe('reduce', () => {
   it('marks a stopped reply closed', () => {
     const s = run([f('TEXT_MESSAGE_START', { messageId: 'a1' }), custom('talk.stopped', { id: 'a1' })]);
     expect(s.messages[0]).toMatchObject({ stopped: true, open: false });
+  });
+});
+
+describe('deleteFrame', () => {
+  it('is the cockpit\'s talk.delete', () => {
+    expect(deleteFrame('t9')).toEqual({ type: 'talk.delete', id: 't9' });
   });
 });
 
