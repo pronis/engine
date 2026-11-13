@@ -357,6 +357,10 @@ class AgentExecutor:
             if current is not None:
                 current.close()
             self._toolkit_local.current = previous
+            from openjarvis.security import talk_scope
+
+            # This thread runs other work between ticks: no asker outlives its run.
+            talk_scope.begin_agent({})
 
     def _invoke_agent_impl(self, agent: dict) -> AgentResult:
         """Implementation split out so the wrapper owns resolver lifetime."""
@@ -368,6 +372,10 @@ class AgentExecutor:
             raise FatalError(f"Unknown agent type: {agent_type}")
 
         config = agent.get("config", {})
+        from openjarvis.security import talk_scope
+
+        # A private agent answers someone else: its secret reads ask the owner (D.131).
+        talk_scope.begin_agent(config)
         agent_accepts_tools = bool(getattr(agent_cls, "accepts_tools", False))
         supports_tool_fallback = bool(
             getattr(agent_cls, "supports_managed_tool_fallback", False)

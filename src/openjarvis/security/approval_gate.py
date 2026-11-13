@@ -59,6 +59,9 @@ _TAINT_PROMPT_RE = re.compile(
 # tool" — remembered from an ordinary confirmation — can never auto-approve a
 # call carrying the owner's PII or a secret into the same tool.
 TAINT_KEY_SUFFIX = "#taint"
+# Appended for a private agent's call, so an answer about someone else's request is
+# never remembered as one about the owner's own calls of that tool.
+PRIVATE_KEY_SUFFIX = "#private"
 
 
 def _auto_approve(prompt: str) -> bool:
@@ -155,6 +158,15 @@ class ApprovalGate:
         # A call naming a secret path asks whatever the bar; of what was
         # remembered, only a deny answers it.
         secret = names_secret(arguments)
+        # A private agent answers someone else: only the owner decides its calls,
+        # each time (the bar and remembered rules skip a secret row, and only
+        # ``always_ask_approvers`` may approve one); the card names who asks (D.131).
+        asker = talk_scope.asker()
+        if asker:
+            secret = True
+            payload["agent"] = f"@jarvis for {asker}"
+            payload["private"] = True
+            permission_key += PRIVATE_KEY_SUFFIX
         if secret:
             payload["secret"] = True
 

@@ -958,6 +958,11 @@ async def _stream_managed_agent(
     final_system_prompt = _build_managed_system_prompt(
         system_prompt or "", app_config, private=config.get("private") is True
     )
+    from openjarvis.security import talk_scope
+
+    # A private agent answers someone else: its secret reads ask the owner (D.131).
+    # asyncio.to_thread copies this context into the tool executor's thread.
+    talk_scope.begin_agent(config)
 
     if final_system_prompt and final_system_prompt.strip():
         llm_messages.append(
