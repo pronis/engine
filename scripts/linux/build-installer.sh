@@ -13,7 +13,7 @@
 #   OPENJARVIS_UV_VERSION    uv to bundle                                (default: 0.13.1)
 #   OPENJARVIS_UPDATE_KEY    the owner's updater key, as in the Windows script (optional): the
 #                            AppImage then updates itself from the door, and it joins the
-#                            same dist/guest-updates/latest.json. The .deb never self-updates.
+#                            same dist/guest-updates/latest.json, as does the .deb (`linux-x86_64-deb`).
 # Gmail sign-in: see the Windows script (~/.config/hai/google-client.json is embedded by build.rs).
 set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
@@ -97,5 +97,9 @@ if [ -n "$updates" ]; then
   appimage="$(ls -t "$root"/frontend/src-tauri/target/release/bundle/appimage/*_"$OPENJARVIS_APP_VERSION"_*.AppImage | head -1)"
   python3 "$root/scripts/guest-updates.py" manifest "$OPENJARVIS_APP_VERSION" \
     "$OPENJARVIS_GUEST_DOOR" linux-x86_64 "$appimage" "$root/dist/guest-updates"
+  # A .deb install asks the updater for `linux-x86_64-deb` first; without it, it would take the AppImage.
+  deb="$(ls -t "$root"/frontend/src-tauri/target/release/bundle/deb/*_"$OPENJARVIS_APP_VERSION"_*.deb | head -1)"
+  python3 "$root/scripts/guest-updates.py" manifest "$OPENJARVIS_APP_VERSION" \
+    "$OPENJARVIS_GUEST_DOOR" linux-x86_64-deb "$deb" "$root/dist/guest-updates"
 fi
 ls -l "$root"/frontend/src-tauri/target/release/bundle/appimage/*.AppImage "$root"/frontend/src-tauri/target/release/bundle/deb/*.deb
