@@ -559,6 +559,9 @@ def answer_from_channel(
         payload = action.payload or {}
         if payload.get("origin_channel") != channel:
             continue
+        # Someone else's request is the owner's to decide, never a typed answer (D.131).
+        if payload.get("private"):
+            continue
         if not trust and payload.get("origin_sender") != sender:
             continue
         from openjarvis.tools.approval_store import (

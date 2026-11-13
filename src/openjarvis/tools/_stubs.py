@@ -571,8 +571,15 @@ class ToolExecutor:
                         success=False,
                     )
 
-        # Confirmation check for sensitive tools
-        if tool.spec.requires_confirmation and not confirmed:
+        # Confirmation check for sensitive tools. A private agent answers someone other
+        # than the owner, so a tool whose output is secret (his calendar, a note) asks
+        # him first too (D.131).
+        from openjarvis.security import talk_scope
+
+        for_someone_else = bool(talk_scope.asker()) and TaintLabel.SECRET in (
+            getattr(tool, "output_taint", None) or ()
+        )
+        if (tool.spec.requires_confirmation or for_someone_else) and not confirmed:
             gate = getattr(self._confirm_callback, "__self__", None)
             covers = getattr(gate, "covers", None)
             if (

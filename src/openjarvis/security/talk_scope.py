@@ -29,6 +29,15 @@ SECRET: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "hai_talk_secret", default=False
 )
 
+#: Who a private managed agent answers (someone other than the owner, such as a
+#: trusted ``@jarvis`` caller), or "" for the owner. While set, a tool whose output is
+#: secret asks the owner first, and every call the gate is asked about is answered by
+#: the owner alone, never by the bar or a remembered rule.
+ASKER: contextvars.ContextVar[str] = contextvars.ContextVar("hai_asker", default="")
+#: The asker's label when a private agent's config names none.
+SOMEONE_ELSE = "someone else"
+_ASKER_CHARS = 80
+
 _grants: "OrderedDict[str, set[str]]" = OrderedDict()
 _lock = threading.Lock()
 
@@ -41,6 +50,26 @@ def begin(talk: str, secret: bool = False) -> None:
 
 def current() -> str:
     return TALK.get()
+
+
+def begin_agent(config: object) -> None:
+    """Name who this managed-agent run answers, from its record's ``config``.
+
+    Set on every run, owner's included: a worker thread keeps its context between
+    runs, so a value left by a friend's run must not reach the next one.
+    """
+    cfg = config if isinstance(config, dict) else {}
+    label = ""
+    if cfg.get("private") is True:
+        asker = cfg.get("asker")
+        label = (asker.strip() if isinstance(asker, str) else "")[:_ASKER_CHARS]
+        label = label or SOMEONE_ELSE
+    ASKER.set(label)
+
+
+def asker() -> str:
+    """Who a private agent answers, or "" when the owner is."""
+    return ASKER.get()
 
 
 def grant(talk: str, tool: str) -> None:
