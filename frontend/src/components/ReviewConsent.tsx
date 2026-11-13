@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { Share2 } from 'lucide-react';
+import { ThumbsDown } from 'lucide-react';
 import { savedLang, type Lang } from '../lib/guestGuide';
-import { fetchOwner, reviewDoor, reviewText, shareChat, shareChatShown } from '../lib/reviews';
-import type { Conversation } from '../types';
+import { NOTE_MAX, fetchOwner, reviewDoor, reviewText, shareChat } from '../lib/reviews';
+import type { ChatMessage, Conversation } from '../types';
 
 /** The guest build's door and the owner's name, once known; door stays null outside a guest build. */
 export function useReviewContext(): { door: string | null; owner: string; lang: Lang } {
@@ -32,10 +32,11 @@ export function ShareChatDialog({
 }: {
   lang: Lang;
   owner: string;
-  onConfirm: () => void;
+  onConfirm: (note: string) => void;
   onCancel: () => void;
 }) {
   const t = reviewText(lang, owner);
+  const [note, setNote] = useState('');
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center"
@@ -66,6 +67,17 @@ export function ShareChatDialog({
         <p className="text-sm mb-5" style={{ color: 'var(--color-text-secondary)', lineHeight: 1.5 }}>
           {t.body}
         </p>
+        <label className="block text-sm mb-5" style={{ color: 'var(--color-text)' }}>
+          {t.noteLabel}
+          <textarea
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            maxLength={NOTE_MAX}
+            rows={3}
+            className="w-full mt-1.5 p-2 rounded-lg text-sm"
+            style={{ background: 'var(--color-bg-tertiary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
+          />
+        </label>
         <div className="flex flex-wrap gap-2 justify-end">
           <button
             onClick={onCancel}
@@ -76,7 +88,7 @@ export function ShareChatDialog({
           </button>
           <button
             autoFocus
-            onClick={onConfirm}
+            onClick={() => onConfirm(note)}
             className="px-4 py-2 rounded-lg text-sm font-medium cursor-pointer"
             style={{ background: 'var(--color-accent)', border: '1px solid var(--color-accent)', color: 'white' }}
           >
@@ -88,17 +100,25 @@ export function ShareChatDialog({
   );
 }
 
-/** Per-chat share button with its confirmation; absent outside a guest build or before an answer. */
-export function ShareChatButton({ conversation }: { conversation: Conversation | undefined }) {
-  const { door, owner, lang } = useReviewContext();
+/** Thumbs-down under a finished answer; the caller shows it only in a guest build. Its dialog sends the whole chat. */
+export function ReportAnswerButton({
+  conversation,
+  message,
+  owner,
+  lang,
+}: {
+  conversation: Conversation;
+  message: ChatMessage;
+  owner: string;
+  lang: Lang;
+}) {
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
-  if (!conversation || !shareChatShown(door, conversation)) return null;
   const t = reviewText(lang, owner);
-  const send = async () => {
+  const send = async (note: string) => {
     setAsking(false);
     setBusy(true);
-    const out = await shareChat(conversation);
+    const out = await shareChat(conversation, note, message.id);
     setBusy(false);
     if (out === 'sent') toast.success(t.sent);
     else toast.error(out === 'limited' ? t.limited : t.unreachable);
@@ -108,14 +128,14 @@ export function ShareChatButton({ conversation }: { conversation: Conversation |
       <button
         disabled={busy}
         onClick={() => setAsking(true)}
-        className="p-1.5 rounded-md transition-colors cursor-pointer"
-        style={{ color: 'var(--color-text-tertiary)', opacity: busy ? 0.5 : 1 }}
+        className="p-1 rounded opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity cursor-pointer"
+        style={{ color: 'var(--color-text-tertiary)' }}
         title={t.label}
         aria-label={t.label}
       >
-        <Share2 size={16} />
+        <ThumbsDown size={14} />
       </button>
-      {asking && <ShareChatDialog lang={lang} owner={owner} onConfirm={() => void send()} onCancel={() => setAsking(false)} />}
+      {asking && <ShareChatDialog lang={lang} owner={owner} onConfirm={(n) => void send(n)} onCancel={() => setAsking(false)} />}
     </>
   );
 }

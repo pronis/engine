@@ -41,7 +41,7 @@ describe('sharing one chat', () => {
   const msg = (role: 'user' | 'assistant', content: string, extra: object = {}) => ({ id: content + Math.random(), role, content, timestamp: 1, ...extra });
   const chat = (messages: any[], model = 'conv-model') => ({ id: 'c', title: 't', createdAt: 1, updatedAt: 1, model, messages }) as any;
 
-  it('posts exactly three keys, turns in order, typed text only, no think tags', async () => {
+  it('posts exactly four keys, turns in order, typed text only, no think tags', async () => {
     const { reviews, fetchMock } = await load({ guest: true });
     const out = await reviews.shareChat(
       chat([
@@ -58,9 +58,10 @@ describe('sharing one chat', () => {
     expect(init.method).toBe('POST');
     expect(Object.keys(init.headers)).toEqual(['Content-Type']);
     const body = JSON.parse(init.body);
-    expect(Object.keys(body).sort()).toEqual(['app_version', 'conversation', 'model']);
+    expect(Object.keys(body).sort()).toEqual(['app_version', 'conversation', 'model', 'note']);
     expect(body.model).toBe('conv-model');
     expect(body.app_version).toBe('1.0.11');
+    expect(body.note).toBe('');
     expect(body.conversation).toEqual([
       { role: 'user', content: 'first' },
       { role: 'assistant', content: 'answer one' },
@@ -108,14 +109,50 @@ describe('sharing one chat', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('the button shows only with a door and an assistant message', async () => {
+  it('sends the note and the index of the marked answer within the turns sent', async () => {
+    const { reviews, fetchMock } = await load({ guest: true });
+    const a1 = { ...msg('assistant', 'one'), id: 'a1' };
+    const a2 = { ...msg('assistant', 'two'), id: 'a2' };
+    const c = chat([msg('user', 'q1'), msg('assistant', ''), msg('user', 'later', { queued: true }), a1, msg('user', 'q2'), a2]);
+    expect(await reviews.shareChat(c, '  too long  ', 'a2')).toBe('sent');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      conversation: [
+        { role: 'user', content: 'q1' },
+        { role: 'assistant', content: 'one' },
+        { role: 'user', content: 'q2' },
+        { role: 'assistant', content: 'two' },
+      ],
+      model: 'conv-model',
+      app_version: '1.0.11',
+      note: 'too long',
+      flagged: 3,
+    });
+  });
+
+  it('an empty note is sent, and a marked answer that is not among the turns sends no flagged', async () => {
+    const { reviews, fetchMock } = await load({ guest: true });
+    const c = chat([msg('user', 'q'), { ...msg('assistant', ''), id: 'gone' }, msg('assistant', 'a')]);
+    await reviews.shareChat(c, '', 'gone');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).note).toBe('');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).not.toHaveProperty('flagged');
+  });
+
+  it('the flagged index follows the 400-turn cut', async () => {
+    const { reviews, fetchMock } = await load({ guest: true });
+    const many = Array.from({ length: 450 }, (_, i) => ({ ...msg(i % 2 ? 'assistant' : 'user', `m${i}`), id: `id${i}` }));
+    await reviews.shareChat(chat(many), '', 'id449');
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).flagged).toBe(399);
+  });
+
+  it('the report button shows only with a door, on a finished answer', async () => {
     const { reviews } = await load({ guest: true });
-    const full = chat([msg('user', 'q'), msg('assistant', 'a')]);
-    expect(reviews.shareChatShown(DOOR, full)).toBe(true);
-    expect(reviews.shareChatShown(null, full)).toBe(false);
-    expect(reviews.shareChatShown(DOOR, chat([msg('user', 'q')]))).toBe(false);
-    expect(reviews.shareChatShown(DOOR, chat([msg('user', 'q'), msg('assistant', '')]))).toBe(false);
-    expect(reviews.shareChatShown(DOOR, undefined)).toBe(false);
+    const a = msg('assistant', 'a') as any;
+    expect(reviews.reportShown(DOOR, a, false)).toBe(true);
+    expect(reviews.reportShown(null, a, false)).toBe(false);
+    expect(reviews.reportShown(DOOR, a, true)).toBe(false);
+    expect(reviews.reportShown(DOOR, msg('user', 'q') as any, false)).toBe(false);
+    expect(reviews.reportShown(DOOR, msg('assistant', 'a', { queued: true }) as any, false)).toBe(false);
+    expect(reviews.reportShown(DOOR, msg('assistant', '<think>x</think>') as any, false)).toBe(false);
   });
 
   it('InputArea no longer sends reviews', async () => {

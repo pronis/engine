@@ -4,7 +4,7 @@ import { remoteGuestMode } from './guest';
 import type { Lang } from './guestGuide';
 import { splitComposed } from './attachments';
 import { stripThinkTags } from './message-text';
-import type { Conversation } from '../types';
+import type { ChatMessage, Conversation } from '../types';
 
 /**
  * Anonymous feedback: in a guest build, the guest can send one whole chat to the owner's door,
@@ -14,6 +14,7 @@ import type { Conversation } from '../types';
 const TURN_MAX = 32000;
 const TURNS_MAX = 400;
 const SHORT_MAX = 200;
+export const NOTE_MAX = 2000;
 
 /** The build's door, or null when this is not a guest build (the feature is then absent). */
 export async function reviewDoor(): Promise<string | null> {
@@ -31,34 +32,45 @@ export async function reviewDoor(): Promise<string | null> {
   }
 }
 
-/** The turns the door takes: typed text and answers, never attached documents or think tags. */
-function turnsOf(conversation: Conversation): { role: 'user' | 'assistant'; content: string }[] {
+/** The turns the door takes: typed text and answers, never attached documents or think tags. `ids` holds each turn's message id. */
+function turnsOf(conversation: Conversation): { turns: { role: 'user' | 'assistant'; content: string }[]; ids: string[] } {
   const turns: { role: 'user' | 'assistant'; content: string }[] = [];
+  const ids: string[] = [];
   for (const m of conversation.messages) {
     if (m.queued) continue;
     const text = m.role === 'user' ? splitComposed(m.content).typed : stripThinkTags(m.content);
-    if (text) turns.push({ role: m.role, content: text.slice(0, TURN_MAX) });
+    if (!text) continue;
+    turns.push({ role: m.role, content: text.slice(0, TURN_MAX) });
+    ids.push(m.id);
   }
-  return turns.slice(-TURNS_MAX);
+  return { turns: turns.slice(-TURNS_MAX), ids: ids.slice(-TURNS_MAX) };
 }
 
-/** The share button shows in a guest build, on a chat that already has an answer. */
-export function shareChatShown(door: string | null, conversation: Conversation | undefined): boolean {
-  return !!door && !!conversation?.messages.some((m) => m.role === 'assistant' && !m.queued && !!stripThinkTags(m.content));
+/** The report button shows under a finished answer, in a guest build (a door). */
+export function reportShown(door: string | null, message: ChatMessage, isLive: boolean): boolean {
+  return !!door && !isLive && message.role === 'assistant' && !message.queued && !!stripThinkTags(message.content);
 }
 
-/** An explicit act, not a setting: sends the whole chat to the owner's door. */
-export async function shareChat(conversation: Conversation): Promise<'sent' | 'limited' | 'failed'> {
+/** An explicit act, not a setting: sends the whole chat, a note and the marked answer's index to the owner's door. */
+export async function shareChat(
+  conversation: Conversation,
+  note = '',
+  flaggedId?: string,
+): Promise<'sent' | 'limited' | 'failed'> {
   try {
     const door = await reviewDoor();
     if (!door) return 'failed';
+    const { turns, ids } = turnsOf(conversation);
+    const flagged = flaggedId === undefined ? -1 : ids.indexOf(flaggedId);
     const res = await fetch(`${door}/reviews`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        conversation: turnsOf(conversation),
+        conversation: turns,
         model: (conversation.model ?? '').slice(0, SHORT_MAX),
         app_version: (import.meta.env.VITE_APP_VERSION ?? '').slice(0, SHORT_MAX),
+        note: note.trim().slice(0, NOTE_MAX),
+        ...(flagged >= 0 ? { flagged } : {}),
       }),
     });
     if (res.status === 429) return 'limited';
@@ -84,6 +96,7 @@ export interface ReviewText {
   title: string;
   body: string;
   label: string;
+  noteLabel: string;
   send: string;
   cancel: string;
   sent: string;
@@ -92,10 +105,11 @@ export interface ReviewText {
 }
 
 const EN = {
-  title: 'Share this chat with {owner}?',
-  body: "This whole chat, every question you typed and every answer, is sent to {owner}'s laptop as feedback, with the model's name, the app version and the hour (not the minute). Attached documents are not sent, only what you typed and the answers. {owner} cannot see who sent it: nothing names you or your account, and everyone's feedback is mixed together. It is not used to train any AI, is never sent to a company or cloud service, and is deleted automatically 24 hours after it arrives. One honest limit: if the chat names you or someone you know, or you are the only person using the assistant that hour, {owner} could guess it was you.",
-  label: 'Share this chat',
-  send: 'Send this chat',
+  title: 'Report this answer to {owner}',
+  body: "This is a problem report. The whole chat, every question you typed and every answer, is sent to {owner}'s laptop so {owner} can follow what went wrong. It goes with your note, the model's name, the app version and the hour (not the minute). Attached documents are not sent, only what you typed and the answers. {owner} cannot see who sent it: nothing names you or your account, and everyone's feedback is mixed together. It is not used to train any AI, is never sent to a company or cloud service, and is deleted automatically 24 hours after it arrives. One honest limit: if the chat names you or someone you know, or you are the only person using the assistant that hour, {owner} could guess it was you.",
+  label: 'Report a problem with this answer',
+  noteLabel: 'What went wrong? (optional)',
+  send: 'Send report',
   cancel: 'Cancel',
   sent: 'Sent to {owner}.',
   limited: 'Too much sent this hour; try again later.',
@@ -104,10 +118,11 @@ const EN = {
 };
 
 const FR = {
-  title: 'Partager cette conversation avec {owner} ?',
-  body: "Toute cette conversation, chaque question que vous avez écrite et chaque réponse, est envoyée sur l'ordinateur de {owner} comme retour d'expérience, avec le nom du modèle, la version de l'application et l'heure (sans les minutes). Les documents joints ne sont pas envoyés, seulement ce que vous avez écrit et les réponses. {owner} ne peut pas voir qui l'a envoyée : rien ne vous nomme, ni vous ni votre compte, et les retours de tout le monde sont mélangés. Elle ne sert à entraîner aucune IA, n'est jamais envoyée à une entreprise ni à un service cloud, et est effacée automatiquement 24 heures après son arrivée. Une limite honnête : si la conversation vous nomme ou nomme quelqu'un que vous connaissez, ou si vous êtes seul à utiliser l'assistant pendant cette heure-là, {owner} pourrait deviner que c'était vous.",
-  label: 'Partager cette conversation',
-  send: 'Envoyer cette conversation',
+  title: 'Signaler cette réponse à {owner}',
+  body: "C'est un signalement de problème. Toute cette conversation, chaque question que vous avez écrite et chaque réponse, est envoyée sur l'ordinateur de {owner} pour que {owner} puisse suivre ce qui n'a pas marché. Elle part avec votre note, le nom du modèle, la version de l'application et l'heure (sans les minutes). Les documents joints ne sont pas envoyés, seulement ce que vous avez écrit et les réponses. {owner} ne peut pas voir qui l'a envoyée : rien ne vous nomme, ni vous ni votre compte, et les retours de tout le monde sont mélangés. Elle ne sert à entraîner aucune IA, n'est jamais envoyée à une entreprise ni à un service cloud, et est effacée automatiquement 24 heures après son arrivée. Une limite honnête : si la conversation vous nomme ou nomme quelqu'un que vous connaissez, ou si vous êtes seul à utiliser l'assistant pendant cette heure-là, {owner} pourrait deviner que c'était vous.",
+  label: 'Signaler un problème avec cette réponse',
+  noteLabel: "Qu'est-ce qui n'a pas marché ? (facultatif)",
+  send: 'Envoyer le signalement',
   cancel: 'Annuler',
   sent: 'Envoyé à {owner}.',
   limited: "Trop d'envois cette heure-ci ; réessayez plus tard.",
@@ -130,7 +145,8 @@ export function reviewText(lang: Lang, owner: string): ReviewText {
   return {
     title: fill(t.title),
     body: fill(t.body),
-    label: t.label,
+    label: fill(t.label),
+    noteLabel: t.noteLabel,
     send: t.send,
     cancel: t.cancel,
     sent: fill(t.sent),
