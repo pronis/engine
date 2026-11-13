@@ -23,6 +23,7 @@ from openjarvis.engine._stubs import (
     queue_listener,
     token_listener,
 )
+from openjarvis.security import talk_scope
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -195,6 +196,15 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     turn_id = request.headers.get(turn_stop.HEADER)
     if turn_id:
         turn_stop.begin(turn_id)
+    # A talk keys this conversation's taint and the owner's per-talk grant, so only
+    # the cockpit's own principals may name one; anyone else is an unnamed conversation.
+    security = getattr(config, "security", None)
+    writers = getattr(security, "memory_write_principals", None)
+    if writers and getattr(request.state, "principal", None) in writers:
+        talk_scope.begin(
+            request.headers.get(talk_scope.HEADER, ""),
+            request.headers.get(talk_scope.SECRET_HEADER) == "1",
+        )
 
     # Inject memory context into messages before dispatching
     memory_backend = getattr(request.app.state, "memory_backend", None)

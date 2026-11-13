@@ -169,6 +169,8 @@ class BaseTool(ABC):
 
     tool_id: str
     is_local: bool = True
+    #: Labels every successful result carries, on top of what is detected in its text.
+    output_taint: frozenset = frozenset()
 
     @property
     @abstractmethod
@@ -686,6 +688,10 @@ class ToolExecutor:
         # tools surfaced.
         if result.success:
             detected = auto_detect_taint(result.content)
+            # A tool whose output is secret whatever it says (an owner's note).
+            marked = getattr(tool, "output_taint", None)
+            if marked:
+                detected = detected.union(TaintSet.from_labels(*marked))
             if self.taint_tracking and not getattr(tool, "is_local", True):
                 # A remote tool's output is external content entering the
                 # lane: stamp it and scan it here, once, for every such tool.

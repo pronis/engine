@@ -299,6 +299,40 @@ class TestMemoryServiceWiring:
         assert owner.json() == {"stopped": True}
         assert turn.run(turn_stop.stopped) is True
 
+    def test_only_memory_writers_may_name_a_talk(self):
+        from openjarvis.security import talk_scope
+
+        seen: list[tuple[str, bool]] = []
+        engine = _make_engine(content="reply")
+        engine.generate.side_effect = lambda *a, **k: (
+            seen.append((talk_scope.current(), talk_scope.SECRET.get())),
+            {"content": "reply", "usage": {}},
+        )[1]
+        config = _test_config()
+        config.security.memory_write_principals = ["surface"]
+        app = create_app(
+            engine,
+            "test-model",
+            config=config,
+            tokens={"surface": "owner-secret", "evals": "test-secret"},
+        )
+        client = TestClient(app)
+
+        def chat(headers: dict) -> int:
+            return client.post(
+                "/v1/chat/completions",
+                headers={talk_scope.HEADER: "talk-a", talk_scope.SECRET_HEADER: "1",
+                         **headers},
+                json={"model": "test-model",
+                      "messages": [{"role": "user", "content": "q"}]},
+            ).status_code
+
+        assert chat({}) == 401
+        assert chat({"Authorization": "Bearer wrong"}) == 401
+        assert chat({"Authorization": "Bearer test-secret"}) == 200
+        assert chat({"Authorization": "Bearer owner-secret"}) == 200
+        assert seen == [("", False), ("talk-a", True)]
+
     def test_no_memory_service_is_noop(self):
         engine = _make_engine()
         app = create_app(
