@@ -88,4 +88,16 @@ await fetch(`${fake}/push-approval`);
 await sleep(3000);
 const posted = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
 console.log('notification "Approval waiting" posted', /Approval waiting/.test(posted), /shell_exec · coder/.test(posted));
+// BG_WAIT_S: stay in the background that long untouched (no DevTools call: Android may freeze the
+// process), then push a second approval. A link that survived posts a second notification.
+const bgWait = Number(process.env.BG_WAIT_S || 0);
+if (bgWait) {
+  const count = (t) => (t.match(/Approval waiting/g) || []).length;
+  await sleep(bgWait * 1000);
+  await fetch(`${fake}/push-approval`);
+  await sleep(5000);
+  const later = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
+  console.log(`after ${bgWait} s in the background:`, readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"pushed"')).pop());
+  console.log('second notification posted', count(later) > count(posted));
+}
 ws.close();
