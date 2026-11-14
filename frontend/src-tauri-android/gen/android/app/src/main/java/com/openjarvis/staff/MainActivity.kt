@@ -1,6 +1,8 @@
 package com.openjarvis.staff
 
+import android.Manifest
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
@@ -28,6 +30,35 @@ class MainActivity : TauriActivity() {
   override fun onWebViewCreate(webView: WebView) {
     webView.addJavascriptInterface(Gallery(), "HaiGallery")
     webView.addJavascriptInterface(Files(), "HaiFiles")
+    webView.addJavascriptInterface(KeepAlive(), "HaiKeepAlive")
+  }
+
+  override fun onStart() {
+    super.onStart()
+    KeepAliveService.inFront = true
+  }
+
+  override fun onStop() {
+    KeepAliveService.inFront = false
+    super.onStop()
+  }
+
+  // The owner build hands its Talk socket address to the background listener (src/lib/talkLive.ts).
+  // The service outlives this activity: it holds its own socket, not the page's.
+  inner class KeepAlive {
+    @JavascriptInterface
+    fun start(url: String) {
+      runOnUiThread {
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+          requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+        }
+        try {
+          KeepAliveService.start(this@MainActivity, url)
+        } catch (e: IllegalStateException) {
+          // Android refuses a foreground service started from the background; the page asks again on its next start.
+        }
+      }
+    }
   }
 
   // The page saves a picture into the phone's gallery (Pictures/HAI OS); a WebView ignores <a download>.

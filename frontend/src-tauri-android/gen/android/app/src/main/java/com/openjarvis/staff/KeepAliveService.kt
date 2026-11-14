@@ -1,0 +1,240 @@
+package com.openjarvis.staff
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import java.util.concurrent.TimeUnit
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import org.json.JSONException
+import org.json.JSONObject
+
+// The owner app's own link to the Talk thread while it is in the background. Chromium freezes a
+// hidden page's timers after about 5 minutes even under a foreground service (2026-11-14, hs36),
+// so the page cannot be the one listening: this service holds a second WebSocket to the door,
+// reads only the approvals from it, and posts "Approval waiting" once per id. The page keeps
+// everything else. Started by the page with its socket address (HaiKeepAlive.start, owner build
+// only). Android requires the ongoing notification; its channel is the quietest there is.
+class KeepAliveService : Service() {
+  private val main = Handler(Looper.getMainLooper())
+  // The ping finds a link that died without a close (the laptop slept); uvicorn answers it.
+  private val client = OkHttpClient.Builder().pingInterval(30, TimeUnit.SECONDS).build()
+  private var url: String? = null
+  private var socket: WebSocket? = null
+  private var retryMs = RETRY_MIN_MS
+  private val connect = Runnable { open() }
+  // Approval ids pending now, and every id already told about: one notification per id.
+  private val pending = mutableSetOf<String>()
+  private val told = mutableSetOf<String>()
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    val manager = getSystemService(NotificationManager::class.java)
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      manager.createNotificationChannel(
+        NotificationChannel(CHANNEL, "Connection to HAI OS", NotificationManager.IMPORTANCE_MIN).apply {
+          description = "Keeps the app connected so approvals reach you while it is in the background."
+          setShowBadge(false)
+        })
+      manager.createNotificationChannel(
+        NotificationChannel(APPROVALS, "Approvals", NotificationManager.IMPORTANCE_HIGH).apply {
+          description = "An agent waits for your answer."
+        })
+    }
+    val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
+      .setSmallIcon(applicationInfo.icon)
+      .setContentTitle("HAI OS connected")
+      .setContentText("Approvals reach you while the app is in the background.")
+      .setContentIntent(openApp())
+      .setOngoing(true)
+      .setPriority(NotificationCompat.PRIORITY_MIN)
+      .setCategory(NotificationCompat.CATEGORY_SERVICE)
+      .build()
+    ServiceCompat.startForeground(this, ID, notification,
+      if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0)
+    val next = intent?.getStringExtra(EXTRA_URL)
+    if (next != null && next != url) {
+      url = next
+      socket?.close(1000, null)
+      socket = null
+      retryMs = RETRY_MIN_MS
+      open()
+    } else if (socket == null) {
+      // The page asked again: after the door refused this phone, or mid-backoff.
+      main.removeCallbacks(connect)
+      open()
+    }
+    // Not sticky: a restart without the page has no address to connect to.
+    return START_NOT_STICKY
+  }
+
+  override fun onDestroy() {
+    main.removeCallbacksAndMessages(null)
+    socket?.close(1000, null)
+    socket = null
+    super.onDestroy()
+  }
+
+  private fun open() {
+    val target = url ?: return
+    val request = try { Request.Builder().url(target).build() } catch (e: IllegalArgumentException) { return }
+    socket = client.newWebSocket(request, Listener())
+  }
+
+  private fun retry() {
+    main.removeCallbacks(connect)
+    main.postDelayed(connect, retryMs)
+    retryMs = minOf(retryMs * 2, RETRY_MAX_MS)
+  }
+
+  // OkHttp calls back on its own threads; all state lives on the main thread.
+  private inner class Listener : WebSocketListener() {
+    override fun onOpen(webSocket: WebSocket, response: Response) {
+      main.post { if (socket === webSocket) retryMs = RETRY_MIN_MS }
+    }
+
+    override fun onMessage(webSocket: WebSocket, text: String) {
+      main.post { if (socket === webSocket) read(text) }
+    }
+
+    override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+      webSocket.close(1000, null)
+      main.post {
+        if (socket !== webSocket) return@post
+        socket = null
+        // 1008: the door refused this phone; retrying changes nothing until the page asks again.
+        if (code != 1008) retry()
+      }
+    }
+
+    override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+      main.post {
+        if (socket !== webSocket) return@post
+        socket = null
+        retry()
+      }
+    }
+  }
+
+  // The approvals in one frame, read as src/lib/talk.ts `reduce` reads them.
+  private fun read(text: String) {
+    val ev = try { JSONObject(text) } catch (e: JSONException) { return }
+    when (ev.optString("type")) {
+      "STATE_SNAPSHOT" -> {
+        val activity = ev.optJSONObject("snapshot")?.optJSONObject("activity")
+        val now = mutableMapOf<String, JSONObject>()
+        activity?.keys()?.forEach { key ->
+          val row = activity.optJSONObject(key)
+          if (row != null && str(row, "activityType") == "approval" && str(row, "status") == "pending") now[bare(key)] = row
+        }
+        for (id in pending - now.keys) resolved(id)
+        for ((id, row) in now) waiting(id, row)
+      }
+      "ACTIVITY_SNAPSHOT" -> if (str(ev, "activityType") == "approval") {
+        val content = ev.optJSONObject("content")
+        val id = bare(str(ev, "messageId"))
+        if (content != null && str(content, "status") == "pending") waiting(id, content) else resolved(id)
+      }
+      "ACTIVITY_DELTA" -> if (str(ev, "activityType") == "approval") {
+        val patch = ev.optJSONArray("patch")
+        var status: String? = null
+        for (i in 0 until (patch?.length() ?: 0)) {
+          val op = patch!!.optJSONObject(i)
+          if (op != null && str(op, "path") == "/status") status = str(op, "value")
+        }
+        val id = bare(str(ev, "messageId"))
+        if (status == "pending") waiting(id, null) else if (status != null) resolved(id)
+      }
+      "CUSTOM" -> {
+        val value = ev.optJSONObject("value") ?: JSONObject()
+        val id = bare(str(value, "approval_id") ?: str(value, "id") ?: str(value, "action_id"))
+        when (str(ev, "name")) {
+          "approval.requested" -> waiting(id, value)
+          "approval.resolved" -> resolved(id)
+        }
+      }
+    }
+  }
+
+  private fun waiting(id: String, row: JSONObject?) {
+    if (id.isEmpty()) return
+    pending.add(id)
+    if (told.add(id)) tell(id, row ?: JSONObject())
+  }
+
+  private fun resolved(id: String) {
+    pending.remove(id)
+    // Answered elsewhere (the cockpit, the open app): the notification has nothing left to ask.
+    NotificationManagerCompat.from(this).cancel(id, APPROVAL_ID)
+  }
+
+  // Tool and agent only, never the arguments, as talk.ts `untold` words it.
+  private fun tell(id: String, row: JSONObject) {
+    // The open app shows the card itself.
+    if (inFront) return
+    val payload = row.optJSONObject("payload")
+    val what = str(payload, "tool") ?: str(row, "tool") ?: str(payload, "action") ?: str(row, "action")
+      ?: str(row, "capability") ?: str(row, "summary") ?: str(row, "description") ?: "action"
+    val who = str(payload, "agent") ?: str(row, "agent_name") ?: str(row, "agent") ?: str(row, "agent_id")
+    val notification = NotificationCompat.Builder(this, APPROVALS)
+      .setSmallIcon(applicationInfo.icon)
+      .setContentTitle("Approval waiting")
+      .setContentText(if (who != null) "$what · $who" else what)
+      .setContentIntent(openApp())
+      .setAutoCancel(true)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .build()
+    try {
+      NotificationManagerCompat.from(this).notify(id, APPROVAL_ID, notification)
+    } catch (e: SecurityException) {
+      // notifications not allowed; the card still waits in the app
+    }
+  }
+
+  private fun openApp(): PendingIntent = PendingIntent.getActivity(
+    this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE)
+
+  companion object {
+    private const val CHANNEL = "hai-connected"
+    private const val APPROVALS = "hai-approvals"
+    private const val ID = 4207
+    private const val APPROVAL_ID = 4208
+    private const val EXTRA_URL = "url"
+    private const val RETRY_MIN_MS = 1_000L
+    private const val RETRY_MAX_MS = 60_000L
+
+    // Set by MainActivity's onStart/onStop. Not ProcessLifecycleOwner: it reports the stop 700 ms
+    // late, and an approval in that window was counted as seen in front and never told.
+    @Volatile var inFront = false
+
+    private fun bare(id: String?) = (id ?: "").removePrefix("approval-")
+
+    // A field as JS truthiness reads it: absent, null and "" are all missing.
+    private fun str(o: JSONObject?, key: String): String? =
+      o?.opt(key)?.takeIf { it != JSONObject.NULL }?.toString()?.takeIf { it.isNotEmpty() }
+
+    fun start(context: Context, url: String) {
+      val intent = Intent(context, KeepAliveService::class.java).putExtra(EXTRA_URL, url)
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+      else context.startService(intent)
+    }
+  }
+}
