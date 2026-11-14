@@ -1055,7 +1055,7 @@ export function SettingsPage() {
             </SettingRow>
             {settings.wakeEnabled && (
               <>
-                <SettingRow label="Stop after quiet" description="Seconds of quiet that end a recording the phrase started">
+                <SettingRow label="Stop after quiet" description="Seconds of quiet that end a recording the phrase started and send what you said">
                   <select
                     value={settings.wakeQuietS}
                     aria-label="Stop after N s of quiet"

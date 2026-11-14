@@ -206,14 +206,27 @@ export function InputArea() {
   speechStateRef.current = speechState;
   const micDisabledRef = useRef(true);
   micDisabledRef.current = !speechEnabled || !speechAvailable || streamState.isStreaming;
+  // Set when quiet ended a recording the wake started: its transcript is sent once it is in the draft.
+  const sendAfterWake = useRef(false);
   const wakeMic = useMemo(() => wakeRecorder({
     canStart: () => speechStateRef.current === 'idle' && !micDisabledRef.current,
     start: () => { void startRecording(); },
-    stop: () => { void stopAndAccept(); },
-  }), [startRecording, stopAndAccept]);
+    stop: () => {
+      void (async () => {
+        try {
+          const text = await stopRecording();
+          acceptTranscript(text);
+          sendAfterWake.current = !!text.trim();
+        } catch {
+          // Error is captured in useSpeech and shown by TranscriptPreview
+        }
+      })();
+    },
+  }), [startRecording, stopRecording, acceptTranscript]);
   const wake = useWake({ enabled: wakeEnabled, quietS: wakeQuietS, onWake: wakeMic.onWake, onQuiet: wakeMic.onQuiet });
   useEffect(() => {
-    if (wake.status.state === 'error') toast.error(wake.status.detail);
+    // One toast per error, however often the chat page remounts while it lasts.
+    if (wake.status.state === 'error') toast.error(wake.status.detail, { id: 'wake-error' });
   }, [wake.status]);
 
   const handleMicClick = useCallback(async () => {
@@ -800,6 +813,13 @@ export function InputArea() {
     const content = useAppStore.getState().takeResend();
     if (content !== null) void sendMessage(content);
   }, [resend, streamState.isStreaming, sendMessage]);
+
+  // "hey jarvis", the request, then quiet: sent with no press, as the cockpit's Talk does.
+  useEffect(() => {
+    if (!sendAfterWake.current || !input) return;
+    sendAfterWake.current = false;
+    void sendMessage();
+  }, [input, sendMessage]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // no hardware keyboard on the phone: Enter is a newline there, the send button sends
