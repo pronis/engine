@@ -889,6 +889,9 @@ export function SettingsPage() {
             <MemoryStatusRow starting={engineStarting} status={memoryStatus} onRetry={() => { void refreshMemoryStatus(); }} />
             <SettingRow label="Use memory context" description="Automatically inject relevant memories into conversations">
               <button
+                role="switch"
+                aria-checked={memoryEnabled}
+                aria-label="Use memory context"
                 onClick={() => {
                   const next = !memoryEnabled;
                   setMemoryEnabled(next);
@@ -1023,6 +1026,9 @@ export function SettingsPage() {
           <Section title="Speech">
             <SettingRow label="Speech-to-Text" description="Enable microphone input for voice dictation">
               <button
+                role="switch"
+                aria-checked={settings.speechEnabled}
+                aria-label="Speech-to-Text"
                 onClick={() => { updateSettings({ speechEnabled: !settings.speechEnabled }); showSaved(); }}
                 className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
                 style={{
@@ -1075,6 +1081,9 @@ export function SettingsPage() {
               <>
               <SettingRow label="Text-to-Speech" description="Show a read-aloud button on assistant replies">
                 <button
+                  role="switch"
+                  aria-checked={settings.voiceOutputEnabled}
+                  aria-label="Text-to-Speech"
                   onClick={() => { updateSettings({ voiceOutputEnabled: !settings.voiceOutputEnabled }); showSaved(); }}
                   className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
                   style={{
@@ -1092,6 +1101,9 @@ export function SettingsPage() {
               </SettingRow>
               <SettingRow label="Speak replies automatically" description="Read every assistant reply aloud as soon as it finishes">
                 <button
+                  role="switch"
+                  aria-checked={settings.voiceAutoplay}
+                  aria-label="Speak replies automatically"
                   onClick={() => { updateSettings({ voiceAutoplay: !settings.voiceAutoplay }); showSaved(); }}
                   disabled={!settings.voiceOutputEnabled}
                   className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"

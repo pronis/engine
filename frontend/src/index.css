@@ -756,4 +756,7 @@
 }
 /* Phone build (main.tsx adds the class): scale rem text and spacing, and keep tap targets thumb-sized. */
 html.phone { font-size: 18px; }
-html.phone button { min-height: 44px; min-width: 44px; }
+/* A switch and the toast's close cross keep their drawn size: grown to 44 px a switch turned into a thick pill and the cross a disc over the toast's own icon. */
+html.phone button:not([role="switch"]):not([data-close-button]) { min-height: 44px; min-width: 44px; }
+/* The close cross sits on the toast's far corner, away from the error icon's circled cross. */
+html [data-sonner-toaster][dir] { --toast-close-button-start: unset; --toast-close-button-end: 0; --toast-close-button-transform: translate(35%, -35%); }
