@@ -38,9 +38,15 @@ def _create_backend(
             )
         elif key == "openai":
             api_key = os.environ.get("OPENAI_API_KEY", "")
-            if not api_key and not config.speech.api_base:
-                return None
-            return backend_cls(api_key=api_key, base_url=config.speech.api_base)
+            base_url = config.speech.api_base
+            if not api_key and not base_url:
+                # A HAI OS engine has no door: its proxy serves the same route
+                # behind the bearer the engine already holds, as image_generate does.
+                api_key = os.environ.get("LLAMACPP_API_KEY", "")
+                if not api_key:
+                    return None
+                base_url = f"{config.engine.llamacpp.host.rstrip('/')}/v1"
+            return backend_cls(api_key=api_key, base_url=base_url)
         elif key == "deepgram":
             api_key = os.environ.get("DEEPGRAM_API_KEY", "")
             if not api_key:
