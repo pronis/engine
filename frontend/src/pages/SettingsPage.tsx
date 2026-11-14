@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { startingText, useSource } from '../lib/sources';
 import { useAppStore, type ThemeMode } from '../lib/store';
+import { QUIET_CHOICES, useWakeStatus, wakeLine } from '../hooks/useWake';
 import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
 import { checkAndroidUpdate, doorOf, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
 import {
@@ -459,6 +460,7 @@ export function SettingsPage() {
   const settings = useAppStore((s) => s.settings);
   const updateSettings = useAppStore((s) => s.updateSettings);
   const guestMode = useGuestMode();
+  const wakeStatus = useWakeStatus();
   // The phone's engine is the door's: its source, models, keys, services and layout are the
   // owner's, and the door refuses a guest's writes to them, so those sections stay off the phone.
   const phone = phoneBuild();
@@ -1036,6 +1038,39 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
+            <SettingRow label="Say 'hey jarvis' to start the microphone" description="Leave a short beat after the phrase. The phrase is spotted on this device; nothing is sent until recording starts.">
+              <button
+                role="switch"
+                aria-checked={settings.wakeEnabled}
+                aria-label="Say 'hey jarvis' to start the microphone"
+                onClick={() => { updateSettings({ wakeEnabled: !settings.wakeEnabled }); showSaved(); }}
+                className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
+                style={{ background: settings.wakeEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}
+              >
+                <span
+                  className="absolute top-0.5 left-0.5 w-5 h-5 rounded-full transition-transform bg-white"
+                  style={{ transform: settings.wakeEnabled ? 'translateX(20px)' : 'translateX(0)', boxShadow: '0 1px 3px rgba(0,0,0,0.2)' }}
+                />
+              </button>
+            </SettingRow>
+            {settings.wakeEnabled && (
+              <>
+                <SettingRow label="Stop after quiet" description="Seconds of quiet that end a recording the phrase started and send what you said">
+                  <select
+                    value={settings.wakeQuietS}
+                    aria-label="Stop after N s of quiet"
+                    onChange={(e) => { updateSettings({ wakeQuietS: Number(e.target.value) }); showSaved(); }}
+                    className="text-xs rounded-md px-2 py-1"
+                    style={{ background: 'var(--color-bg-secondary)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+                  >
+                    {QUIET_CHOICES.map((n) => <option key={n} value={n}>Stop after {n} s of quiet</option>)}
+                  </select>
+                </SettingRow>
+                <div className="text-xs px-1" style={{ color: wakeStatus.state === 'error' ? 'var(--color-error)' : 'var(--color-text-tertiary)' }}>
+                  {wakeLine(wakeStatus)}
+                </div>
+              </>
+            )}
             {speechControlsShown(guestMode, ttsBackend === null ? null : ttsBackend.available) && (
               <>
               <SettingRow label="Text-to-Speech" description="Show a read-aloud button on assistant replies">
