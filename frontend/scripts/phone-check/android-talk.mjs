@@ -55,6 +55,10 @@ console.log('path', await ev(`location.pathname`));
 const thread = `document.querySelector('[data-talk-thread]')`;
 for (let i = 0; i < 40 && !(await ev(`${thread}?.children.length >= 2`)); i++) await sleep(500);
 console.log('socket urls', await ev(`JSON.stringify(window.__talkUrls)`));
+// The shell's background listener (KeepAliveService) was handed the baked-in door address, which a
+// Java bridge object cannot be wrapped to change; hand it the fake's, which replaces it.
+console.log('background listener bridge', await ev(`typeof window.HaiKeepAlive?.start`));
+await ev(`window.HaiKeepAlive.start('ws://127.0.0.1:${fakePort}/talk')`);
 console.log('status', await ev(`document.querySelector('[data-talk-status]')?.textContent`));
 console.log('messages at start', await ev(`${thread}?.children.length`));
 await shot('android-talk-approval');
@@ -79,7 +83,7 @@ await ev(`document.querySelector('button[aria-label="Talks"]').click()`);
 await sleep(500);
 console.log('drawer talks', await ev(`document.querySelectorAll('[data-talk-drawer] button').length`));
 await shot('android-talk-drawer');
-// In the background, a new approval: one system notification while the process still runs.
+// In the background, a new approval: one system notification, posted by the background listener.
 const { execFileSync } = await import('node:child_process');
 execFileSync('adb', ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
 for (let i = 0; i < 40 && (await ev(`document.visibilityState`)) !== 'hidden'; i++) await sleep(250);

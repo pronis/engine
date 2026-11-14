@@ -24,18 +24,23 @@ const listeners = new Set<() => void>();
 // Approval ids already told about: one notification per id for the life of the app.
 const told = new Set<string>();
 
+// The Android shell's background listener (MainActivity.KeepAlive); absent elsewhere. Where it
+// exists it tells approvals itself, so the page stays quiet and nothing rings twice.
+const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: string): void } }).HaiKeepAlive;
+
 function set(next: TalkLive): void {
   const before = live.talk.pending;
   live = next;
   if (next.talk.pending !== before) {
-    for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
+    if (!keepAlive()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
     // The bell and the dock read the approvals source; it re-reads from here at once.
     void registry.refresh('approvals');
   }
   for (const l of listeners) l();
 }
 
-/** Open the socket once; later calls do nothing. */
+/** Open the socket once; later calls do nothing. On Android it also hands the address to the
+ * shell's background listener, which notifies approvals once the system has frozen this page. */
 export function startTalk(): void {
   if (link) return;
   let url: string;
@@ -44,6 +49,11 @@ export function startTalk(): void {
   } catch {
     set({ ...live, status: 'refused', reason: 'No door address in this build' });
     return;
+  }
+  try {
+    keepAlive()?.start(url);
+  } catch {
+    // a bridge error never stops the page's own socket
   }
   link = connectTalk(
     url,
