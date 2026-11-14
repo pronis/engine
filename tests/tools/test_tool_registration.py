@@ -96,6 +96,9 @@ def _reload_tool_modules() -> None:
     individual submodules so their class-level ``@ToolRegistry.register``
     decorators execute again.
     """
+    # Run alone, nothing has imported the package yet, so there is nothing to reload.
+    import openjarvis.tools  # noqa: F401
+
     for mod_name in list(sys.modules):
         if (
             mod_name.startswith("openjarvis.tools.")
