@@ -2,6 +2,7 @@ import './lib/url-token';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter } from 'react-router';
+import { registerSW } from 'virtual:pwa-register';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import App from './App';
 import { phoneBuild } from './lib/guest';
@@ -25,6 +26,10 @@ function applyTheme() {
 }
 
 applyTheme();
+// The service worker serves the previous build's files first; in autoUpdate mode
+// this reloads the page once the new worker takes over, so a rebuild shows without
+// a manual refresh. A no-op where the plugin is disabled (Tauri).
+registerSW({ immediate: true });
 // The phone build scales rem-based text and spacing and widens tap targets (index.css, `.phone`).
 if (phoneBuild()) document.documentElement.classList.add('phone');
 
