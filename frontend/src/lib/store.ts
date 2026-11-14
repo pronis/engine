@@ -132,6 +132,9 @@ interface Settings {
   // Pasted text past this many tokens gets a hint that it is read in sections.
   pasteLimitTokens: number;
   speechEnabled: boolean;
+  // "hey jarvis" presses the mic button; per device, off until chosen.
+  wakeEnabled: boolean;
+  wakeQuietS: number;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
   // Set once the mic-on default has been applied to a saved settings blob.
@@ -153,6 +156,8 @@ function loadSettings(): Settings {
     pasteLimitTokens: 6000,
     speechEnabled: true,
     speechDefaultOn: true,
+    wakeEnabled: false,
+    wakeQuietS: 4,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     showAdvancedPages: ownerGuestView(import.meta.env),

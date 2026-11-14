@@ -1,5 +1,5 @@
 import { getGuestMode, phoneBuild, sourceNoticesReady } from '../../lib/guest';
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
@@ -37,6 +37,7 @@ import { MicButton } from './MicButton';
 import { TranscriptPreview } from './TranscriptPreview';
 import { AttachmentChip, AttachStatus, PasteHint } from './AttachmentBar';
 import { useSpeech } from '../../hooks/useSpeech';
+import { useWake, wakeRecorder } from '../../hooks/useWake';
 import type {
   A2uiNode,
   ChatMessage,
@@ -189,18 +190,54 @@ export function InputArea() {
     : streamState.isStreaming ? 'streaming'
     : undefined;
 
+  // The one stop path: a press and a wake's quiet both end here, so the transcript is accepted alike.
+  const stopAndAccept = useCallback(async () => {
+    try {
+      // The transcript lands in the draft as editable text; sending stays the user's click.
+      acceptTranscript(await stopRecording());
+    } catch {
+      // Error is captured in useSpeech and shown by TranscriptPreview
+    }
+  }, [stopRecording, acceptTranscript]);
+
+  const wakeEnabled = useAppStore((s) => s.settings.wakeEnabled);
+  const wakeQuietS = useAppStore((s) => s.settings.wakeQuietS);
+  const speechStateRef = useRef(speechState);
+  speechStateRef.current = speechState;
+  const micDisabledRef = useRef(true);
+  micDisabledRef.current = !speechEnabled || !speechAvailable || streamState.isStreaming;
+  // Set when quiet ended a recording the wake started: its transcript is sent once it is in the draft.
+  const sendAfterWake = useRef(false);
+  const wakeMic = useMemo(() => wakeRecorder({
+    canStart: () => speechStateRef.current === 'idle' && !micDisabledRef.current,
+    start: () => { void startRecording(); },
+    stop: () => {
+      void (async () => {
+        try {
+          const text = await stopRecording();
+          acceptTranscript(text);
+          sendAfterWake.current = !!text.trim();
+        } catch {
+          // Error is captured in useSpeech and shown by TranscriptPreview
+        }
+      })();
+    },
+  }), [startRecording, stopRecording, acceptTranscript]);
+  const wake = useWake({ enabled: wakeEnabled, quietS: wakeQuietS, onWake: wakeMic.onWake, onQuiet: wakeMic.onQuiet });
+  useEffect(() => {
+    // One toast per error, however often the chat page remounts while it lasts.
+    if (wake.status.state === 'error') toast.error(wake.status.detail, { id: 'wake-error' });
+  }, [wake.status]);
+
   const handleMicClick = useCallback(async () => {
     if (speechState === 'recording') {
-      try {
-        // The transcript lands in the draft as editable text; sending stays the user's click.
-        acceptTranscript(await stopRecording());
-      } catch {
-        // Error is captured in useSpeech and shown by TranscriptPreview
-      }
+      wakeMic.ended();
+      wake.release();
+      await stopAndAccept();
     } else {
       await startRecording();
     }
-  }, [speechState, startRecording, stopRecording, acceptTranscript]);
+  }, [speechState, startRecording, stopAndAccept, wakeMic, wake]);
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -776,6 +813,13 @@ export function InputArea() {
     const content = useAppStore.getState().takeResend();
     if (content !== null) void sendMessage(content);
   }, [resend, streamState.isStreaming, sendMessage]);
+
+  // "hey jarvis", the request, then quiet: sent with no press, as the cockpit's Talk does.
+  useEffect(() => {
+    if (!sendAfterWake.current || !input) return;
+    sendAfterWake.current = false;
+    void sendMessage();
+  }, [input, sendMessage]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // no hardware keyboard on the phone: Enter is a newline there, the send button sends
