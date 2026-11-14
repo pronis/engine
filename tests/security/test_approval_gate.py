@@ -549,3 +549,27 @@ class TestAgentExecutorLane:
             return True
 
         assert tick(_on(), preset=preset)["confirm_callback"] is preset
+
+
+def test_one_store_serves_two_threads_without_a_broken_commit(tmp_path) -> None:
+    """The gate's thread queues while the answering thread decides: unlocked, the
+    shared connection raised "cannot commit - no transaction is active" and the
+    card was lost, so the call was denied."""
+    store = ApprovalStore(str(tmp_path / "approvals.db"))
+    errors: list[BaseException] = []
+
+    def churn() -> None:
+        try:
+            for _ in range(300):
+                action = store.queue_action("t", "d", {}, "k", "t")
+                store.update_status(action.id, STATUS_APPROVED)
+        except BaseException as exc:  # noqa: BLE001 - the test reports any
+            errors.append(exc)
+
+    threads = [threading.Thread(target=churn) for _ in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert len(store.list_approved()) == 1200

@@ -11,8 +11,10 @@ e.g. ``"email_delete:domain:noreply.github.com"``
 
 from __future__ import annotations
 
+import functools
 import json
 import sqlite3
+import threading
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -145,6 +147,19 @@ class PermissionRule:
         )
 
 
+def _locked(method):
+    """Serialize a store method: one connection serves the gate's thread and the
+    answering thread, and an unlocked commit ends the other thread's open
+    transaction ("cannot commit - no transaction is active")."""
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+
+    return wrapper
+
+
 class ApprovalStore:
     """SQLite store for proactive agent action approvals and permission memory."""
 
@@ -153,6 +168,7 @@ class ApprovalStore:
         if not db_path:
             db_path = str(get_config_dir() / "approvals.db")
         self._db_path = db_path
+        self._lock = threading.RLock()
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode=WAL")
@@ -203,6 +219,7 @@ class ApprovalStore:
 
     # -- Pending actions -------------------------------------------------------
 
+    @_locked
     def queue_action(
         self,
         action_type: str,
@@ -264,6 +281,7 @@ class ApprovalStore:
         )
         return action
 
+    @_locked
     def get_action(self, action_id: str) -> Optional[PendingAction]:
         row = self._conn.execute(
             "SELECT id, action_type, description, payload, permission_key, "
@@ -273,6 +291,7 @@ class ApprovalStore:
         ).fetchone()
         return PendingAction.from_row(row) if row else None
 
+    @_locked
     def annotate(self, action_id: str, **fields: Any) -> None:
         """Merge *fields* into one action's payload — the owner's message on a
         denial, which the agent polling the row reads back with the status."""
@@ -285,6 +304,7 @@ class ApprovalStore:
         )
         self._conn.commit()
 
+    @_locked
     def list_pending(self) -> List[PendingAction]:
         """Return all non-expired pending actions."""
         now = datetime.now(timezone.utc).isoformat()
@@ -297,6 +317,7 @@ class ApprovalStore:
         ).fetchall()
         return [PendingAction.from_row(r) for r in rows]
 
+    @_locked
     def list_approved(self) -> List[PendingAction]:
         """Return approved-but-not-yet-executed actions."""
         rows = self._conn.execute(
@@ -307,6 +328,7 @@ class ApprovalStore:
         ).fetchall()
         return [PendingAction.from_row(r) for r in rows]
 
+    @_locked
     def update_status(
         self,
         action_id: str,
@@ -332,6 +354,7 @@ class ApprovalStore:
             {"id": action_id, "status": status, "decision_at": now},
         )
 
+    @_locked
     def expire_stale(self) -> int:
         """Mark past-TTL pending actions as expired. Returns count."""
         now = datetime.now(timezone.utc).isoformat()
@@ -345,6 +368,7 @@ class ApprovalStore:
 
     # -- Outcomes ----------------------------------------------------------------
 
+    @_locked
     def record_outcome(
         self, action_id: str, *, tool: str, success: bool, summary: str = ""
     ) -> bool:
@@ -363,6 +387,7 @@ class ApprovalStore:
         self._conn.commit()
         return bool(cur.rowcount)
 
+    @_locked
     def get_outcome(self, action_id: str) -> Optional[Dict[str, Any]]:
         row = self._conn.execute(
             "SELECT action_id, tool, success, summary, recorded_at "
@@ -381,6 +406,7 @@ class ApprovalStore:
 
     # -- Permission memory -----------------------------------------------------
 
+    @_locked
     def get_permission(self, permission_key: str) -> Optional[PermissionRule]:
         row = self._conn.execute(
             "SELECT permission_key, decision, times_approved, times_denied, "
@@ -389,6 +415,7 @@ class ApprovalStore:
         ).fetchone()
         return PermissionRule.from_row(row) if row else None
 
+    @_locked
     def set_permission(
         self,
         permission_key: str,
@@ -433,6 +460,7 @@ class ApprovalStore:
             )
         self._conn.commit()
 
+    @_locked
     def clear_permission(self, permission_key: str) -> None:
         self._conn.execute(
             "DELETE FROM permission_memory WHERE permission_key = ?",
@@ -440,6 +468,7 @@ class ApprovalStore:
         )
         self._conn.commit()
 
+    @_locked
     def list_permissions(self) -> List[PermissionRule]:
         rows = self._conn.execute(
             "SELECT permission_key, decision, times_approved, times_denied, "
@@ -447,6 +476,7 @@ class ApprovalStore:
         ).fetchall()
         return [PermissionRule.from_row(r) for r in rows]
 
+    @_locked
     def get_seen_ids(self) -> set:
         """Return all doc_ids and message_ids previously queued (any status).
 
