@@ -14,6 +14,7 @@ T = "session-fake"
 seq = 0
 SOCKETS = set()
 PUSHED = []
+RUN = int(time.time())
 LIVE = [{"id": "m1", "role": "user", "content": "What is on my plate today?"},
         {"id": "m2", "role": "assistant", "content": "Two meetings and the **Talk** page review."}]
 TURN = []  # the reply streaming, if any
@@ -35,7 +36,10 @@ def http(connection, request):
     if request.path == "/talk":
         return None
     if request.path == "/push-approval":
-        PUSHED.append(f"p{len(PUSHED) + 1}")
+        PUSHED.append(f"p{len(PUSHED) + 1}-{RUN}")  # unique per run: the app notifies an id once
+        # How many sockets are still open says whether a backgrounded app kept its link.
+        with open(LOG, "a") as log:
+            log.write(json.dumps({"pushed": PUSHED[-1], "sockets": len(SOCKETS)}) + "\n")
         for ws in SOCKETS:
             asyncio.ensure_future(ws.send(ev("ACTIVITY_SNAPSHOT", messageId=f"approval-{PUSHED[-1]}", activityType="approval",
                 content={"status": "pending", "approval_id": PUSHED[-1], "payload": {"tool": "shell_exec", "agent": "coder"}})))
@@ -45,6 +49,12 @@ def http(connection, request):
 
 async def handler(ws):
     SOCKETS.add(ws)
+    try:
+        await talk(ws)
+    finally:
+        SOCKETS.discard(ws)
+
+async def talk(ws):
     await ws.send(ev("STATE_SNAPSHOT", snapshot={"avatar": {"mode": "idle"}, "impaired": {}, "activity": {
         "approval-a1": {"activityType": "approval", "status": "pending", "approval_id": "a1",
                         "payload": {"tool": "code", "agent": "surface",

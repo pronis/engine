@@ -284,6 +284,11 @@ export interface TalkLink {
 }
 
 const RETRY_MAX = 10000;
+// A link that died without a close (the laptop slept or rebooted) stays open and silent on the
+// phone, and the browser hides the server's pings. Quiet for PROBE_MS: ask for the talk list,
+// which the cockpit always answers; still quiet at SILENT_MS: give the socket up and reconnect.
+const PROBE_MS = 60_000;
+const SILENT_MS = 120_000;
 
 /** The socket with a backoff reconnect. 1008 (the door refused this phone) and 1011 (the door
  * could not reach the cockpit) stop it: retrying changes nothing, and the reason is worth reading. */
@@ -302,11 +307,33 @@ export function connectTalk(
     const ws = new WebSocket(url);
     socket = ws;
     let spoke = false;
+    let heard = Date.now();
+    const lost = (reason: string) => {
+      clearInterval(watch);
+      onStatus('offline', reason);
+      timer = setTimeout(connect, backoff);
+      backoff = Math.min(backoff * 2, RETRY_MAX);
+    };
+    // Checked every half probe: hidden pages run timers late, so the times are read, not counted.
+    const watch = setInterval(() => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const quiet = Date.now() - heard;
+      if (quiet >= SILENT_MS) {
+        ws.onclose = null;
+        ws.onmessage = null;
+        ws.close();
+        lost('No answer from the door');
+      } else if (quiet >= PROBE_MS) {
+        ws.send(JSON.stringify({ type: 'talk.list' }));
+      }
+    }, PROBE_MS / 2);
     ws.onopen = () => {
       backoff = 500;
+      heard = Date.now();
       onStatus('live', '');
     };
     ws.onmessage = (m) => {
+      heard = Date.now();
       let frame: Frame;
       try { frame = JSON.parse(String(m.data)); } catch { return; }
       // Nothing goes out before the server speaks; the list is the first thing the page asks for.
@@ -317,14 +344,13 @@ export function connectTalk(
       onFrame(frame);
     };
     ws.onclose = (e) => {
+      clearInterval(watch);
       if (stopped) return;
       if (e.code === 1008 || e.code === 1011) {
         onStatus('refused', e.reason || (e.code === 1008 ? 'The door refused this phone' : 'The door could not reach the cockpit'));
         return;
       }
-      onStatus('offline', e.reason || '');
-      timer = setTimeout(connect, backoff);
-      backoff = Math.min(backoff * 2, RETRY_MAX);
+      lost(e.reason || '');
     };
     ws.onerror = () => ws.close();
   };
