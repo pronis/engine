@@ -112,13 +112,13 @@ def test_a_model_that_answers_in_words_still_gets_the_picture_made():
     assert result.content == "Here it is."
 
 
-def test_an_unknown_tool_name_changes_nothing():
+def test_a_named_tool_that_is_missing_ends_the_turn_without_the_model():
     engine = MagicMock(engine_id="mock")
-    engine.generate.side_effect = [_reply("Hello.")]
     result, draw = _run(engine, "shell_exec")
 
-    (first,) = engine.generate.call_args_list
-    assert sorted(_offered(first)) == ["image_generate", "think"]
-    assert "tool_choice" not in first.kwargs
+    engine.generate.assert_not_called()
     assert draw.prompts == []
-    assert result.content == "Hello."
+    assert result.content == (
+        "The shell_exec tool is not available on this computer,"
+        " so this message was not sent to the model."
+    )
