@@ -1,5 +1,5 @@
 import { getGuestMode, phoneBuild, sourceNoticesReady } from '../../lib/guest';
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
@@ -37,6 +37,7 @@ import { MicButton } from './MicButton';
 import { TranscriptPreview } from './TranscriptPreview';
 import { AttachmentChip, AttachStatus, PasteHint } from './AttachmentBar';
 import { useSpeech } from '../../hooks/useSpeech';
+import { useWake, wakeRecorder } from '../../hooks/useWake';
 import type {
   A2uiNode,
   ChatMessage,
@@ -189,18 +190,41 @@ export function InputArea() {
     : streamState.isStreaming ? 'streaming'
     : undefined;
 
+  // The one stop path: a press and a wake's quiet both end here, so the transcript is accepted alike.
+  const stopAndAccept = useCallback(async () => {
+    try {
+      // The transcript lands in the draft as editable text; sending stays the user's click.
+      acceptTranscript(await stopRecording());
+    } catch {
+      // Error is captured in useSpeech and shown by TranscriptPreview
+    }
+  }, [stopRecording, acceptTranscript]);
+
+  const wakeEnabled = useAppStore((s) => s.settings.wakeEnabled);
+  const wakeQuietS = useAppStore((s) => s.settings.wakeQuietS);
+  const speechStateRef = useRef(speechState);
+  speechStateRef.current = speechState;
+  const micDisabledRef = useRef(true);
+  micDisabledRef.current = !speechEnabled || !speechAvailable || streamState.isStreaming;
+  const wakeMic = useMemo(() => wakeRecorder({
+    canStart: () => speechStateRef.current === 'idle' && !micDisabledRef.current,
+    start: () => { void startRecording(); },
+    stop: () => { void stopAndAccept(); },
+  }), [startRecording, stopAndAccept]);
+  const wake = useWake({ enabled: wakeEnabled, quietS: wakeQuietS, onWake: wakeMic.onWake, onQuiet: wakeMic.onQuiet });
+  useEffect(() => {
+    if (wake.status.state === 'error') toast.error(wake.status.detail);
+  }, [wake.status]);
+
   const handleMicClick = useCallback(async () => {
     if (speechState === 'recording') {
-      try {
-        // The transcript lands in the draft as editable text; sending stays the user's click.
-        acceptTranscript(await stopRecording());
-      } catch {
-        // Error is captured in useSpeech and shown by TranscriptPreview
-      }
+      wakeMic.ended();
+      wake.release();
+      await stopAndAccept();
     } else {
       await startRecording();
     }
-  }, [speechState, startRecording, stopRecording, acceptTranscript]);
+  }, [speechState, startRecording, stopAndAccept, wakeMic, wake]);
 
   useEffect(() => {
     const el = textareaRef.current;
