@@ -22,7 +22,13 @@ class _Door(BaseHTTPRequestHandler):
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
-        type(self).seen.append({"path": self.path, "body": body})
+        type(self).seen.append(
+            {
+                "path": self.path,
+                "body": body,
+                "auth": self.headers.get("authorization"),
+            }
+        )
         data = json.dumps(type(self).reply).encode()
         self.send_response(type(self).status)
         self.send_header("content-type", "application/json")
@@ -40,6 +46,7 @@ def door(tmp_path, monkeypatch):
     _Door.seen, _Door.status = [], 200
     _Door.reply = {"created": 1, "data": [{"b64_json": base64.b64encode(PNG).decode()}]}
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Door)
+    _Door.server_port = server.server_port
     threading.Thread(target=server.serve_forever, daemon=True).start()
     monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path))
     api_base = f"http://127.0.0.1:{server.server_port}/as/key/v1"
@@ -105,11 +112,37 @@ class TestImageGenerateTool:
     def test_no_door_configured_never_reaches_a_cloud(self, monkeypatch):
         monkeypatch.setattr(
             "openjarvis.core.config.load_config",
-            lambda *a, **k: SimpleNamespace(speech=SimpleNamespace(api_base="")),
+            lambda *a, **k: SimpleNamespace(
+                speech=SimpleNamespace(api_base=""),
+                engine=SimpleNamespace(llamacpp=SimpleNamespace(host="")),
+            ),
         )
         result = ImageGenerateTool().execute(prompt="a cat")
         assert result.success is False
         assert "api_base" in result.content
+        assert "llamacpp" in result.content
+
+    def test_no_door_posts_to_the_local_proxy_with_the_bearer(self, door, monkeypatch):
+        host = f"http://127.0.0.1:{door.server_port}/"
+        monkeypatch.setattr(
+            "openjarvis.core.config.load_config",
+            lambda *a, **k: SimpleNamespace(
+                speech=SimpleNamespace(api_base=""),
+                engine=SimpleNamespace(llamacpp=SimpleNamespace(host=host)),
+            ),
+        )
+        monkeypatch.setenv("LLAMACPP_API_KEY", "local-bearer")
+        result = ImageGenerateTool().execute(prompt="a cat")
+        assert result.success is True
+        assert door.seen[0]["path"] == "/v1/images/generations"
+        assert door.seen[0]["auth"] == "Bearer local-bearer"
+        assert "local-bearer" not in result.content
+
+    def test_a_door_is_called_without_the_bearer(self, door, monkeypatch):
+        monkeypatch.setenv("LLAMACPP_API_KEY", "local-bearer")
+        ImageGenerateTool().execute(prompt="a cat")
+        assert door.seen[0]["path"] == "/as/key/v1/images/generations"
+        assert door.seen[0]["auth"] is None
 
     def test_to_openai_function(self):
         fn = ImageGenerateTool().to_openai_function()

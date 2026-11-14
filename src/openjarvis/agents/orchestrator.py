@@ -424,6 +424,16 @@ class OrchestratorAgent(ToolUsingAgent):
         total_completion_tokens = 0
         # The app's Image button names a tool the turn's first call must use.
         must_use = self._tool_to_use(context)
+        name = context.metadata.get("use_tool") if context is not None else None
+        if name and must_use is None:
+            # The chip is on but the tool is not here: say so, never let the model
+            # improvise a reason (2026-11-14).
+            content = (
+                f"The {name} tool is not available on this computer,"
+                " so this message was not sent to the model."
+            )
+            self._emit_turn_end(turns=0, content_length=len(content))
+            return AgentResult(content=content, tool_results=[], turns=0)
 
         for _turn in range(self._max_turns):
             if turn_stop.stopped():

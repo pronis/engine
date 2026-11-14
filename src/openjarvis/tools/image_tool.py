@@ -1,9 +1,10 @@
-"""Image generation tool: pictures made on the owner's box, through the door only."""
+"""Image generation tool: pictures made on the owner's box, never a cloud."""
 
 from __future__ import annotations
 
 import base64
 import binascii
+import os
 import re
 import uuid
 from pathlib import Path
@@ -45,7 +46,12 @@ def _door_message(resp: Any) -> str:
 
 @ToolRegistry.register("image_generate")
 class ImageGenerateTool(BaseTool):
-    """Generate an image through the door at ``[speech] api_base``."""
+    """Generate an image on the owner's box.
+
+    ``[speech] api_base`` set: through that guest door, no credential.
+    Empty: through the local proxy at ``[engine.llamacpp] host``, with the
+    ``LLAMACPP_API_KEY`` bearer.
+    """
 
     tool_id = "image_generate"
     is_local = True
@@ -93,11 +99,22 @@ class ImageGenerateTool(BaseTool):
 
         from openjarvis.core.config import load_config
 
-        base = load_config().speech.api_base.rstrip("/")
+        cfg = load_config()
+        base = cfg.speech.api_base.rstrip("/")
+        headers: dict[str, str] = {}
         if not base:
-            return fail(
-                "Image generation is not set up: no door address in [speech] api_base."
-            )
+            # The desktop engine has no door: its proxy serves the same route, behind
+            # the bearer the engine already holds. Read now, never kept or echoed.
+            host = cfg.engine.llamacpp.host.rstrip("/")
+            if not host:
+                return fail(
+                    "Image generation is not set up: no door address in [speech]"
+                    " api_base and no proxy in [engine.llamacpp] host."
+                )
+            base = f"{host}/v1"
+            key = os.environ.get("LLAMACPP_API_KEY", "")
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
 
         import httpx
 
@@ -110,6 +127,7 @@ class ImageGenerateTool(BaseTool):
                     "n": 1,
                     "response_format": "b64_json",
                 },
+                headers=headers,
                 timeout=_TIMEOUT_S,
             )
         except httpx.HTTPError as exc:
