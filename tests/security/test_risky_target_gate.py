@@ -12,7 +12,6 @@ from unittest.mock import patch
 
 import pytest
 
-from openjarvis.connectors.gmail import GmailConnector
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
 from openjarvis.tools.gdrive_tools import (
@@ -147,7 +146,9 @@ def drafts():
         sent.append(kw)
         return "Draft saved."
 
-    with patch.object(GmailConnector, "draft", fake):
+    # By path: a test that clears ConnectorRegistry reloads the connector modules,
+    # and a class imported here would then be a stale copy the tool never calls.
+    with patch("openjarvis.connectors.gmail.GmailConnector.draft", fake):
         yield sent
 
 
