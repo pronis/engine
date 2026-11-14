@@ -135,3 +135,36 @@ def test_api_base_loads_from_toml(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text('[speech]\napi_base = "https://door.example.invalid/v1"\n')
     assert load_config(path).speech.api_base == "https://door.example.invalid/v1"
+
+
+def test_openai_falls_back_to_the_local_proxy(monkeypatch) -> None:
+    """With LLAMACPP_API_KEY, no door and no OpenAI key, speech goes via the proxy."""
+    from openjarvis.core.registry import SpeechRegistry
+    from openjarvis.speech._discovery import _create_backend
+    from openjarvis.speech.openai_whisper import OpenAIWhisperBackend
+
+    if not SpeechRegistry.contains("openai"):
+        SpeechRegistry.register_value("openai", OpenAIWhisperBackend)
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("LLAMACPP_API_KEY", "proxy-token")
+    config = JarvisConfig()
+    config.speech.api_base = ""
+    config.engine.llamacpp.host = "http://127.0.0.1:18701/"
+
+    backend = _create_backend("openai", config)
+
+    assert backend is not None and backend.health()
+    assert backend._base_url == "http://127.0.0.1:18701/v1"
+    assert backend._api_key == "proxy-token"
+
+
+def test_openai_without_any_credential_stays_off(monkeypatch) -> None:
+    from openjarvis.speech._discovery import _create_backend
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("LLAMACPP_API_KEY", raising=False)
+    config = JarvisConfig()
+    config.speech.api_base = ""
+
+    assert _create_backend("openai", config) is None
