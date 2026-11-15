@@ -251,3 +251,25 @@ class TestIncludeAllRoutesBusWiring:
         assert data["type"] == "agent_tick_start"
         assert data["data"]["agent_id"] == "test-123"
         make_system.assert_called_once()
+
+
+def test_websocket_forwards_sense_triage_decisions(app, event_bus):
+    """hai-senses publishes its triage decision under its own StrEnum, not
+    EventType; the cockpit's Senses panel reads only this socket."""
+    from enum import StrEnum
+
+    class SenseEventType(StrEnum):
+        SENSE_TRIAGE_DECIDED = "sense_triage_decided"
+
+    client = TestClient(app)
+    with client.websocket_connect("/v1/agents/events") as ws:
+        event_bus.publish(
+            SenseEventType.SENSE_TRIAGE_DECIDED,
+            {"source": "activitywatch", "kind": "window", "action": "drop"},
+        )
+        # A forwarded tick after it, so a dropped decision fails instead of hanging.
+        event_bus.publish(EventType.AGENT_TICK_START, {"agent_id": "a"})
+        time.sleep(0.05)
+        data = ws.receive_json()
+        assert data["type"] == "sense_triage_decided"
+        assert data["data"]["action"] == "drop"
