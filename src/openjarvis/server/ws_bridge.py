@@ -28,6 +28,10 @@ _AGENT_EVENTS = {
     EventType.TOOL_CALL_END,
     EventType.INFERENCE_START,
     EventType.INFERENCE_END,
+    # hai-senses publishes under its own StrEnum; EventBus keys by hash, so the
+    # plain value matches it. The decision carries no message text, unlike
+    # CHANNEL_MESSAGE_RECEIVED, which stays off this socket.
+    "sense_triage_decided",
 }
 
 
