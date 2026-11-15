@@ -886,6 +886,18 @@ def _tool_progress_label(tool_name: str, args: str) -> str:
     return label
 
 
+#: Asked, with no tools offered, when a managed agent's turns end without an answer.
+_WRAP_UP_ASK = (
+    "No more tools are available. Answer the request now with the facts the tools "
+    "returned above. If something is missing, name it after the answer."
+)
+#: Shown when even that call gives nothing, so the owner never reads an empty reply.
+_NO_ANSWER = (
+    "I ran out of steps before I could write an answer, and the model gave none "
+    "from what the tools returned. Ask again, or narrow the request."
+)
+
+
 async def _stream_managed_agent(
     *,
     manager: AgentManager,
@@ -942,7 +954,6 @@ async def _stream_managed_agent(
     system_prompt = config.get("system_prompt")
     temperature = config.get("temperature", 0.7)
     max_tokens = config.get("max_tokens", 1024)
-    max_turns = config.get("max_turns", 10)
 
     # Build conversation messages from history + current input
     llm_messages: List[Message] = []
@@ -957,6 +968,12 @@ async def _stream_managed_agent(
 
     final_system_prompt = _build_managed_system_prompt(
         system_prompt or "", app_config, private=config.get("private") is True
+    )
+    # The agent's own cap, else the box's `[agent] max_turns` (the other chat paths').
+    max_turns = int(
+        config.get("max_turns")
+        or getattr(getattr(app_config, "agent", None), "max_turns", 0)
+        or 10
     )
     from openjarvis.security import talk_scope
 
@@ -1426,10 +1443,22 @@ async def _stream_managed_agent(
             finally:
                 _complete_stream()
 
+    def _content_frame(text: str) -> str:
+        chunk_data = {
+            "id": chunk_id,
+            "object": "chat.completion.chunk",
+            "model": model,
+            "choices": [
+                {"index": 0, "delta": {"content": text}, "finish_reason": None}
+            ],
+        }
+        return f"data: {json.dumps(chunk_data)}\n\n"
+
     async def generate():
         """Async generator yielding SSE-formatted chunks with real token streaming."""
 
         collected_content = ""
+        answered = False
         collected_tool_calls: List[Dict[str, Any]] = []
         messages_for_llm = list(llm_messages)
         turns = 0
@@ -1468,19 +1497,7 @@ async def _stream_managed_agent(
                         # Mirror partial content so a disconnect during
                         # generation still saves what we've produced.
                         persist_state["content"] = collected_content + turn_content
-                        chunk_data = {
-                            "id": chunk_id,
-                            "object": "chat.completion.chunk",
-                            "model": model,
-                            "choices": [
-                                {
-                                    "index": 0,
-                                    "delta": {"content": chunk.content},
-                                    "finish_reason": None,
-                                }
-                            ],
-                        }
-                        yield f"data: {json.dumps(chunk_data)}\n\n"
+                        yield _content_frame(chunk.content)
 
                     # Accumulate tool_call fragments
                     if chunk.tool_calls:
@@ -1649,7 +1666,38 @@ async def _stream_managed_agent(
             collected_content += turn_content
             persist_state["content"] = collected_content
             persist_state["tool_calls"] = list(collected_tool_calls)
+            answered = bool(turn_content.strip())
             break
+
+        if not answered:
+            # The turns ran out, or the last one said nothing: one call with no
+            # tools, so the owner reads an answer from what the tools returned,
+            # never a silent end (an @jarvis turn ended on 10 tool calls and 0
+            # characters, 2026-11-15).
+            messages_for_llm.append(Message(role=Role.USER, content=_WRAP_UP_ASK))
+            wrap_kwargs = {k: v for k, v in stream_kwargs.items() if k != "tools"}
+            turn_content = ""
+            try:
+                async for chunk in engine.stream_full(
+                    messages_for_llm,
+                    model=model,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    **wrap_kwargs,
+                ):
+                    if chunk.content:
+                        turn_content += chunk.content
+                        persist_state["content"] = collected_content + turn_content
+                        yield _content_frame(chunk.content)
+                    if chunk.finish_reason:
+                        current_finish_reason = chunk.finish_reason
+            except Exception as exc:
+                logger.warning("Managed agent wrap-up call failed: %s", exc)
+            if not turn_content.strip():
+                turn_content = _NO_ANSWER
+                yield _content_frame(turn_content)
+            collected_content += turn_content
+            persist_state["content"] = collected_content
 
         # Final chunk with finish_reason. A reply the token cap cut keeps
         # "length": a caller that posts it on (an @jarvis chat answer) must
