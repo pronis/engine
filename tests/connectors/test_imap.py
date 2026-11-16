@@ -388,6 +388,22 @@ def test_sync_uses_uids_and_generic_document_identity(tmp_path: Path) -> None:
     client.logout.assert_called_once()
 
 
+def test_sync_keeps_the_headers_that_tell_a_sending_service(tmp_path: Path) -> None:
+    # hai-surface's mail rating reads them: a platform's mail is never a person's.
+    trace = b"Return-Path: <bounces+1@em.sendgrid.net>\r\nFeedback-ID: 1:x:esp\r\n"
+    raw = trace + _message()
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    with patch.object(conn, "_make_imap_client", return_value=_sync_client(raw)):
+        headers = list(conn.sync())[0].metadata["headers"]
+    assert headers["return-path"] == "<bounces+1@em.sendgrid.net>"
+    assert headers["feedback-id"] == "1:x:esp"
+    assert headers["message-id"] == "<test123@test.com>"
+
+
 def test_unseen_only_searches_the_unread_and_every_account_inherits_it(
     tmp_path: Path,
 ) -> None:

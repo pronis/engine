@@ -47,6 +47,10 @@ _KEPT_HEADERS = (
     "importance",
     "x-priority",
     "priority",
+    # A sending service's trace, which tells a platform's mail from a person's.
+    "feedback-id",
+    "return-path",
+    "message-id",
 )
 
 
