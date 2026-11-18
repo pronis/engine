@@ -1096,3 +1096,22 @@ class TestRegistryIntegration:
         assert "BrowserTypeTool" in __all__
         assert "BrowserScreenshotTool" in __all__
         assert "BrowserExtractTool" in __all__
+
+
+def test_acting_on_a_page_asks_the_owner_and_reading_does_not():
+    """Click and type can submit a form; every call parks for the owner."""
+    from openjarvis.security.approval_policy import ALWAYS_ASK
+    from openjarvis.tools.browser import (
+        BrowserClickTool,
+        BrowserExtractTool,
+        BrowserNavigateTool,
+        BrowserScreenshotTool,
+        BrowserTypeTool,
+    )
+
+    for tool in (BrowserClickTool, BrowserTypeTool):
+        assert tool().spec.requires_confirmation is True
+        assert tool().spec.name in ALWAYS_ASK
+    for tool in (BrowserNavigateTool, BrowserExtractTool, BrowserScreenshotTool):
+        assert tool().spec.requires_confirmation is False
+        assert tool().spec.name not in ALWAYS_ASK

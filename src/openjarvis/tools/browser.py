@@ -211,6 +211,8 @@ class BrowserClickTool(BaseTool):
                 ],
             },
             category="browser",
+            # A click can submit a form: the owner approves each (ALWAYS_ASK).
+            requires_confirmation=True,
         )
 
     _ORDINALS = {"first": 0, "second": 1, "third": 2, "fourth": 3, "last": -1}
@@ -423,6 +425,8 @@ class BrowserTypeTool(BaseTool):
                 "required": ["selector", "text"],
             },
             category="browser",
+            # Typing fills a live form: the owner approves each (ALWAYS_ASK).
+            requires_confirmation=True,
         )
 
     def execute(self, **params: Any) -> ToolResult:
