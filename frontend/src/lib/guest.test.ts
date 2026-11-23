@@ -183,6 +183,15 @@ describe('Google cards in guest mode', () => {
     }
     expect(usesGoogleSignIn('obsidian', true)).toBe(false);
   });
+
+  it('is one sign-in in any build once the engine carries a Google client', () => {
+    for (const id of GOOGLE_SIGN_IN_SOURCES) {
+      expect(usesGoogleSignIn(id, false, {}, true)).toBe(true);
+      expect(usesGoogleSignIn(id, null, { VITE_GUEST_MODE: '1' }, true)).toBe(true);
+      expect(usesGoogleSignIn(id, false, {}, false)).toBe(false);
+    }
+    expect(usesGoogleSignIn('obsidian', false, {}, true)).toBe(false);
+  });
 });
 
 describe('the phone app', () => {

@@ -155,6 +155,15 @@ describe('ribbon approvals count', () => {
     expect(html.indexOf('data-ribbon-dock')).toBeGreaterThan(html.indexOf('data-ribbon-avatar'));
   });
 
+  it('wide screens show one avatar: the ribbon hides its own while the open dock shows the large one', () => {
+    statuses.clear();
+    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    storeState.systemPanelOpen = true;
+    expect(render(<StatusRibbon />)).toMatch(/data-ribbon-avatar="true" class="[^"]*md:hidden/);
+    storeState.systemPanelOpen = false;
+    expect(render(<StatusRibbon />)).not.toMatch(/data-ribbon-avatar="true" class="[^"]*md:hidden/);
+  });
+
   it('offline: the chip replaces the count', () => {
     statuses.clear();
     setSource('api', { state: 'ok', label: 'OpenJarvis backend' });

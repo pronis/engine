@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { motion } from 'motion/react';
+import { useSearchParams } from 'react-router';
 import { useAppStore } from '../lib/store';
 import { useGuestMode, usesGoogleSignIn } from '../lib/guest';
 import {
@@ -24,6 +25,8 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SOURCE_CATALOG } from '../types/connectors';
+import { badgesFor } from '../lib/connector-badges';
+import { cardForConnectParam, googleClientAvailable } from '../lib/essentials';
 import type { ConnectRequest, ConnectorMeta, SyncStatus, OAuthSetupInfo } from '../types/connectors';
 import { listConnectors, connectSource, disconnectSourceUntilComplete, getConnector, getSyncStatus, triggerSync, startServerOAuth } from '../lib/connectors-api';
 
@@ -835,6 +838,24 @@ export function SyncStatusDisplay({
   );
 }
 
+function SourceBadges({ id, hasGoogleClient }: { id: string; hasGoogleClient: boolean }) {
+  return (
+    <>
+      {badgesFor(id, hasGoogleClient).map((label) => (
+        <span
+          key={label}
+          style={{
+            marginLeft: 6, padding: '1px 6px', borderRadius: 999, fontSize: 10, fontWeight: 500,
+            border: '1px solid var(--color-border)', color: 'var(--color-text-tertiary)', whiteSpace: 'nowrap',
+          }}
+        >
+          {label}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function DataSourcesSection() {
   const guestMode = useGuestMode();
   const cachedConnectors = useAppStore((s) => s.cachedConnectors);
@@ -843,6 +864,12 @@ function DataSourcesSection() {
   const isFirstLoad = cachedConnectors === null;
   const [syncStatuses, setSyncStatuses] = useState<Record<string, SyncStatus>>({});
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  // `?connect=<id>` opens that card (the new chat's essentials link here); the unified Gmail card is `gmail_imap`.
+  const [searchParams] = useSearchParams();
+  const connectParam = searchParams.get('connect');
+  useEffect(() => {
+    if (connectParam) setExpandedId(cardForConnectParam(connectParam));
+  }, [connectParam]);
   const [loading, setLoading] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
   const [disconnectError, setDisconnectError] = useState<{ id: string; message: string } | null>(null);
@@ -858,6 +885,7 @@ function DataSourcesSection() {
           connected: c.connected,
           chunks: (c as any).chunks || 0,
           auth_type: c.auth_type,
+          oauth_setup: c.oauth_setup,
         })),
       );
     } catch {
@@ -983,6 +1011,7 @@ function DataSourcesSection() {
             connected: c.connected,
             chunks: (c as any).chunks || 0,
             auth_type: c.auth_type,
+            oauth_setup: c.oauth_setup,
           })));
           break;
         }
@@ -1046,6 +1075,7 @@ function DataSourcesSection() {
     ? notConnectedBase
     : [...notConnectedBase, uploadEntry];
   const connectorActionsBusy = loading || disconnectingId !== null;
+  const hasGoogleClient = googleClientAvailable(connectors);
 
   if (isFirstLoad) {
     return (
@@ -1074,6 +1104,9 @@ function DataSourcesSection() {
 
   return (
     <div className="flex flex-col gap-5">
+      <div style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+        Tested means we ran it end to end. Beta means it is complete but not yet run on a live account. Needs your own app means you create a developer app with that service first.
+      </div>
       {/* Connected sources */}
       {connected.length > 0 && (
         <section>
@@ -1104,6 +1137,7 @@ function DataSourcesSection() {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="font-semibold" style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-text)' }}>
                       {meta?.display_name ?? c.display_name}
+                      <SourceBadges id={c.connector_id} hasGoogleClient={hasGoogleClient} />
                     </div>
                     <SyncStatusDisplay
                       chunks={c.chunks}
@@ -1158,7 +1192,7 @@ function DataSourcesSection() {
             const meta = metaFor(c.connector_id);
             const isExpanded = expandedId === c.connector_id;
             // A guest build carries the owner's Google app, so a Google card is one sign-in button, not Cloud Console steps.
-            const googleSignIn = usesGoogleSignIn(c.connector_id, guestMode);
+            const googleSignIn = usesGoogleSignIn(c.connector_id, guestMode, undefined, hasGoogleClient);
             // The unified Gmail card is the IMAP one; its Google sign-in belongs to the `gmail` connector.
             const signInId = c.connector_id === 'gmail_imap' ? 'gmail' : c.connector_id;
 
@@ -1183,6 +1217,7 @@ function DataSourcesSection() {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div className="font-semibold" style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-text)' }}>
                       {meta?.display_name ?? c.display_name}
+                      <SourceBadges id={c.connector_id} hasGoogleClient={hasGoogleClient} />
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--color-text-tertiary)', marginTop: 2 }}>
                       {meta?.description ?? 'Not connected'}

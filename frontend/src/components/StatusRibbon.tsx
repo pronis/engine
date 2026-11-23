@@ -156,7 +156,8 @@ export function StatusRibbon() {
           <span>{pendingCount > 99 ? '99+' : pendingCount}</span>
         </button>
       )}
-      <div data-ribbon-avatar className="shrink-0 flex items-center">
+      {/* The open dock shows the large avatar on wide screens; on a phone the dock is an overlay, so the ribbon keeps its own. */}
+      <div data-ribbon-avatar className={`shrink-0 flex items-center${dockOpen ? ' md:hidden' : ''}`}>
         <AvatarOrb size={phoneBuild() ? 'medium' : 'small'} />
       </div>
       <button
