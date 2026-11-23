@@ -31,6 +31,7 @@ import {
   panelStartsOpen,
   sourceHiddenInGuest,
   emptyChatHint,
+  googleTestUserNote,
   agentStreamWanted,
   toasterPlacement,
 } from './guest';
@@ -250,5 +251,12 @@ describe('toasterPlacement', () => {
   it('puts the phone toasts under the 48 px top bar, the desktop ones bottom right', () => {
     expect(toasterPlacement(true)).toEqual({ position: 'top-center', offset: { top: 56 }, mobileOffset: { top: 56 } });
     expect(toasterPlacement(false)).toEqual({ position: 'bottom-right' });
+  });
+
+  it("tells a friend to ask for their Google address to be added, never the owner's own page", () => {
+    expect(googleTestUserNote(true, { VITE_GUEST_MODE: '1' })).toBeNull();
+    expect(googleTestUserNote(false, {})).toBeNull();
+    expect(googleTestUserNote(null, {})).toBeNull();
+    expect(googleTestUserNote(true, {})).toMatch(/Send them your Google address first/);
   });
 });
