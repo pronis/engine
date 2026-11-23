@@ -2036,3 +2036,18 @@ def test_queued_stream_status_carries_the_door_detail():
     assert events[0]["queue"] == {"ahead": 1, **detail}
     assert events[0]["message"].endswith("1 ahead")
     assert events[1]["queue"] == {"ahead": 0}
+
+
+def test_info_says_how_much_memory_a_local_model_gets(client, monkeypatch):
+    from openjarvis.core.config import GpuInfo, HardwareInfo
+    from openjarvis.server import routes
+
+    routes._model_memory_gb.cache_clear()
+    hw = HardwareInfo(ram_gb=16.0, gpu=None)
+    monkeypatch.setattr("openjarvis.core.config.detect_hardware", lambda: hw)
+    assert client.get("/v1/info").json()["model_memory_gb"] == 9.6  # (16 - 4) * 0.8
+
+    routes._model_memory_gb.cache_clear()
+    hw = HardwareInfo(ram_gb=64.0, gpu=GpuInfo(vendor="nvidia", name="x", vram_gb=8.0))
+    assert client.get("/v1/info").json()["model_memory_gb"] == 7.2  # VRAM first
+    routes._model_memory_gb.cache_clear()

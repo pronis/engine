@@ -27,6 +27,11 @@ const CATALOGUE_MODELS = [
   { id: 'phi4:latest', size: '~9.1 GB', desc: 'Phi-4 14B' },
 ];
 
+/** A catalogue model fits when its download fits the memory the engine reports; an unknown budget hides nothing. */
+export function fitsHere(size: string, memoryGb: number | undefined): boolean {
+  return !memoryGb || parseFloat(size.replace(/[^\d.]/g, '')) <= memoryGb;
+}
+
 /** Cloud provider definitions */
 interface CloudProvider {
   name: string;
@@ -106,7 +111,10 @@ export function CommandPalette() {
   const setModels = useAppStore((s) => s.setModels);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
 
+  const memoryGb = useAppStore((s) => s.serverInfo?.model_memory_gb);
+
   const installedIds = new Set(models.map((m) => m.id));
+  const tooBig = CATALOGUE_MODELS.filter((m) => !fitsHere(m.size, memoryGb)).length;
   const desktopKeyStorage = isTauri();
 
   const refreshCloudKeyStatus = useCallback(async () => {
@@ -128,7 +136,7 @@ export function CommandPalette() {
         : models)
     : tab === 'catalogue'
     ? CATALOGUE_MODELS.filter((m) =>
-        !installedIds.has(m.id) &&
+        !installedIds.has(m.id) && fitsHere(m.size, memoryGb) &&
         (!query || m.id.toLowerCase().includes(query.toLowerCase()) || m.desc.toLowerCase().includes(query.toLowerCase()))
       )
     : []; // cloud tab doesn't use filtered
@@ -575,7 +583,10 @@ export function CommandPalette() {
               <span><kbd className="font-mono">Esc</kbd> Close</span>
             </>
           ) : tab === 'catalogue' ? (
-            <span>Models are downloaded from the Ollama registry</span>
+            <span>
+              Models are downloaded from the Ollama registry
+              {tooBig > 0 && ` · ${tooBig} too big for this computer (about ${memoryGb} GB for a model) are hidden`}
+            </span>
           ) : (
             <span>API keys are stored locally and never sent to OpenJarvis servers</span>
           )}
