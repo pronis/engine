@@ -381,3 +381,26 @@ def test_oauth_callback_rejects_missing_access_token_without_false_success(
     from openjarvis.connectors.spotify import SpotifyConnector
 
     assert SpotifyConnector().is_connected() is False
+
+
+def test_connector_list_says_whether_a_google_app_is_on_the_box(
+    client: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The new-chat Sign in with Google reads has_credentials from the list alone.
+    monkeypatch.delenv("OPENJARVIS_GOOGLE_CLIENT_FILE", raising=False)
+    monkeypatch.delenv("OPENJARVIS_GOOGLE_CLIENT_ID", raising=False)
+    monkeypatch.delenv("OPENJARVIS_GOOGLE_CLIENT_SECRET", raising=False)
+
+    def has_google_app() -> bool:
+        listing = client.get("/v1/connectors").json()["connectors"]
+        rows = {c["connector_id"]: c for c in listing}
+        assert rows, "the list must not be empty"
+        return rows["gdrive"]["oauth_setup"]["has_credentials"]
+
+    assert has_google_app() is False
+
+    client_file = tmp_path / "google-client.json"
+    installed = {"client_id": _CLIENT_ID, "client_secret": "s"}
+    client_file.write_text(json.dumps({"installed": installed}))
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_FILE", str(client_file))
+    assert has_google_app() is True
