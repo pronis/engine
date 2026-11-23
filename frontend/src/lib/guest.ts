@@ -71,11 +71,16 @@ export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean, leader
 /** Sources whose "not configured" chips and offline notices a guest is not shown. */
 export const GUEST_HIDDEN_SOURCES: readonly string[] = ['speech', 'gateway', 'agents-ws'];
 
-/** The cards whose sign-in is Google's: a guest build embeds the owner's Google app, so a guest only signs in. */
-export const GOOGLE_SIGN_IN_SOURCES: readonly string[] = ['gmail_imap', 'gmail', 'gdrive', 'gcalendar', 'gcontacts'];
+/** The cards whose sign-in is Google's: one sign-in covers them all. */
+export const GOOGLE_SIGN_IN_SOURCES: readonly string[] = ['gmail_imap', 'gmail', 'gdrive', 'gcalendar', 'gcontacts', 'google_tasks'];
 
-export function usesGoogleSignIn(id: string, guestMode: boolean | null, env: BuildEnv = import.meta.env): boolean {
-  return guestMode === true && !ownerGuestView(env) && GOOGLE_SIGN_IN_SOURCES.includes(id);
+/**
+ * A Google card is one sign-in button when the engine carries a Google app (`hasGoogleClient`, from
+ * `oauth_setup.has_credentials`), in any build, or in a guest build, which embeds the owner's app.
+ */
+export function usesGoogleSignIn(id: string, guestMode: boolean | null, env: BuildEnv = import.meta.env, hasGoogleClient = false): boolean {
+  if (!GOOGLE_SIGN_IN_SOURCES.includes(id)) return false;
+  return hasGoogleClient || (guestMode === true && !ownerGuestView(env));
 }
 
 /** Offline notices wait for guest mode and a backend that has answered once, so nothing fires while the engine boots. */

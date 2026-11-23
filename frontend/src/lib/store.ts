@@ -23,6 +23,7 @@ import { isEmbedOnlyModel } from './model-capabilities';
 import { guestNoticeHidden, getGuestMode, ownerGuestView, panelStartsOpen } from './guest';
 import { appendNotification, NOTIFICATIONS_CAP, toNotification, unreadCount } from './notifications';
 import type { Notification, NotificationInput } from './notifications';
+import type { OAuthSetupInfo } from '../types/connectors';
 import { serializeToolCallArguments } from './tool-call';
 
 export interface CachedConnector {
@@ -31,6 +32,7 @@ export interface CachedConnector {
   connected: boolean;
   chunks: number;
   auth_type: string;
+  oauth_setup?: OAuthSetupInfo | null;
 }
 
 // ── localStorage persistence ──────────────────────────────────────────

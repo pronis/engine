@@ -6,8 +6,10 @@ import { StreamingDots } from './StreamingDots';
 import { useAppStore } from '../../lib/store';
 import { shouldAutoplayFinishedReply, useTtsStore } from '../../lib/tts';
 import { stripThinkTags } from '../../lib/message-text';
-import { Sparkles, PanelRightOpen, PanelRightClose, Database, MessageSquare, X } from 'lucide-react';
-import { listConnectors } from '../../lib/connectors-api';
+import { Sparkles, Database, X, Check, Mail, Calendar, FolderOpen } from 'lucide-react';
+import { listConnectors, startServerOAuth } from '../../lib/connectors-api';
+import { connectLink, essentialsFor } from '../../lib/essentials';
+import type { ConnectorInfo } from '../../types/connectors';
 import { emptyChatCardsShown, emptyChatHint, useGuestMode } from '../../lib/guest';
 import { useApprovalCardDuringChat } from '../Dock/ApprovalsTab';
 import { useReviewContext } from '../ReviewConsent';
@@ -24,8 +26,6 @@ export function ChatArea() {
   const messages = useAppStore((s) => s.messages);
   const streamState = useAppStore((s) => s.streamState);
   const resendFrom = useAppStore((s) => s.resendFrom);
-  const systemPanelOpen = useAppStore((s) => s.systemPanelOpen);
-  const toggleSystemPanel = useAppStore((s) => s.toggleSystemPanel);
   const conversations = useAppStore((s) => s.conversations);
   const navigate = useNavigate();
   const guestMode = useGuestMode();
@@ -96,14 +96,30 @@ export function ChatArea() {
   const currentStreamContent = isCurrentChatStreaming ? streamState.content : '';
 
   // Check if any data sources are connected
-  const [hasConnectedSources, setHasConnectedSources] = useState<boolean | null>(null);
+  const [connectorList, setConnectorList] = useState<ConnectorInfo[] | null>(null);
+  const hasConnectedSources = connectorList ? connectorList.some((c) => c.connected) : null;
+  const [signingIn, setSigningIn] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
 
   useEffect(() => {
     listConnectors()
-      .then((list) => setHasConnectedSources(list.some((c) => c.connected)))
-      .catch(() => setHasConnectedSources(null));
+      .then(setConnectorList)
+      .catch(() => setConnectorList(null));
   }, []);
+
+  const essentials = connectorList ? essentialsFor(connectorList) : null;
+  const signInWithGoogle = async () => {
+    if (!essentials?.googleSignIn || signingIn) return;
+    setSigningIn(true);
+    try {
+      await startServerOAuth(essentials.googleSignIn[0]);
+      setConnectorList(await listConnectors());
+    } catch {
+      // Closed or timed out: the cards stay, so the user can try again.
+    } finally {
+      setSigningIn(false);
+    }
+  };
 
   useEffect(() => {
     // Sending a message always pins the view to the bottom, even if the
@@ -154,26 +170,13 @@ export function ChatArea() {
   // the store keeps the open chat's live messages beside the saved list
   const conversation = conversations.find((c) => c.id === activeId);
   const shareable = conversation ? { ...conversation, messages } : undefined;
-  const PanelIcon = systemPanelOpen ? PanelRightClose : PanelRightOpen;
 
   return (
     <div className="flex flex-col h-full">
-      {/* Toggle bar */}
-      <div className="flex items-center justify-end px-3 py-1.5 shrink-0 max-md:hidden">
-        <button
-          onClick={toggleSystemPanel}
-          className="p-1.5 rounded-md transition-colors cursor-pointer"
-          style={{ color: 'var(--color-text-tertiary)' }}
-          title={`${systemPanelOpen ? 'Collapse' : 'Open'} dock (${navigator.platform.includes('Mac') ? '⌘' : 'Ctrl'}+I)`}
-        >
-          <PanelIcon size={16} />
-        </button>
-      </div>
-
-      {/* Data sources banner */}
-      {hasConnectedSources === false && !bannerDismissed && (
+      {/* Data sources banner: an empty chat offers the same through its cards. */}
+      {!isEmpty && hasConnectedSources === false && !bannerDismissed && (
         <div
-          className="mx-4 mb-2 flex items-center gap-3 px-4 py-3 rounded-lg text-sm shrink-0"
+          className="mx-4 mt-2 mb-2 flex items-center gap-3 px-4 py-3 rounded-lg text-sm shrink-0"
           style={{
             background: 'var(--color-accent-subtle)',
             border: '1px solid var(--color-border)',
@@ -181,7 +184,7 @@ export function ChatArea() {
         >
           <Database size={16} style={{ color: 'var(--color-accent)', flexShrink: 0 }} />
           <span style={{ color: 'var(--color-text-secondary)', flex: 1 }}>
-            Connect your data sources (Gmail, iMessage, Slack, etc.) to get personalized answers.
+            Connect your mail, calendar and files to get personalized answers.
           </span>
           <button
             onClick={() => navigate('/data-sources')}
@@ -219,37 +222,55 @@ export function ChatArea() {
               {emptyChatHint(guestMode)}
             </p>
 
-            {/* Quick action hints */}
-            {emptyChatCardsShown(guestMode) && <div className="flex gap-3">
-              <button
-                onClick={() => navigate('/data-sources')}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
-                style={{
-                  background: 'var(--color-bg-secondary)',
-                  border: '1px solid var(--color-border)',
-                  color: 'var(--color-text-secondary)',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-accent)')}
-                onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-              >
-                <Database size={14} style={{ color: 'var(--color-accent)' }} />
-                Connect Data Sources
-              </button>
-              <button
-                onClick={() => { navigate('/data-sources'); setTimeout(() => window.dispatchEvent(new CustomEvent('switch-tab', { detail: 'messaging' })), 100); }}
-                className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs cursor-pointer transition-colors"
-                style={{
-                  background: 'var(--color-bg-secondary)',
-                  border: '1px solid var(--color-border)',
-                  color: 'var(--color-text-secondary)',
-                }}
-                onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-accent)')}
-                onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border)')}
-              >
-                <MessageSquare size={14} style={{ color: 'var(--color-accent)' }} />
-                Set Up Messaging Channels
-              </button>
-            </div>}
+            {/* Essentials: mail, calendar and files, until all three are connected */}
+            {emptyChatCardsShown(guestMode) && essentials && essentials.cards.length > 0 && (
+              <div className="flex flex-col items-center gap-3">
+                <div className="flex flex-wrap justify-center gap-3">
+                  {essentials.cards.map((card) => {
+                    const Icon = { mail: Mail, calendar: Calendar, files: FolderOpen }[card.id];
+                    const style = {
+                      background: 'var(--color-bg-secondary)',
+                      border: '1px solid var(--color-border)',
+                      color: 'var(--color-text-secondary)',
+                    };
+                    const body = (
+                      <>
+                        <Icon size={14} style={{ color: 'var(--color-accent)' }} />
+                        {card.label}
+                        {card.connected
+                          ? <Check size={14} aria-label="Connected" style={{ color: 'var(--color-text-tertiary)' }} />
+                          : !essentials.googleSignIn && <span style={{ color: 'var(--color-accent)' }}>Connect</span>}
+                      </>
+                    );
+                    const cls = 'flex items-center gap-2 px-4 py-2.5 rounded-lg text-xs transition-colors';
+                    return card.connected || essentials.googleSignIn ? (
+                      <div key={card.id} className={cls} style={{ ...style, opacity: card.connected ? 0.6 : 1 }}>{body}</div>
+                    ) : (
+                      <button
+                        key={card.id}
+                        onClick={() => navigate(connectLink(card.connectorId))}
+                        className={`${cls} cursor-pointer`}
+                        style={style}
+                        onMouseEnter={(e) => (e.currentTarget.style.borderColor = 'var(--color-accent)')}
+                        onMouseLeave={(e) => (e.currentTarget.style.borderColor = 'var(--color-border)')}
+                      >
+                        {body}
+                      </button>
+                    );
+                  })}
+                </div>
+                {essentials.googleSignIn && (
+                  <button
+                    onClick={signInWithGoogle}
+                    disabled={signingIn}
+                    className="px-4 py-2 rounded-lg text-xs font-medium cursor-pointer"
+                    style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none', opacity: signingIn ? 0.6 : 1 }}
+                  >
+                    {signingIn ? 'Waiting for Google…' : 'Sign in with Google'}
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <div className="max-w-[var(--chat-max-width)] mx-auto px-4 py-6">
