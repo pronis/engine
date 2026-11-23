@@ -151,7 +151,9 @@ def get_client_credentials(
 
     Checks credential files in ``~/.openjarvis/connectors/`` and falls
     back to environment variables ``OPENJARVIS_{NAME}_CLIENT_ID`` and
-    ``OPENJARVIS_{NAME}_CLIENT_SECRET``.
+    ``OPENJARVIS_{NAME}_CLIENT_SECRET``, then to the JSON client file named
+    by ``OPENJARVIS_{NAME}_CLIENT_FILE`` (Google's downloaded
+    ``{"installed": {...}}`` or ``{"web": {...}}`` format).
     """
     # Check credential files
     for filename in provider.credential_files:
@@ -166,6 +168,17 @@ def get_client_credentials(
     env_secret = os.environ.get(f"{prefix}_CLIENT_SECRET", "")
     if env_id and env_secret:
         return env_id, env_secret
+
+    client_file = os.environ.get(f"{prefix}_CLIENT_FILE", "")
+    if client_file:
+        try:
+            data = json.loads(Path(client_file).read_text())
+            block = data.get("installed") or data.get("web") or {}
+            cid, secret = block.get("client_id"), block.get("client_secret")
+        except (OSError, ValueError, AttributeError):
+            return None
+        if cid and secret:
+            return cid, secret
 
     return None
 
