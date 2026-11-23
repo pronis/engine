@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import threading
@@ -1865,7 +1866,18 @@ async def server_info(request: Request):
         "model": getattr(request.app.state, "model", ""),
         "agent": agent_id,
         "engine": getattr(request.app.state, "engine_name", ""),
+        "model_memory_gb": _model_memory_gb(),
     }
+
+
+@functools.cache
+def _model_memory_gb() -> float:
+    """GB this computer can give a local model (VRAM, else RAM less the system's
+    share); the model picker hides downloads bigger than it. Hardware does not
+    change while the engine runs, and detecting it spawns ``nvidia-smi``."""
+    from openjarvis.core.config import _available_memory_gb, detect_hardware
+
+    return round(_available_memory_gb(detect_hardware()), 1)
 
 
 @router.get("/v1/images/{name}")

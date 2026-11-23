@@ -228,6 +228,8 @@ export interface ServerInfo {
   model: string;
   agent: string | null;
   engine: string;
+  /** GB this computer can give a local model; absent from an older engine. */
+  model_memory_gb?: number;
 }
 
 // --- Log Types ---
