@@ -193,6 +193,26 @@ def create_connectors_router():
             _instances[connector_id] = cls()
         return _instances[connector_id]
 
+    def _oauth_setup(connector_id: str) -> Optional[Dict[str, Any]]:
+        """The OAuth provider's setup info, or None for a connector without one."""
+        try:
+            from openjarvis.connectors.oauth import (
+                get_client_credentials,
+                get_provider_for_connector,
+            )
+
+            provider = get_provider_for_connector(connector_id)
+            if provider:
+                return {
+                    "provider": provider.name,
+                    "setup_url": provider.setup_url,
+                    "setup_hint": provider.setup_hint,
+                    "has_credentials": get_client_credentials(provider) is not None,
+                }
+        except Exception:
+            pass
+        return None
+
     def _connector_summary(connector_id: str, instance: Any) -> Dict[str, Any]:
         """Build the dict returned by GET /connectors."""
         chunks = 0
@@ -217,6 +237,8 @@ def create_connectors_router():
             "auth_type": getattr(instance, "auth_type", "unknown"),
             "connected": instance.is_connected(),
             "chunks": chunks,
+            # the new-chat cards and the Data Sources badges read it from the list alone
+            "oauth_setup": _oauth_setup(connector_id),
         }
 
     def _maybe_oauth_client_pair(
@@ -532,25 +554,7 @@ def create_connectors_router():
         except Exception:
             pass
 
-        # Include OAuth provider setup info if applicable
-        oauth_setup = None
-        try:
-            from openjarvis.connectors.oauth import (
-                get_client_credentials,
-                get_provider_for_connector,
-            )
-
-            provider = get_provider_for_connector(connector_id)
-            if provider:
-                has_creds = get_client_credentials(provider) is not None
-                oauth_setup = {
-                    "provider": provider.name,
-                    "setup_url": provider.setup_url,
-                    "setup_hint": provider.setup_hint,
-                    "has_credentials": has_creds,
-                }
-        except Exception:
-            pass
+        oauth_setup = _oauth_setup(connector_id)
 
         return {
             "connector_id": connector_id,
