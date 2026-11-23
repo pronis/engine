@@ -6,7 +6,6 @@ import io
 import random
 import string
 
-import pdfplumber
 import pytest
 from docx import Document
 
@@ -41,6 +40,8 @@ ACCENTS = ["Événement à Zürich", "façade", "Straße", "€"]
 
 
 def _pdf_text(data: bytes) -> str:
+    # Only reading the PDF back needs it, and no extra the install syncs carries it.
+    pdfplumber = pytest.importorskip("pdfplumber")
     with pdfplumber.open(io.BytesIO(data)) as pdf:
         return "\n".join(p.extract_text() or "" for p in pdf.pages)
 
