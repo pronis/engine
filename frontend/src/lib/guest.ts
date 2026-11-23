@@ -156,6 +156,16 @@ export function emptyChatHint(guestMode: boolean | null): string {
   return guestMode === true ? 'Ask anything.' : 'Ask anything. Your AI runs locally — private, fast, and always available.';
 }
 
+/**
+ * A friend's app signs in with the owner's Google app, which in Testing mode lets in only the
+ * addresses he listed; Google's "Access blocked" page never says who to ask, so the app does.
+ */
+export function googleTestUserNote(guestMode: boolean | null, env: BuildEnv): string | null {
+  return guestMode === true && !ownerGuestView(env)
+    ? 'Google lets in only the addresses added by the person who shared this app with you. Send them your Google address first.'
+    : null;
+}
+
 /** The Android build: one gate for everything that only makes sense on a phone. */
 export const phoneBuild = (): boolean => !!import.meta.env.VITE_REMOTE_AGENT;
 

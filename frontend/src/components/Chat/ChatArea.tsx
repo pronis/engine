@@ -10,7 +10,7 @@ import { Sparkles, Database, X, Check, Mail, Calendar, FolderOpen } from 'lucide
 import { listConnectors, startServerOAuth } from '../../lib/connectors-api';
 import { connectLink, essentialsFor } from '../../lib/essentials';
 import type { ConnectorInfo } from '../../types/connectors';
-import { emptyChatHint, useGuestMode } from '../../lib/guest';
+import { emptyChatHint, googleTestUserNote, useGuestMode } from '../../lib/guest';
 import { useApprovalCardDuringChat } from '../Dock/ApprovalsTab';
 import { useReviewContext } from '../ReviewConsent';
 
@@ -268,6 +268,11 @@ export function ChatArea() {
                   >
                     {signingIn ? 'Waiting for Google…' : 'Sign in with Google'}
                   </button>
+                )}
+                {essentials.googleSignIn && googleTestUserNote(guestMode, import.meta.env) && (
+                  <p className="text-xs text-center max-w-sm" style={{ color: 'var(--color-text-tertiary)' }}>
+                    {googleTestUserNote(guestMode, import.meta.env)}
+                  </p>
                 )}
               </div>
             )}
