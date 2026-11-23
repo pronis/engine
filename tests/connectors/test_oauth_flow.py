@@ -181,3 +181,95 @@ def test_gdrive_auth_url_returns_consent_url_with_client_id(
     url = conn.auth_url()
     assert "accounts.google.com" in url
     assert "test-id.apps.googleusercontent.com" in url
+
+
+def _google_provider():
+    from openjarvis.connectors.oauth import OAUTH_PROVIDERS
+
+    return next(p for p in OAUTH_PROVIDERS.values() if p.name == "google")
+
+
+@pytest.fixture()
+def _no_stored_client(tmp_path, monkeypatch):
+    import openjarvis.connectors.oauth as oauth_mod
+
+    monkeypatch.setattr(oauth_mod, "_CONNECTORS_DIR", tmp_path / "connectors")
+    for k in (
+        "OPENJARVIS_GOOGLE_CLIENT_ID",
+        "OPENJARVIS_GOOGLE_CLIENT_SECRET",
+        "OPENJARVIS_GOOGLE_CLIENT_FILE",
+    ):
+        monkeypatch.delenv(k, raising=False)
+
+
+@pytest.mark.parametrize("block", ["installed", "web"])
+def test_client_file_supplies_credentials(
+    _no_stored_client, tmp_path, monkeypatch, block
+):
+    from openjarvis.connectors.oauth import get_client_credentials
+
+    f = tmp_path / "client.json"
+    f.write_text('{"%s": {"client_id": "fid", "client_secret": "fsec"}}' % block)
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_FILE", str(f))
+    assert get_client_credentials(_google_provider()) == ("fid", "fsec")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [None, "not json", '{"installed": {"client_id": "x", "client_secret": ""}}', "[]"],
+)
+def test_client_file_missing_or_incomplete_is_none(
+    _no_stored_client, tmp_path, monkeypatch, content
+):
+    from openjarvis.connectors.oauth import get_client_credentials
+
+    f = tmp_path / "client.json"
+    if content is not None:
+        f.write_text(content)
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_FILE", str(f))
+    assert get_client_credentials(_google_provider()) is None
+
+
+def test_env_pair_wins_over_client_file(_no_stored_client, tmp_path, monkeypatch):
+    from openjarvis.connectors.oauth import get_client_credentials
+
+    f = tmp_path / "client.json"
+    f.write_text('{"installed": {"client_id": "fid", "client_secret": "fsec"}}')
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_FILE", str(f))
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_ID", "eid")
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_SECRET", "esec")
+    assert get_client_credentials(_google_provider()) == ("eid", "esec")
+
+
+def test_stored_client_wins_over_client_file(_no_stored_client, tmp_path, monkeypatch):
+    from openjarvis.connectors.oauth import (
+        get_client_credentials,
+        save_client_credentials,
+    )
+
+    provider = _google_provider()
+    (tmp_path / "connectors").mkdir()
+    save_client_credentials(provider, "sid", "ssec")
+    f = tmp_path / "client.json"
+    f.write_text('{"installed": {"client_id": "fid", "client_secret": "fsec"}}')
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_FILE", str(f))
+    assert get_client_credentials(provider) == ("sid", "ssec")
+
+
+def test_token_with_only_drive_scope_connects_drive_not_calendar(tmp_path) -> None:
+    import json
+
+    from openjarvis.connectors.gcalendar import GCalendarConnector
+    from openjarvis.connectors.gdrive import GDriveConnector
+
+    p = tmp_path / "google.json"
+    p.write_text(
+        json.dumps(
+            {
+                "access_token": "ya29.x",
+                "scope": "https://www.googleapis.com/auth/drive openid",
+            }
+        )
+    )
+    assert GDriveConnector(credentials_path=str(p)).is_connected() is True
+    assert GCalendarConnector(credentials_path=str(p)).is_connected() is False

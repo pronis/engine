@@ -299,6 +299,7 @@ def test_oauth_callback_exchanges_and_connects(
         "refresh_token": "1//REAL",
         "token_type": "Bearer",
         "expires_in": 3600,
+        "scope": "https://www.googleapis.com/auth/drive openid",
     }
     with patch.object(oauth_mod, "_exchange_token", return_value=fake_tokens) as ex:
         resp = client.get("/v1/connectors/gdrive/oauth/callback?code=authcode123")
@@ -312,6 +313,7 @@ def test_oauth_callback_exchanges_and_connects(
         saved = json.loads((hermetic_connectors / filename).read_text())
         assert saved["access_token"] == "ya29.REAL"
         assert saved["refresh_token"] == "1//REAL"
+        assert saved["scope"] == "https://www.googleapis.com/auth/drive openid"
 
     # The connector now reports connected, and GET /connectors agrees.
     from openjarvis.connectors.gdrive import GDriveConnector

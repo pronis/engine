@@ -60,6 +60,27 @@ def test_list_connectors(app):
     assert "obsidian" in ids
 
 
+def test_list_hides_broken_and_apple_cards_off_macos(app, monkeypatch):
+    """Apple cards off macOS and WhatsApp/Outlook everywhere stay out of the list."""
+    monkeypatch.setattr("sys.platform", "linux")
+    ids = {c["connector_id"] for c in app.get("/v1/connectors").json()["connectors"]}
+    assert "imap" in ids
+    hidden = {
+        "imessage", "apple_notes", "apple_contacts", "apple_calendar",
+        "apple_health", "apple_music", "whatsapp", "outlook",
+    }  # fmt: skip
+    assert not hidden & ids
+    # Still reachable by id.
+    assert app.get("/v1/connectors/whatsapp").status_code == 200
+
+
+def test_list_keeps_apple_cards_on_macos(app, monkeypatch):
+    monkeypatch.setattr("sys.platform", "darwin")
+    ids = {c["connector_id"] for c in app.get("/v1/connectors").json()["connectors"]}
+    assert "imessage" in ids
+    assert not {"whatsapp", "outlook"} & ids
+
+
 def test_connector_detail(app):
     """GET /v1/connectors/obsidian returns the expected fields."""
     resp = app.get("/v1/connectors/obsidian")

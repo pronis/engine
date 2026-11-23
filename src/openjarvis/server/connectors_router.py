@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Dict, Optional
@@ -140,6 +141,22 @@ try:
 
 except ImportError:
     ConnectRequest = None  # type: ignore[assignment,misc]
+
+
+# Cards the list leaves out: the Apple ones cannot work off macOS, and the UI
+# asks for credentials the WhatsApp and Outlook backends do not take. Only the
+# list hides them; the per-id routes still answer.
+_APPLE_ONLY = frozenset(
+    {
+        "imessage",
+        "apple_notes",
+        "apple_contacts",
+        "apple_calendar",
+        "apple_health",
+        "apple_music",
+    }
+)
+_BROKEN = frozenset({"whatsapp", "outlook"})
 
 
 def create_connectors_router():
@@ -470,7 +487,10 @@ def create_connectors_router():
         """List all registered connectors with their connection status."""
         _ensure_connectors_registered()
         results = []
+        hidden = _BROKEN | (_APPLE_ONLY if sys.platform != "darwin" else frozenset())
         for key in sorted(ConnectorRegistry.keys()):
+            if key in hidden:
+                continue
             try:
                 instance = _get_or_create(key)
                 results.append(_connector_summary(key, instance))
@@ -900,6 +920,9 @@ def create_connectors_router():
             "client_id": client_id,
             "client_secret": client_secret,
         }
+        # Which services the user left ticked; scope_granted reads this.
+        if tokens.get("scope"):
+            payload["scope"] = tokens["scope"]
 
         for filename in provider.credential_files:
             save_tokens(str(_CONNECTORS_DIR / filename), payload)
