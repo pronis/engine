@@ -10,7 +10,7 @@ import { Sparkles, Database, X, Check, Mail, Calendar, FolderOpen } from 'lucide
 import { listConnectors, startServerOAuth } from '../../lib/connectors-api';
 import { connectLink, essentialsFor } from '../../lib/essentials';
 import type { ConnectorInfo } from '../../types/connectors';
-import { emptyChatCardsShown, emptyChatHint, useGuestMode } from '../../lib/guest';
+import { emptyChatHint, useGuestMode } from '../../lib/guest';
 import { useApprovalCardDuringChat } from '../Dock/ApprovalsTab';
 import { useReviewContext } from '../ReviewConsent';
 
@@ -223,7 +223,7 @@ export function ChatArea() {
             </p>
 
             {/* Essentials: mail, calendar and files, until all three are connected */}
-            {emptyChatCardsShown(guestMode) && essentials && essentials.cards.length > 0 && (
+            {essentials && essentials.cards.length > 0 && (
               <div className="flex flex-col items-center gap-3">
                 <div className="flex flex-wrap justify-center gap-3">
                   {essentials.cards.map((card) => {

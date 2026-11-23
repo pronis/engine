@@ -30,7 +30,6 @@ import {
   isNarrow,
   panelStartsOpen,
   sourceHiddenInGuest,
-  emptyChatCardsShown,
   emptyChatHint,
   agentStreamWanted,
   toasterPlacement,
@@ -240,8 +239,6 @@ describe('narrow screens and the phone build', () => {
       expect(sourceHiddenInGuest(id, null)).toBe(false);
     }
     expect(sourceHiddenInGuest('api', true)).toBe(false);
-    expect(emptyChatCardsShown(true)).toBe(false);
-    expect(emptyChatCardsShown(false)).toBe(true);
     expect(emptyChatHint(true)).toBe('Ask anything.');
     expect(emptyChatHint(false)).toContain('locally');
     expect(agentStreamWanted(true)).toBe(false);
