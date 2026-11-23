@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, List, Plus, Send, Square, Trash2, X } from 'lucide-react';
+import { Check, List, Plus, Send, Square, X } from 'lucide-react';
+import { ArmedDelete } from '../components/ArmedDelete';
 import { MessageBubble } from '../components/Chat/MessageBubble';
 import type { ChatMessage, ToolCallInfo } from '../types';
 import {
@@ -23,25 +24,12 @@ function toChatMessage(m: TalkMessage, part: TalkPart, id: string): ChatMessage 
   };
 }
 
-/** Two taps, like the cockpit's cross: the first arms it for three seconds. */
 function DeleteTalk({ disabled, onDelete }: { disabled: boolean; onDelete: () => void }) {
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    if (!armed) return;
-    const t = setTimeout(() => setArmed(false), 3000);
-    return () => clearTimeout(t);
-  }, [armed]);
   return (
-    <button
-      data-talk-delete data-armed={armed || undefined} disabled={disabled}
-      aria-label={armed ? 'Tap again to delete' : 'Delete talk'}
-      title={disabled ? 'The talk on screen cannot be deleted' : armed ? 'Tap again to delete' : 'Move this talk to the Trash'}
-      onClick={() => { if (armed) { setArmed(false); onDelete(); } else setArmed(true); }}
-      className="shrink-0 flex items-center gap-1 px-2 rounded-lg text-xs cursor-pointer disabled:opacity-30 disabled:cursor-default"
-      style={{ color: armed ? 'var(--color-error)' : 'var(--color-text-tertiary)', border: `1px solid ${armed ? 'var(--color-error)' : 'transparent'}` }}
-    >
-      <Trash2 size={15} />{armed && 'Delete'}
-    </button>
+    <ArmedDelete
+      label="Delete talk" title="Move this talk to the Trash" disabledTitle="The talk on screen cannot be deleted"
+      disabled={disabled} size={15} className="shrink-0 px-2" onDelete={onDelete}
+    />
   );
 }
 

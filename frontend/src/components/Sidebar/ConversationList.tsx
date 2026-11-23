@@ -1,4 +1,4 @@
-import { Trash2 } from 'lucide-react';
+import { ArmedDelete } from '../ArmedDelete';
 import { useNavigate } from 'react-router';
 import { useAppStore } from '../../lib/store';
 
@@ -81,26 +81,15 @@ export function ConversationList({ searchQuery }: Props) {
                 {formatRelativeTime(conv.updatedAt)}
               </div>
             </button>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                deleteConversation(conv.id);
-              }}
+            <ArmedDelete
+              label="Delete conversation"
+              title="Delete conversation"
+              disabledTitle="Stop generating before deleting this conversation"
               disabled={isStreaming}
-              className="p-1.5 mr-1 rounded opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100 transition-opacity cursor-pointer disabled:cursor-not-allowed disabled:opacity-30"
-              style={{ color: 'var(--color-text-tertiary)' }}
-              onMouseEnter={(e) => {
-                if (!isStreaming) e.currentTarget.style.color = 'var(--color-error)';
-              }}
-              onMouseLeave={(e) => (e.currentTarget.style.color = 'var(--color-text-tertiary)')}
-              title={
-                isStreaming
-                  ? 'Stop generating before deleting this conversation'
-                  : 'Delete conversation'
-              }
-            >
-              <Trash2 size={14} />
-            </button>
+              size={14}
+              className="shrink-0 p-1.5 mr-1 opacity-0 group-hover:opacity-100 data-[armed]:opacity-100 pointer-coarse:opacity-100 transition-opacity"
+              onDelete={() => deleteConversation(conv.id)}
+            />
           </div>
         );
       })}
