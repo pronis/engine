@@ -1,24 +1,38 @@
 #!/usr/bin/env bash
-# Builds the unsigned Linux x86_64 guest app (AppImage and .deb) on Linux, configured like
+# Builds the unsigned Linux x86_64 app (AppImage and .deb) on Linux, configured like
 # scripts/windows/build-installer.sh: same environment variables, same bundled engine
 # (engine/ with a .engine-bundle stamp), abi3 wheel (wheels/) and pinned uv (bin/uv).
 # Tauri puts those resources in <prefix>/lib/OpenJarvis, which the app's bundle_dir() finds.
 #
 # Build-time settings come from the environment (nothing is tracked):
 #   OPENJARVIS_ENGINE_REPO   git URL of the engine, pinned into the app   (required)
-#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (required)
-#   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required)
+#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (guest build; unset = plain build)
+#   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required with a door)
 #   OPENJARVIS_APP_VERSION   bundle version                              (required)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_UV_VERSION    uv to bundle                                (default: 0.13.1)
 #   OPENJARVIS_UPDATE_KEY    the owner's updater key, as in the Windows script (optional): the
 #                            AppImage then updates itself from the door, and it joins the
 #                            same dist/guest-updates/latest.json, as does the .deb (`linux-x86_64-deb`).
-# Gmail sign-in: see the Windows script (~/.config/hai/google-client.json is embedded by build.rs).
+#
+# Without OPENJARVIS_GUEST_DOOR this is the plain (owner) build: no guest door compiled in
+# (the app keeps its stock model and tool defaults and attaches to a healthy `jarvis serve` on
+# 127.0.0.1:8000, as on a HAI OS box), the updater off with no endpoint at all (the stock one
+# would replace this build with the upstream app), and neither the Gmail client nor an engine
+# read token embedded, since the AppImage is meant to be published. Engine, wheel and uv are
+# bundled as in the guest build, so it also runs on a box without a gateway. A set
+# OPENJARVIS_UPDATE_KEY is ignored there.
+# Gmail sign-in (guest build): see the Windows script (~/.config/hai/google-client.json is embedded by build.rs).
 set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
-: "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
-: "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
+if [ -n "${OPENJARVIS_GUEST_DOOR:-}" ]; then
+  : "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
+else
+  # Plain build: nothing guest-specific or secret reaches rustc (lib.rs and build.rs read these).
+  unset OPENJARVIS_GUEST_DOOR OPENJARVIS_GUEST_MODEL OPENJARVIS_ENGINE_TOKEN OPENJARVIS_UPDATE_KEY
+  export OPENJARVIS_GOOGLE_CLIENT_FILE=/nonexistent/no-google-client.json
+  export OPENJARVIS_ENGINE_TOKEN_FILE=/nonexistent/no-engine-token
+fi
 : "${OPENJARVIS_APP_VERSION:?set OPENJARVIS_APP_VERSION}"
 # The app reports its version with each shared review (frontend/src/lib/reviews.ts).
 export VITE_APP_VERSION="$OPENJARVIS_APP_VERSION"
@@ -72,7 +86,7 @@ fi
 
 # The updater as in the Windows script: off without a key, the door and the owner's key with one.
 updates=""
-if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then
+if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then  # never set in a plain build
   [ -f "$OPENJARVIS_UPDATE_KEY" ] && [ -f "$OPENJARVIS_UPDATE_KEY.pub" ] || {
     echo "FAIL: OPENJARVIS_UPDATE_KEY needs the key file and its .pub beside it" >&2
     exit 1
@@ -84,6 +98,10 @@ if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then
 fi
 config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
   "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv=bin/uv")"
+if [ -z "${OPENJARVIS_GUEST_DOOR:-}" ]; then
+  # `active: false` alone leaves tauri.conf.json's upstream endpoint in the embedded config.
+  config="$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["plugins"]["updater"]={"active": False, "endpoints": [], "pubkey": ""}; print(json.dumps(c))' "$config")"
+fi
 
 cd "$root/frontend"
 [ -d node_modules ] || npm ci
