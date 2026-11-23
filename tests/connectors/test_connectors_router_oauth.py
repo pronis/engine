@@ -331,6 +331,15 @@ def test_oauth_callback_error_param_renders_failure(client: TestClient) -> None:
     assert "access_denied" in resp.text
 
 
+def test_oauth_callback_error_is_shown_as_text_not_markup(client: TestClient) -> None:
+    resp = client.get(
+        "/v1/connectors/gdrive/oauth/callback",
+        params={"error": "<script>x()</script>"},
+    )
+    assert "<script>x()" not in resp.text
+    assert "&lt;script&gt;x()" in resp.text
+
+
 def test_oauth_callback_exchange_failure_renders_error(
     client: TestClient,
 ) -> None:
