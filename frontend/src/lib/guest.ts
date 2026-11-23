@@ -152,11 +152,6 @@ export function sourceHiddenInGuest(id: string, guestMode: boolean | null): bool
   return guestMode === true && GUEST_HIDDEN_SOURCES.includes(id);
 }
 
-/** The empty chat's data-source and messaging shortcuts lead to pages a guest does not have. */
-export function emptyChatCardsShown(guestMode: boolean | null): boolean {
-  return guestMode !== true;
-}
-
 export function emptyChatHint(guestMode: boolean | null): string {
   return guestMode === true ? 'Ask anything.' : 'Ask anything. Your AI runs locally — private, fast, and always available.';
 }
