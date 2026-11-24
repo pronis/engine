@@ -159,7 +159,9 @@ describe('connectors-api sends the Bearer auth header', () => {
     const open = vi.fn();
     vi.stubGlobal('window', { open });
     try {
+      const consent = 'https://accounts.google.com/o/oauth2/v2/auth?state=s';
       fetchMock
+        .mockResolvedValueOnce(okJson({ auth_url: consent }))
         .mockResolvedValueOnce(okJson({ connected: false }))
         .mockResolvedValueOnce(okJson({ connected: true }));
       const { startServerOAuth } = await freshConnectorsApi();
@@ -174,10 +176,30 @@ describe('connectors-api sends the Bearer auth header', () => {
       await flow;
 
       expect(resolved).toBe(true);
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+      // A popup on the engine route sends no header, so an engine with a key refused it:
+      // the start goes through apiFetch and the popup opens the provider's page instead.
+      expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/v1\/connectors\/spotify\/oauth\/start$/);
+      expect(authHeaderSent()).toBe('Bearer sk-local-123');
       expect(open).toHaveBeenCalledOnce();
+      expect(open.mock.calls[0][0]).toBe(consent);
     } finally {
       vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('OAuth start opens nothing and says why when the engine refuses it', async () => {
+    const open = vi.fn();
+    vi.stubGlobal('window', { open });
+    try {
+      fetchMock.mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'No client credentials' }), { status: 400 }),
+      );
+      const { startServerOAuth } = await freshConnectorsApi();
+      await expect(startServerOAuth('gdrive')).rejects.toThrow('No client credentials');
+      expect(open).not.toHaveBeenCalled();
+    } finally {
       vi.unstubAllGlobals();
     }
   });

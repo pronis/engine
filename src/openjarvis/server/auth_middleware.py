@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import re
 import secrets
 from collections.abc import Mapping
 from pathlib import Path
@@ -16,6 +17,7 @@ from starlette.responses import JSONResponse
 logger = logging.getLogger(__name__)
 
 _WS_AUTH_PROTOCOL = "openjarvis.auth.v1"
+_OAUTH_CALLBACK = re.compile(r"/v1/connectors/[A-Za-z0-9_-]+/oauth/callback")
 _WS_KEY_PROTOCOL_PREFIX = "openjarvis.key.b64url."
 
 
@@ -175,7 +177,13 @@ class AuthMiddleware(BaseHTTPMiddleware):
         payload shape — useful reconnaissance for probing the authenticated
         endpoints. This only applies when an API key is configured at all, so
         keyless local use is unchanged.
+
+        The OAuth callback is the one ``/v1`` route left open: the provider's
+        redirect cannot carry a bearer token, and the route acts only on a
+        single-use ``state`` that an authenticated ``/oauth/start`` minted.
         """
+        if _OAUTH_CALLBACK.fullmatch(path):
+            return False
         return (
             path.startswith("/v1/")
             or path.startswith("/api/")
