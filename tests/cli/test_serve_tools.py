@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import pytest
 
-from openjarvis.cli.serve import _resolve_allowed_tools, _resolve_server_cors_origins
+from openjarvis.cli.serve import (
+    _registered_tools,
+    _resolve_allowed_tools,
+    _resolve_server_cors_origins,
+)
 from openjarvis.core.config import JarvisConfig
 
 
@@ -70,3 +74,10 @@ def test_cors_config_is_used_without_environment(monkeypatch):
     origins = _resolve_server_cors_origins(["http://localhost:5173"])
 
     assert origins == ["http://localhost:5173"]
+
+
+def test_served_tools_include_the_browser_tools_when_enabled():
+    """A browser_* name in [tools] enabled is offered by serve, as by managed agents."""
+    tools = _registered_tools({"browser_navigate", "browser_click"})
+    names = {t.spec.name for t in tools}
+    assert names == {"browser_navigate", "browser_click"}

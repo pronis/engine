@@ -172,6 +172,9 @@ class BaseTool(ABC):
     is_local: bool = True
     #: Labels every successful result carries, on top of what is detected in its text.
     output_taint: frozenset = frozenset()
+    #: Where the cockpit's tools menu files it, "/"-separated ("Google/Calendar"), so a
+    #: whole family switches off at once; empty falls back to ``spec.category``.
+    group: str = ""
 
     @property
     @abstractmethod

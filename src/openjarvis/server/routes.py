@@ -1873,7 +1873,11 @@ async def server_info(request: Request):
         # Talk's tools menu in the cockpit lists these; it may switch any of them off
         # for a turn (talk_scope.TOOLS_OFF_HEADER).
         "tools": [
-            {"name": t.spec.name, "about": _first_sentence(t.spec.description)}
+            {
+                "name": t.spec.name,
+                "about": _first_sentence(t.spec.description),
+                "group": getattr(t, "group", "") or t.spec.category or "other",
+            }
             for t in getattr(agent, "_tools", None) or []
             if t.spec.name != "tool_search"
         ],

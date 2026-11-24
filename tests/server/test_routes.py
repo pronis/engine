@@ -2074,17 +2074,32 @@ def test_info_says_how_much_memory_a_local_model_gets(client, monkeypatch):
 def test_info_lists_the_agent_tools_for_talks_tools_menu():
     from types import SimpleNamespace
 
-    def tool(name: str, description: str):
-        return SimpleNamespace(spec=SimpleNamespace(name=name, description=description))
+    from openjarvis.tools.gcalendar_tools import CalendarAddEventTool
+    from openjarvis.tools.gmail_read import GmailSearchTool
+
+    def tool(name: str, description: str, category: str = ""):
+        return SimpleNamespace(
+            spec=SimpleNamespace(name=name, description=description, category=category)
+        )
 
     agent = _make_agent()
     agent._tools = [
-        tool("mail", "The owner's mail. Read only."),
+        tool("mail", "The owner's mail. Read only.", "system"),
         tool("tool_search", "x"),
+        tool("mcp_thing", "From a server."),
+        CalendarAddEventTool(),
+        GmailSearchTool(),
     ]
     app = create_app(
         _make_engine(), "test-model", agent=agent, config=_test_config()
     )
     with patch("openjarvis.server.routes._model_memory_gb", return_value=1.0):
         info = TestClient(app).get("/v1/info").json()
-    assert info["tools"] == [{"name": "mail", "about": "The owner's mail."}]
+    assert info["tools"][:2] == [
+        {"name": "mail", "about": "The owner's mail.", "group": "system"},
+        {"name": "mcp_thing", "about": "From a server.", "group": "other"},
+    ]
+    assert [(t["name"], t["group"]) for t in info["tools"][2:]] == [
+        ("calendar_add_event", "Google/Calendar"),
+        ("gmail_search_emails", "Google/Gmail"),
+    ]
