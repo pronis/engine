@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional
 from urllib.parse import quote
 
@@ -401,7 +401,7 @@ class GCalendarConnector(BaseConnector):
         # Default to 24 hours ago so we don't dump the entire calendar history
         if since is None:
             since = datetime.now() - timedelta(days=1)
-        time_min = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        time_min = since.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
         synced = 0
 
