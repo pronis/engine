@@ -971,8 +971,15 @@ def create_connectors_router():
         for filename in provider.credential_files:
             save_tokens(str(_CONNECTORS_DIR / filename), payload)
 
-        # Clear cached instance so it picks up new credentials
-        _instances.pop(connector_id, None)
+        # One consent covers every service of the provider: refresh each cached
+        # instance and fill the ones the user left ticked, as POST /connect does.
+        for cid in provider.connector_ids:
+            _instances.pop(cid, None)
+            if not ConnectorRegistry.contains(cid):
+                continue
+            instance = _get_or_create(cid)
+            if instance.is_connected():
+                _start_sync(cid, instance)
 
         _style = "font-family:system-ui;text-align:center;padding:60px"
         return HTMLResponse(

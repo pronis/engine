@@ -101,6 +101,9 @@ def hermetic_connectors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
         "openjarvis.connectors.spotify",
         "openjarvis.connectors.strava",
     ]
+    # A module imported earlier in the run already registered its connector;
+    # reloading it into a populated registry raises "already has an entry".
+    ConnectorRegistry.clear()
     for name in google_mods:
         module = importlib.import_module(name)
         # Always execute each decorator under the patched config root. Merely
@@ -468,3 +471,47 @@ def test_oauth_start_names_the_consent_page_as_json_with_a_state(
     client.post("/v1/connectors/gdrive/connect", json={"code": _CLIENT_PAIR})
     first, second = _state(client), _state(client)
     assert len(first) >= 32 and first != second
+
+
+def test_oauth_callback_starts_a_sync_for_every_service_the_sign_in_granted(
+    client: TestClient,
+) -> None:
+    """One Google sign-in (the new chat's button) fills Drive and Calendar at once.
+
+    Before the fix the callback only wrote the tokens: a sign-in from a new
+    chat left ``sync_state`` empty until someone pressed Sync on each card.
+    """
+    import threading
+    import time
+
+    import openjarvis.connectors.oauth as oauth_mod
+    from openjarvis.connectors.sync_engine import SyncEngine
+
+    client.post("/v1/connectors/gdrive/connect", json={"code": _CLIENT_PAIR})
+    synced: list[str] = []
+    done = threading.Event()
+
+    def _fake_sync(self: Any, connector: Any, **_: Any) -> int:
+        synced.append(connector.connector_id)
+        if len(synced) >= 2:
+            done.set()
+        return 0
+
+    tokens = {
+        "access_token": "ya29.REAL",
+        "refresh_token": "1//REAL",
+        "scope": f"{oauth_mod.GOOGLE_DRIVE_SCOPE} {oauth_mod.GOOGLE_CALENDAR_SCOPE}",
+    }
+    with (
+        patch.object(oauth_mod, "_exchange_token", return_value=tokens),
+        patch.object(SyncEngine, "sync", _fake_sync),
+    ):
+        resp = client.get(
+            "/v1/connectors/gcalendar/oauth/callback",
+            params={"code": "authcode123", "state": _state(client, "gcalendar")},
+        )
+        assert resp.status_code == 200, resp.text
+        assert done.wait(10), synced
+        time.sleep(0.2)  # a third, ungranted service would have started by now
+
+    assert sorted(synced) == ["gcalendar", "gdrive"]
