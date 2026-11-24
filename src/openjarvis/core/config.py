@@ -1185,6 +1185,10 @@ class AgentConfig:
     system_prompt: str = ""  # inline system prompt (takes precedence if set)
     system_prompt_path: str = ""  # path to system prompt file (.txt, .md)
     context_from_memory: bool = True  # inject relevant memory context into prompts
+    # Calls one search tool (web_search, vault_find, gmail_search_emails...) may
+    # make in one turn; the next is refused with "answer with what you have".
+    # 0 = no cap. See agents/loop_guard.py.
+    search_budget: int = 3
     # Pasted text over this many tokens is read section by section (0 = off);
     # sections are long_input_chunk_tokens each. See server/long_input.py.
     long_input_tokens: int = 6000

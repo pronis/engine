@@ -499,7 +499,7 @@ class ToolUsingAgent(BaseAgent):
             from openjarvis.agents.loop_guard import LoopGuard, LoopGuardConfig
 
             if loop_guard_config is None:
-                loop_guard_config = LoopGuardConfig()
+                loop_guard_config = loop_guard_config_from_engine()
             elif isinstance(loop_guard_config, dict):
                 loop_guard_config = LoopGuardConfig(**loop_guard_config)
             if loop_guard_config.enabled:
@@ -543,6 +543,16 @@ class ToolUsingAgent(BaseAgent):
             executor.begin_session(
                 [message.text for message in messages if message.text]
             )
+
+
+def loop_guard_config_from_engine() -> Any:
+    """The loop guard's defaults with the engine config's ``agent.search_budget``."""
+    from openjarvis.agents.loop_guard import LoopGuardConfig
+
+    try:
+        return LoopGuardConfig(search_budget=load_config().agent.search_budget)
+    except Exception:  # noqa: BLE001 - a config that fails to load keeps the default
+        return LoopGuardConfig()
 
 
 __all__ = ["AgentContext", "AgentResult", "BaseAgent", "ToolUsingAgent"]

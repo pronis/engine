@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import deque
 from dataclasses import dataclass
 from typing import Optional
@@ -20,6 +21,18 @@ class LoopGuardConfig:
     poll_tool_budget: int = 5  # max calls to same polling tool
     max_context_messages: int = 100  # context overflow threshold
     warn_before_block: bool = True  # warn on first cycle, block on second
+    # Calls one search tool may make in one turn; 0 = no cap. No warning first.
+    search_budget: int = 3
+
+
+# A search tool's name has `search` or `find` as a word, or is `docs`; `tool_search`
+# loads tools rather than searching content, and `research` is a whole job.
+_SEARCH_NAME = re.compile(r"(^|_)(search|find)(_|$)")
+
+
+def is_search_tool(name: str) -> bool:
+    """Whether *name* counts against ``search_budget``."""
+    return name != "tool_search" and (name == "docs" or bool(_SEARCH_NAME.search(name)))
 
 
 @dataclass(slots=True)
@@ -53,6 +66,7 @@ class LoopGuard:
         self._per_tool_counts: dict[str, int] = {}
         # Track cycle keys that have already been warned (for warn-before-block)
         self._warned_cycles: set[str] = set()
+        self._search_counts: dict[str, int] = {}
 
         try:
             from openjarvis._rust_bridge import get_rust_module
@@ -70,6 +84,25 @@ class LoopGuard:
 
     def check_call(self, tool_name: str, arguments: str) -> LoopVerdict:
         """Check whether a tool call should proceed or be blocked."""
+        budget = self._config.search_budget
+        if budget > 0 and is_search_tool(tool_name):
+            count = self._search_counts.get(tool_name, 0) + 1
+            self._search_counts[tool_name] = count
+            if count > budget:
+                # A local model rewords a search for something absent 5 to 7 times
+                # (tool_live_eval, 2026-11-24); the answer it owes is "not found".
+                self._emit_triggered("search_budget", tool_name)
+                return LoopVerdict(
+                    blocked=True,
+                    reason=(
+                        f"this {tool_name} call did not run. {tool_name} already"
+                        f" ran {budget} times in this turn, the most allowed, and"
+                        f" no further {tool_name} search will run in this turn,"
+                        " whatever its wording."
+                        " Answer now from what the earlier searches returned, and say"
+                        " plainly what was not found."
+                    ),
+                )
         if self._rust_impl is not None:
             rust_result = self._rust_impl.check(tool_name, arguments)
             # Support both raw Rust return (str | None) and LoopVerdict
@@ -215,6 +248,7 @@ class LoopGuard:
         self._tool_sequence.clear()
         self._per_tool_counts.clear()
         self._warned_cycles.clear()
+        self._search_counts.clear()
         if self._rust_impl is not None:
             self._rust_impl.reset()
 
@@ -240,4 +274,4 @@ class LoopGuard:
             )
 
 
-__all__ = ["LoopGuard", "LoopGuardConfig", "LoopVerdict"]
+__all__ = ["LoopGuard", "LoopGuardConfig", "LoopVerdict", "is_search_tool"]
