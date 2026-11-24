@@ -29,6 +29,14 @@ SECRET: contextvars.ContextVar[bool] = contextvars.ContextVar(
     "hai_talk_secret", default=False
 )
 
+#: Tools the owner switched off for this turn in Talk's tools menu, comma-separated.
+#: Any caller may send it: it only ever narrows what the agent is offered.
+TOOLS_OFF_HEADER = "x-hai-tools-off"
+_MAX_OFF = 256
+TOOLS_OFF: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
+    "hai_tools_off", default=frozenset()
+)
+
 #: Who a private managed agent answers (someone other than the owner, such as a
 #: trusted ``@jarvis`` caller), or "" for the owner. While set, a tool whose output is
 #: secret asks the owner first, and every call the gate is asked about is answered by
@@ -50,6 +58,16 @@ def begin(talk: str, secret: bool = False) -> None:
 
 def current() -> str:
     return TALK.get()
+
+
+def begin_tools_off(header: str) -> None:
+    """Set on every request, so a worker thread never keeps a past turn's switches."""
+    names = (n.strip() for n in str(header or "").split(",")[:_MAX_OFF])
+    TOOLS_OFF.set(frozenset(n for n in names if n and len(n) <= _ID_CHARS))
+
+
+def tools_off() -> frozenset[str]:
+    return TOOLS_OFF.get()
 
 
 def begin_agent(config: object) -> None:

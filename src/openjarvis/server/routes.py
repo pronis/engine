@@ -197,6 +197,7 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     turn_id = request.headers.get(turn_stop.HEADER)
     if turn_id:
         turn_stop.begin(turn_id)
+    talk_scope.begin_tools_off(request.headers.get(talk_scope.TOOLS_OFF_HEADER, ""))
     # A talk keys this conversation's taint and the owner's per-talk grant, so only
     # the cockpit's own principals may name one; anyone else is an unnamed conversation.
     security = getattr(config, "security", None)
@@ -1856,7 +1857,9 @@ async def reset_telemetry():
 
 @router.get("/v1/info")
 async def server_info(request: Request):
-    """Return server configuration: model, agent, engine."""
+    """Return server configuration: model, agent, engine, the agent's tools."""
+    from openjarvis.tools._stubs import _first_sentence
+
     agent = getattr(request.app.state, "agent", None)
     agent_id = getattr(agent, "agent_id", None) if agent else None
     # Fall back to configured agent name if agent didn't instantiate
@@ -1867,6 +1870,13 @@ async def server_info(request: Request):
         "agent": agent_id,
         "engine": getattr(request.app.state, "engine_name", ""),
         "model_memory_gb": _model_memory_gb(),
+        # Talk's tools menu in the cockpit lists these; it may switch any of them off
+        # for a turn (talk_scope.TOOLS_OFF_HEADER).
+        "tools": [
+            {"name": t.spec.name, "about": _first_sentence(t.spec.description)}
+            for t in getattr(agent, "_tools", None) or []
+            if t.spec.name != "tool_search"
+        ],
     }
 
 
