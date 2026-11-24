@@ -2076,6 +2076,7 @@ def test_info_lists_the_agent_tools_for_talks_tools_menu():
 
     from openjarvis.tools.gcalendar_tools import CalendarAddEventTool
     from openjarvis.tools.gmail_read import GmailSearchTool
+    from openjarvis.tools.imap_draft import ImapDraftTool
 
     def tool(name: str, description: str, category: str = ""):
         return SimpleNamespace(
@@ -2089,6 +2090,7 @@ def test_info_lists_the_agent_tools_for_talks_tools_menu():
         tool("mcp_thing", "From a server."),
         CalendarAddEventTool(),
         GmailSearchTool(),
+        ImapDraftTool(),
     ]
     app = create_app(
         _make_engine(), "test-model", agent=agent, config=_test_config()
@@ -2102,4 +2104,5 @@ def test_info_lists_the_agent_tools_for_talks_tools_menu():
     assert [(t["name"], t["group"]) for t in info["tools"][2:]] == [
         ("calendar_add_event", "Google/Calendar"),
         ("gmail_search_emails", "Google/Gmail"),
+        ("imap_draft", "mail"),  # a GmailDraftTool subclass, but not Google
     ]

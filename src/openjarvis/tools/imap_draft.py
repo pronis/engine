@@ -97,6 +97,7 @@ class ImapDraftTool(GmailDraftTool):
     """
 
     tool_id = "imap_draft"
+    group = "mail"  # not Google: it would inherit "Google/Gmail" from gmail_draft
 
     def sink_target(self, params: dict, context: Any) -> str | None:
         """Unknown recipients (as ``gmail_draft``), plus every attachment: a file
