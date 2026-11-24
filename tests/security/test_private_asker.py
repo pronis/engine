@@ -166,3 +166,46 @@ def test_a_friend_cannot_answer_their_own_card_in_the_chat(store) -> None:
     assert answer_from_channel(store, channel="whatsapp", sender="ada", text="yes",
                                trust="trusted") is None
     assert store.get_action(row.id).status == STATUS_PENDING
+
+
+# -- an agent pinned to vaults: the tool may waive its own card (room bots) ----
+
+
+class _Note(_Day):
+    tool_id = "vault_read"
+
+    def __init__(self, waive: object) -> None:
+        self._waive = waive
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(name="vault_read", description="a note",
+                        requires_confirmation=True)
+
+    def skips_card(self, params: dict) -> object:
+        return self._waive
+
+    def execute(self, **params: Any) -> ToolResult:
+        return ToolResult(tool_name="vault_read", content="agenda", success=True)
+
+
+def test_the_pin_is_set_from_the_config_and_cleared_by_the_next_run() -> None:
+    talk_scope.begin_agent({"private": True, "vaults": ["team", 3, ""]})
+    assert talk_scope.vaults() == ("team",)
+    talk_scope.begin_agent({})
+    assert talk_scope.vaults() == ()
+    talk_scope.begin_agent({"vaults": "team"})
+    assert talk_scope.vaults() == ()
+
+
+@pytest.mark.parametrize(
+    "waive, asked_once", [(True, False), (False, True), ("yes", True)]
+)
+def test_a_card_is_skipped_only_when_the_tool_answers_true(waive, asked_once) -> None:
+    talk_scope.begin_agent({"private": True, "asker": "bot", "vaults": ["team"]})
+    asked: list[str] = []
+    executor = ToolExecutor([_Note(waive)], interactive=True,
+                            confirm_callback=lambda p: asked.append(p) or False)
+    result = executor.execute(ToolCall(id="1", name="vault_read", arguments="{}"))
+    assert bool(asked) is asked_once
+    assert result.success is not asked_once

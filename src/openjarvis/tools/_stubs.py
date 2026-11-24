@@ -590,6 +590,15 @@ class ToolExecutor:
         for_someone_else = bool(talk_scope.asker()) and TaintLabel.SECRET in (
             getattr(tool, "output_taint", None) or ()
         )
+        # The tool may say this call needs no card: a vault read the owner listed as
+        # cardless, from an agent pinned to that vault (hai-research). Taint asks above
+        # are never skipped this way.
+        skips_card = getattr(tool, "skips_card", None)
+        if not confirmed and callable(skips_card) and skips_card(params) is True:
+            logger.info(
+                "%s ran without a card: the owner listed it cardless", tool_call.name
+            )
+            confirmed = True
         if (tool.spec.requires_confirmation or for_someone_else) and not confirmed:
             gate = getattr(self._confirm_callback, "__self__", None)
             covers = getattr(gate, "covers", None)
