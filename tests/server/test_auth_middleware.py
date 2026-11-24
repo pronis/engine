@@ -141,3 +141,20 @@ class TestApiDocsAreGated:
         app = _make_app("oj_sk_test123")
         with TestClient(app) as c:
             assert c.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("path", "open_"),
+    [
+        ("/v1/connectors/gdrive/oauth/callback", True),
+        ("/v1/connectors/gdrive/oauth/start", False),
+        ("/v1/connectors/gdrive/oauth/callback/x", False),
+        ("/v1/connectors/a/b/oauth/callback", False),
+        ("/v1/connectors/gdrive", False),
+    ],
+)
+def test_only_the_oauth_callback_is_open_without_a_key(path, open_):
+    """Google's redirect carries no bearer token; the route checks a state."""
+    from openjarvis.server.auth_middleware import AuthMiddleware as M
+
+    assert M._requires_auth(path) is not open_

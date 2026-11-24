@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import html
 import logging
+import secrets
 import sys
 import threading
+import time
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
@@ -41,6 +43,10 @@ def _taint_tracking() -> bool:
         return is_tracking(load_config().security)
     except Exception:  # noqa: BLE001 - a sync must not fail on config errors
         return False
+
+
+# How long a consent page may stay open before its callback is refused.
+_OAUTH_STATE_TTL_S = 600.0
 
 
 def _require_writer(request: Request) -> None:
@@ -181,6 +187,10 @@ def create_connectors_router():
 
     router = APIRouter(prefix="/v1/connectors", tags=["connectors"])
     writer = [Depends(_require_writer)]
+    # state -> (connector_id, minted at): one per consent page opened by an
+    # authenticated /oauth/start. The callback carries no bearer token (Google's
+    # redirect cannot), so a valid, unused state is what lets it in.
+    _oauth_states: Dict[str, tuple] = {}
 
     # ------------------------------------------------------------------
     # Helpers
@@ -801,10 +811,13 @@ def create_connectors_router():
             "status": "disconnected",
         }
 
-    @router.get("/{connector_id}/oauth/start")
+    @router.get("/{connector_id}/oauth/start", dependencies=writer)
     async def oauth_start(connector_id: str, request: Request):
-        """Redirect to the OAuth provider's consent page.
+        """Redirect to the OAuth provider's consent page, or name it as JSON.
 
+        A browser page on an engine that wants a bearer token cannot open this
+        route in a popup (a popup sends no header), so it fetches it with
+        ``Accept: application/json`` and opens the ``auth_url`` it returns.
         The callback will come back to /v1/connectors/{id}/oauth/callback.
         """
         from urllib.parse import urlencode
@@ -835,17 +848,27 @@ def create_connectors_router():
         base_url = str(request.base_url).rstrip("/")
         callback_url = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
 
+        now = time.monotonic()
+        for old, (_, minted) in list(_oauth_states.items()):
+            if now - minted > _OAUTH_STATE_TTL_S:
+                _oauth_states.pop(old, None)
+        state = secrets.token_urlsafe(32)
+        _oauth_states[state] = (connector_id, now)
+
         params = {
             "client_id": client_id,
             "redirect_uri": callback_url,
             "response_type": "code",
             "scope": " ".join(provider.scopes),
+            "state": state,
             **provider.extra_auth_params,
         }
         auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
 
-        from fastapi.responses import RedirectResponse
+        from fastapi.responses import JSONResponse, RedirectResponse
 
+        if "application/json" in request.headers.get("accept", ""):
+            return JSONResponse({"auth_url": auth_url})
         return RedirectResponse(url=auth_url)
 
     @router.get("/{connector_id}/oauth/callback")
@@ -855,8 +878,14 @@ def create_connectors_router():
         request: Request,
         code: str = "",
         error: str = "",
+        state: str = "",
     ):
-        """Handle OAuth callback from the provider."""
+        """Handle OAuth callback from the provider.
+
+        Open without a bearer token (``AuthMiddleware`` exempts this path), so
+        it acts only on a ``state`` that an authenticated /oauth/start minted
+        for this connector, once, within ``_OAUTH_STATE_TTL_S``.
+        """
         from fastapi.responses import HTMLResponse
 
         from openjarvis.connectors.oauth import (
@@ -869,6 +898,16 @@ def create_connectors_router():
         )
 
         _ensure_connectors_registered()
+
+        minted = _oauth_states.pop(state, None) if state else None
+        if (
+            minted is None
+            or minted[0] != connector_id
+            or time.monotonic() - minted[1] > _OAUTH_STATE_TTL_S
+        ):
+            raise HTTPException(
+                400, "Unknown or expired sign-in; start it again from the app"
+            )
 
         _reject_pending_disconnect(connector_id)
 

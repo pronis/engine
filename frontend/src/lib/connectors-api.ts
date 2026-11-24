@@ -1,4 +1,4 @@
-import { apiFetch, getBase } from './api';
+import { apiFetch } from './api';
 import type { ConnectorInfo, SyncStatus, ConnectRequest, ConnectResponse } from '../types/connectors';
 
 // ---------------------------------------------------------------------------
@@ -42,9 +42,18 @@ export async function connectSource(id: string, req: ConnectRequest): Promise<Co
 /** Open the server-side OAuth consent flow in a popup and resolve once the
  *  connector reports connected (or reject on timeout). Reused for any OAuth
  *  connector whose /connect returned `oauth_required` (issue #512). */
-export function startServerOAuth(id: string, oauthStartPath?: string): Promise<void> {
+export async function startServerOAuth(id: string, oauthStartPath?: string): Promise<void> {
   const path = oauthStartPath || `/v1/connectors/${encodeURIComponent(id)}/oauth/start`;
-  window.open(`${getBase()}${path}`, '_blank', 'width=600,height=700');
+  // A popup sends no Authorization header, so an engine that wants a token refuses it: ask for
+  // the consent page's address with the token, then open that.
+  // shortcut: opened after the fetch, so a browser may block the popup if the engine takes over ~5 s to answer.
+  const res = await apiFetch(path, { headers: { Accept: 'application/json' } });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: res.statusText }));
+    throw new Error(err.detail || `Failed to start sign-in for ${id}: ${res.status}`);
+  }
+  const { auth_url } = (await res.json()) as { auth_url: string };
+  window.open(auth_url, '_blank', 'width=600,height=700');
   return new Promise((resolve, reject) => {
     const interval = setInterval(async () => {
       try {

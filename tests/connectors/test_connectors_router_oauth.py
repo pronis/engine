@@ -137,6 +137,18 @@ def client(hermetic_connectors: Path) -> Iterator[TestClient]:
 # ---------------------------------------------------------------------------
 
 
+def _state(client: TestClient, connector_id: str = "gdrive") -> str:
+    """The single-use state an authenticated /oauth/start mints for a consent page."""
+    from urllib.parse import parse_qs, urlparse
+
+    resp = client.get(
+        f"/v1/connectors/{connector_id}/oauth/start",
+        headers={"Accept": "application/json"},
+    )
+    assert resp.status_code == 200, resp.text
+    return parse_qs(urlparse(resp.json()["auth_url"]).query)["state"][0]
+
+
 @pytest.mark.parametrize(
     "connector_id", ["gdrive", "gcalendar", "gcontacts", "gmail", "google_tasks"]
 )
@@ -302,7 +314,10 @@ def test_oauth_callback_exchanges_and_connects(
         "scope": "https://www.googleapis.com/auth/drive openid",
     }
     with patch.object(oauth_mod, "_exchange_token", return_value=fake_tokens) as ex:
-        resp = client.get("/v1/connectors/gdrive/oauth/callback?code=authcode123")
+        resp = client.get(
+            "/v1/connectors/gdrive/oauth/callback",
+            params={"code": "authcode123", "state": _state(client)},
+        )
 
     assert resp.status_code == 200, resp.text
     assert "Connected!" in resp.text
@@ -326,15 +341,20 @@ def test_oauth_callback_exchanges_and_connects(
 
 
 def test_oauth_callback_error_param_renders_failure(client: TestClient) -> None:
-    resp = client.get("/v1/connectors/gdrive/oauth/callback?error=access_denied")
+    client.post("/v1/connectors/gdrive/connect", json={"code": _CLIENT_PAIR})
+    resp = client.get(
+        "/v1/connectors/gdrive/oauth/callback",
+        params={"error": "access_denied", "state": _state(client)},
+    )
     assert resp.status_code == 400
     assert "access_denied" in resp.text
 
 
 def test_oauth_callback_error_is_shown_as_text_not_markup(client: TestClient) -> None:
+    client.post("/v1/connectors/gdrive/connect", json={"code": _CLIENT_PAIR})
     resp = client.get(
         "/v1/connectors/gdrive/oauth/callback",
-        params={"error": "<script>x()</script>"},
+        params={"error": "<script>x()</script>", "state": _state(client)},
     )
     assert "<script>x()" not in resp.text
     assert "&lt;script&gt;x()" in resp.text
@@ -351,7 +371,10 @@ def test_oauth_callback_exchange_failure_renders_error(
         raise RuntimeError("token endpoint 400")
 
     with patch.object(oauth_mod, "_exchange_token", side_effect=_boom):
-        resp = client.get("/v1/connectors/gdrive/oauth/callback?code=bad")
+        resp = client.get(
+            "/v1/connectors/gdrive/oauth/callback",
+            params={"code": "bad", "state": _state(client)},
+        )
 
     assert resp.status_code == 500
     assert "Token Exchange Failed" in resp.text
@@ -370,7 +393,10 @@ def test_oauth_callback_rejects_missing_access_token_without_false_success(
         "_exchange_token",
         return_value={"refresh_token": "refresh-only"},
     ):
-        resp = client.get("/v1/connectors/spotify/oauth/callback?code=bad-payload")
+        resp = client.get(
+            "/v1/connectors/spotify/oauth/callback",
+            params={"code": "bad-payload", "state": _state(client, "spotify")},
+        )
 
     assert resp.status_code == 500
     assert "Token Exchange Failed" in resp.text
@@ -404,3 +430,41 @@ def test_connector_list_says_whether_a_google_app_is_on_the_box(
     client_file.write_text(json.dumps({"installed": installed}))
     monkeypatch.setenv("OPENJARVIS_GOOGLE_CLIENT_FILE", str(client_file))
     assert has_google_app() is True
+
+
+def test_oauth_callback_acts_only_on_a_state_its_start_minted(
+    client: TestClient, hermetic_connectors: Path
+) -> None:
+    # The callback is open to a request with no bearer token, so the state is its guard.
+    import openjarvis.connectors.oauth as oauth_mod
+
+    client.post("/v1/connectors/gdrive/connect", json={"code": _CLIENT_PAIR})
+    good = _state(client)
+    tokens = {"access_token": "ya29.X", "token_type": "Bearer", "expires_in": 3600}
+
+    def back(state: str | None, connector_id: str = "gdrive") -> int:
+        params = {"code": "c"} if state is None else {"code": "c", "state": state}
+        url = f"/v1/connectors/{connector_id}/oauth/callback"
+        return client.get(url, params=params).status_code
+
+    with patch.object(oauth_mod, "_exchange_token", return_value=tokens) as ex:
+        assert back(None) == 400
+        assert back("forged") == 400
+        assert back(good + "x") == 400
+        # minted for gdrive: another connector's callback refuses it and uses it up
+        other = _state(client)
+        assert back(other, "gcalendar") == 400
+        assert back(other) == 400
+        ex.assert_not_called()
+
+        assert back(good) == 200
+        assert back(good) == 400  # single use
+        assert ex.call_count == 1
+
+
+def test_oauth_start_names_the_consent_page_as_json_with_a_state(
+    client: TestClient,
+) -> None:
+    client.post("/v1/connectors/gdrive/connect", json={"code": _CLIENT_PAIR})
+    first, second = _state(client), _state(client)
+    assert len(first) >= 32 and first != second
