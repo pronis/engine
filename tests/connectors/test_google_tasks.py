@@ -70,3 +70,16 @@ def test_sync_yields_tasks(connector):
     assert docs[0].title == "Review PR #42"
     assert docs[0].metadata["status"] == "needsAction"
     assert docs[1].metadata["status"] == "completed"
+
+
+def test_sync_sends_updated_min_as_rfc3339_utc(connector):
+    """The sync engine's checkpoint is timezone-aware ("...+00:00"); appending
+    "Z" to its isoformat() sent "+00:00Z" and Google answered 400 on every
+    re-sync after the first (2026-11-24)."""
+    with patch(
+        "openjarvis.connectors.google_tasks._tasks_api_get",
+        side_effect=[_TASK_LISTS_RESPONSE, {"items": []}],
+    ) as api:
+        since = datetime.fromisoformat("2026-11-24T10:36:13.356169+00:00")
+        assert list(connector.sync(since=since)) == []
+    assert api.call_args.kwargs["params"]["updatedMin"] == "2026-11-24T10:36:13Z"

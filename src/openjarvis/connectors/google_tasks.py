@@ -5,7 +5,7 @@ Uses OAuth2 tokens via the shared Google OAuth helper module.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional
 
@@ -88,7 +88,11 @@ class GoogleTasksConnector(BaseConnector):
                 "showHidden": "false",
             }
             if since:
-                params["updatedMin"] = since.isoformat() + "Z"
+                # RFC 3339 in UTC: the checkpoint is tz-aware, so isoformat()+"Z"
+                # gave "+00:00Z" and a 400 (a naive since is local time).
+                params["updatedMin"] = since.astimezone(timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"
+                )
 
             tasks = call_with_refresh(
                 _tasks_api_get,
