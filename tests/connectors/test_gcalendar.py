@@ -192,3 +192,42 @@ def test_registry() -> None:
     assert ConnectorRegistry.contains("gcalendar")
     cls = ConnectorRegistry.get("gcalendar")
     assert cls.connector_id == "gcalendar"
+
+
+def test_calendar_and_event_ids_are_escaped_in_every_api_url() -> None:
+    """Subscribed calendars have ids like ``en.be#holiday@group.v.calendar.google.com``:
+    an unescaped ``#`` starts the URL fragment, so Google answered 404 and the sync
+    skipped the calendar without a word."""
+    from openjarvis.connectors import gcalendar
+
+    calendar_id = "en.be#holiday@group.v.calendar.google.com"
+    event_id = "evt/1#x"
+    seen: List[str] = []
+
+    class _Resp:
+        def raise_for_status(self) -> None:
+            pass
+
+        def json(self) -> dict:
+            return {}
+
+    def _record(url: str, **_kw) -> _Resp:
+        seen.append(url)
+        return _Resp()
+
+    with (
+        patch.object(gcalendar.httpx, "get", _record),
+        patch.object(gcalendar.httpx, "patch", _record),
+    ):
+        gcalendar._gcal_api_events_list("tok", calendar_id)
+        gcalendar._gcal_api_event_get("tok", calendar_id, event_id)
+        gcalendar._gcal_api_event_patch("tok", calendar_id, event_id, {})
+
+    assert len(seen) == 3
+    for url in seen:
+        path = url.removeprefix(gcalendar._GCAL_API_BASE)
+        assert path.startswith(
+            "/calendars/en.be%23holiday@group.v.calendar.google.com/"
+        )
+        assert "#" not in path
+    assert seen[1].endswith("/events/evt%2F1%23x")
