@@ -42,6 +42,12 @@ TOOLS_OFF: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
 #: secret asks the owner first, and every call the gate is asked about is answered by
 #: the owner alone, never by the bar or a remembered rule.
 ASKER: contextvars.ContextVar[str] = contextvars.ContextVar("hai_asker", default="")
+#: The vaults a managed agent is pinned to (its config's ``vaults``), or () for none.
+#: The vault tools refuse any other; it grants nothing by itself (see ``skips_card``
+#: in hai-research), since any engine token holder can create an agent.
+VAULTS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+    "hai_vaults", default=()
+)
 #: The asker's label when a private agent's config names none.
 SOMEONE_ELSE = "someone else"
 _ASKER_CHARS = 80
@@ -83,6 +89,15 @@ def begin_agent(config: object) -> None:
         label = (asker.strip() if isinstance(asker, str) else "")[:_ASKER_CHARS]
         label = label or SOMEONE_ELSE
     ASKER.set(label)
+    pinned = cfg.get("vaults")
+    if not isinstance(pinned, list):
+        pinned = []
+    VAULTS.set(tuple(str(v)[:_ID_CHARS] for v in pinned if isinstance(v, str) and v))
+
+
+def vaults() -> tuple[str, ...]:
+    """The vaults this managed agent may read, first one the default; () for no pin."""
+    return VAULTS.get()
 
 
 def asker() -> str:
