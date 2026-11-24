@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, PropertyMock, patch
 import pytest
 
 from openjarvis.core.registry import ToolRegistry
+from openjarvis.tools._stubs import BaseTool
 
 # ---------------------------------------------------------------------------
 # Helpers — mock the _session before importing tools
@@ -1115,3 +1116,52 @@ def test_acting_on_a_page_asks_the_owner_and_reading_does_not():
     for tool in (BrowserNavigateTool, BrowserExtractTool, BrowserScreenshotTool):
         assert tool().spec.requires_confirmation is False
         assert tool().spec.name not in ALWAYS_ASK
+
+
+def test_every_browser_tool_drives_the_page_from_one_thread():
+    """Playwright's sync API only works on the thread that started it, and the
+    engine runs each tool call on any of its workers: a navigate on one worker
+    then a screenshot on another failed with "cannot switch to a different
+    thread" (live eval, 2026-11-24)."""
+    import threading
+
+    from openjarvis.tools import browser, browser_axtree
+
+    tools = [
+        browser.BrowserNavigateTool,
+        browser.BrowserClickTool,
+        browser.BrowserTypeTool,
+        browser.BrowserScreenshotTool,
+        browser.BrowserExtractTool,
+        browser_axtree.BrowserAXTreeTool,
+    ]
+    # Population from the modules, not ToolRegistry: other tests clear it.
+    defined = {
+        obj
+        for module in (browser, browser_axtree)
+        for obj in vars(module).values()
+        if isinstance(obj, type) and issubclass(obj, BaseTool) and obj is not BaseTool
+    }
+    assert defined == set(tools), "a browser tool was added"
+
+    threads: set[threading.Thread] = set()
+
+    def record(*_a, **_kw):
+        threads.add(threading.current_thread())
+        return MagicMock()
+
+    page = MagicMock()
+    for method in ("goto", "title", "inner_text", "screenshot", "content", "fill"):
+        getattr(page, method).side_effect = record
+    page.frames = []
+    session = _make_mock_session(page)
+    params = {"url": "https://example.org", "selector": "a", "text": "x"}
+    with (
+        patch.object(browser, "_session", session),
+        patch.object(browser_axtree, "_session", session),
+    ):
+        for tool in tools:
+            worker = threading.Thread(target=tool().execute, kwargs=params)
+            worker.start()
+            worker.join()
+    assert len(threads) == 1, threads

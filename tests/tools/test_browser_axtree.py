@@ -119,3 +119,24 @@ class TestBrowserAXTreeTool:
             result = tool.execute()
         assert result.success is False
         assert "AX tree extraction error" in result.content
+
+
+def test_execute_uses_the_aria_snapshot_when_playwright_has_no_accessibility():
+    """Playwright 1.57 removed ``page.accessibility``: every call failed with
+    "'Page' object has no attribute 'accessibility'" on 1.63."""
+    from unittest.mock import MagicMock, patch
+
+    from openjarvis.tools.browser_axtree import BrowserAXTreeTool
+
+    page = MagicMock(spec=["locator"])
+    page.locator.return_value.aria_snapshot.return_value = (
+        '- heading "Hi" [level=1]\n- list:\n  - listitem:\n    - link "One"'
+    )
+    session = MagicMock()
+    session.page = page
+    with patch("openjarvis.tools.browser_axtree._session", session):
+        result = BrowserAXTreeTool().execute(max_depth=2)
+    assert result.success
+    assert result.content == '- heading "Hi" [level=1]\n- list:\n  - listitem:'
+    assert result.metadata["node_count"] == 3
+    page.locator.assert_called_once_with("body")
