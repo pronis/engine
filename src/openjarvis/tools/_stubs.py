@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
+from openjarvis.security import talk_scope
 from openjarvis.security.taint import (
     EXTERNAL_SINKS,
     INJECTION_KEY,
@@ -389,6 +390,18 @@ class ToolExecutor:
                 content=f"Unknown tool: {tool_call.name}",
                 success=False,
             )
+        if tool_call.name in talk_scope.tools_off():
+            # Hidden from the offer is not enough: a model can still name a tool
+            # it saw earlier in the talk.
+            return ToolResult(
+                tool_name=tool_call.name,
+                content=(
+                    f"The {tool_call.name} tool is switched off for this talk by the"
+                    " owner (Talk's tools menu), so it did not run. Answer without it,"
+                    " or say that it is off."
+                ),
+                success=False,
+            )
 
         # Parse arguments
         try:
@@ -574,8 +587,6 @@ class ToolExecutor:
         # Confirmation check for sensitive tools. A private agent answers someone other
         # than the owner, so a tool whose output is secret (his calendar, a note) asks
         # him first too (D.131).
-        from openjarvis.security import talk_scope
-
         for_someone_else = bool(talk_scope.asker()) and TaintLabel.SECRET in (
             getattr(tool, "output_taint", None) or ()
         )
@@ -817,9 +828,14 @@ class ToolExecutor:
             safe[key] = value
         return safe
 
+    @staticmethod
+    def _offered(tool: BaseTool) -> bool:
+        """Available now, and not switched off for this turn in Talk's tools menu."""
+        return tool.spec.name not in talk_scope.tools_off() and tool.available()
+
     def available_tools(self) -> List[ToolSpec]:
         """Return specs for all available tools."""
-        return [t.spec for t in self._tools.values() if t.available()]
+        return [t.spec for t in self._tools.values() if self._offered(t)]
 
     def deferred_tools(self) -> List[BaseTool]:
         """Available tools outside ``core`` (none when ``core`` is empty)."""
@@ -828,7 +844,7 @@ class ToolExecutor:
         return [
             t
             for name, t in self._tools.items()
-            if name not in self._core and name != "tool_search" and t.available()
+            if name not in self._core and name != "tool_search" and self._offered(t)
         ]
 
     def unloaded_tools(self) -> List[BaseTool]:
@@ -852,7 +868,7 @@ class ToolExecutor:
             )
         if not self._core:
             return [
-                t.to_openai_function() for t in self._tools.values() if t.available()
+                t.to_openai_function() for t in self._tools.values() if self._offered(t)
             ]
         from openjarvis.tools.tool_search import rank_tools, user_query
 
@@ -874,7 +890,7 @@ class ToolExecutor:
             *(by_name[n] for n in names if n in by_name),
             self._tools["tool_search"],
         ]
-        return [t.to_openai_function() for t in order if t.available()]
+        return [t.to_openai_function() for t in order if self._offered(t)]
 
 
 def _first_sentence(text: str) -> str:

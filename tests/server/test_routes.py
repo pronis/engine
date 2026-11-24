@@ -333,6 +333,24 @@ class TestMemoryServiceWiring:
         assert chat({"Authorization": "Bearer owner-secret"}) == 200
         assert seen == [("", False), ("talk-a", True)]
 
+    def test_tools_off_header_reaches_the_turn_and_not_the_next(self):
+        from openjarvis.security import talk_scope
+
+        seen: list[frozenset] = []
+        engine = _make_engine(content="reply")
+        engine.generate.side_effect = lambda *a, **k: (
+            seen.append(talk_scope.tools_off()),
+            {"content": "reply", "usage": {}},
+        )[1]
+        client = TestClient(create_app(engine, "test-model", config=_test_config()))
+        for headers in ({talk_scope.TOOLS_OFF_HEADER: "mail,docs"}, {}):
+            assert client.post(
+                "/v1/chat/completions", headers=headers,
+                json={"model": "test-model",
+                      "messages": [{"role": "user", "content": "q"}]},
+            ).status_code == 200
+        assert seen == [frozenset({"mail", "docs"}), frozenset()]
+
     def test_no_memory_service_is_noop(self):
         engine = _make_engine()
         app = create_app(
@@ -2051,3 +2069,22 @@ def test_info_says_how_much_memory_a_local_model_gets(client, monkeypatch):
     hw = HardwareInfo(ram_gb=64.0, gpu=GpuInfo(vendor="nvidia", name="x", vram_gb=8.0))
     assert client.get("/v1/info").json()["model_memory_gb"] == 7.2  # VRAM first
     routes._model_memory_gb.cache_clear()
+
+
+def test_info_lists_the_agent_tools_for_talks_tools_menu():
+    from types import SimpleNamespace
+
+    def tool(name: str, description: str):
+        return SimpleNamespace(spec=SimpleNamespace(name=name, description=description))
+
+    agent = _make_agent()
+    agent._tools = [
+        tool("mail", "The owner's mail. Read only."),
+        tool("tool_search", "x"),
+    ]
+    app = create_app(
+        _make_engine(), "test-model", agent=agent, config=_test_config()
+    )
+    with patch("openjarvis.server.routes._model_memory_gb", return_value=1.0):
+        info = TestClient(app).get("/v1/info").json()
+    assert info["tools"] == [{"name": "mail", "about": "The owner's mail."}]
