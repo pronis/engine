@@ -63,6 +63,30 @@ def _resolve_allowed_tools(config: object) -> tuple[set[str], bool]:
     return allowed, True
 
 
+def _registered_tools(allowed: set[str]) -> list:
+    """Instances of the registered tools named in ``allowed``.
+
+    Registers through ``ensure_registries_populated``, as managed agents do: a bare
+    ``import openjarvis.tools`` leaves the browser tools out of the registry, so a
+    ``browser_*`` name in ``[tools] enabled`` was silently never offered (D.144).
+    """
+    from openjarvis.agents.tool_resolver import ensure_registries_populated
+    from openjarvis.core.registry import ToolRegistry
+    from openjarvis.tools._stubs import BaseTool
+
+    ensure_registries_populated()
+    tools = []
+    for name in ToolRegistry.keys():
+        if name not in allowed:
+            continue
+        entry = ToolRegistry.get(name)
+        if isinstance(entry, type) and issubclass(entry, BaseTool):
+            tools.append(entry())
+        elif isinstance(entry, BaseTool):
+            tools.append(entry)
+    return tools
+
+
 def _unique_model_ids(model_ids: list[str]) -> list[str]:
     """Return model ids in first-seen order without duplicates."""
     unique: list[str] = []
@@ -400,23 +424,8 @@ def serve(
                         agent_kwargs["capability_policy"] = sec.capability_policy
                     if sec.rate_limiter is not None:
                         agent_kwargs["rate_limiter"] = sec.rate_limiter
-                    import openjarvis.tools  # noqa: F401  # trigger registration
-                    from openjarvis.core.registry import ToolRegistry
-                    from openjarvis.tools._stubs import BaseTool
-
                     allowed, tools_configured = _resolve_allowed_tools(config)
-
-                    tools = []
-                    for name in ToolRegistry.keys():
-                        if name not in allowed:
-                            continue
-                        tool_cls = ToolRegistry.get(name)
-                        if isinstance(tool_cls, type) and issubclass(
-                            tool_cls, BaseTool
-                        ):
-                            tools.append(tool_cls())
-                        elif isinstance(tool_cls, BaseTool):
-                            tools.append(tool_cls)
+                    tools = _registered_tools(allowed)
 
                     # MCP server tools from config.tools.mcp.servers
                     # (#461 — these were silently dropped).
@@ -538,20 +547,8 @@ def serve(
                 if AgentRegistry.contains(channel_agent):
                     _ch_cls = AgentRegistry.get(channel_agent)
                     if getattr(_ch_cls, "accepts_tools", False):
-                        import openjarvis.tools
-                        from openjarvis.core.registry import ToolRegistry
-                        from openjarvis.tools._stubs import BaseTool
-
                         _allowed, _tools_configured = _resolve_allowed_tools(config)
-
-                        for _tname in ToolRegistry.keys():
-                            if _tname not in _allowed:
-                                continue
-                            _tcls = ToolRegistry.get(_tname)
-                            if isinstance(_tcls, type) and issubclass(_tcls, BaseTool):
-                                _channel_tools.append(_tcls())
-                            elif isinstance(_tcls, BaseTool):
-                                _channel_tools.append(_tcls)
+                        _channel_tools.extend(_registered_tools(_allowed))
 
                         # Reuse the process-owned MCP pool so channels do not
                         # open a second transport to every configured server.

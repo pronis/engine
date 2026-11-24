@@ -14,6 +14,8 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 class _GmailAccountTool(BaseTool):
     """A Gmail tool: offered only while the Gmail account is connected."""
 
+    group = "Google/Gmail"
+
     def available(self) -> bool:
         # Reads the token file, never the network; a missing or corrupt file
         # means not connected.

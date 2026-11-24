@@ -13,6 +13,7 @@ from openjarvis.tools._stubs import SinkContext
 class _Drive(GoogleTool):
     connector = "openjarvis.connectors.gdrive:GDriveConnector"
     service = "Google Drive"
+    group = "Google/Drive"
 
 
 @ToolRegistry.register("gdrive_search_files")

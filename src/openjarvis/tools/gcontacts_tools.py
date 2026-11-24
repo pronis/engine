@@ -12,6 +12,7 @@ from openjarvis.tools._google import GoogleReadTool, GoogleTool
 class _Contacts(GoogleTool):
     connector = "openjarvis.connectors.gcontacts:GContactsConnector"
     service = "Google Contacts"
+    group = "Google/Contacts"
 
 
 @ToolRegistry.register("contacts_find")

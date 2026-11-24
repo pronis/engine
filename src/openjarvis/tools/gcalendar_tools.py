@@ -12,6 +12,7 @@ from openjarvis.tools._google import GoogleReadTool, GoogleTool
 class _Calendar(GoogleTool):
     connector = "openjarvis.connectors.gcalendar:GCalendarConnector"
     service = "Google Calendar"
+    group = "Google/Calendar"
 
 
 @ToolRegistry.register("calendar_get_events_today")
