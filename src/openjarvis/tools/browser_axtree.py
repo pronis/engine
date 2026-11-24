@@ -18,9 +18,12 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 # This is imported at module level so tests can patch
 # ``openjarvis.tools.browser_axtree._session``.
 try:
-    from openjarvis.tools.browser import _session
+    from openjarvis.tools.browser import _session, on_browser_thread
 except Exception:  # pragma: no cover — optional dependency
     _session = None  # type: ignore[assignment]
+
+    def on_browser_thread(execute):  # type: ignore[no-redef]
+        return execute
 
 
 @ToolRegistry.register("browser_axtree")
@@ -52,6 +55,7 @@ class BrowserAXTreeTool(BaseTool):
             required_capabilities=["network:fetch"],
         )
 
+    @on_browser_thread
     def execute(self, **params: Any) -> ToolResult:
         max_depth = params.get("max_depth", 10)
 
@@ -71,6 +75,8 @@ class BrowserAXTreeTool(BaseTool):
             )
 
         try:
+            if getattr(page, "accessibility", None) is None:
+                return self._aria_snapshot(page, max_depth)
             snapshot = page.accessibility.snapshot()
             if not snapshot:
                 return ToolResult(
@@ -93,6 +99,28 @@ class BrowserAXTreeTool(BaseTool):
                 content=f"AX tree extraction error: {exc}",
                 success=False,
             )
+
+    @staticmethod
+    def _aria_snapshot(page: Any, max_depth: int) -> ToolResult:
+        """Playwright 1.57 removed ``page.accessibility``; its ARIA snapshot (an
+        indented outline, two spaces a level) replaces it."""
+        lines = [
+            line
+            for line in page.locator("body").aria_snapshot().splitlines()
+            if (len(line) - len(line.lstrip(" "))) // 2 < max_depth
+        ]
+        if not lines:
+            return ToolResult(
+                tool_name="browser_axtree",
+                content="No accessibility tree available.",
+                success=False,
+            )
+        return ToolResult(
+            tool_name="browser_axtree",
+            content="\n".join(lines),
+            success=True,
+            metadata={"node_count": len(lines)},
+        )
 
 
 def _format_axtree(

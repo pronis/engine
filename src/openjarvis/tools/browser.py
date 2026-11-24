@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import base64
-from typing import Any
+import functools
+import threading
+from typing import Any, Callable
 
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
-from openjarvis.tools._stubs import BaseTool, ToolSpec
+from openjarvis.tools._stubs import BaseTool, ToolSpec, _BoundedToolRunner
 
 
 class _BrowserSession:
@@ -45,6 +47,29 @@ class _BrowserSession:
 
 
 _session = _BrowserSession()
+
+# Playwright's sync API only works on the thread that started it, and the engine
+# runs each tool call on any of its workers: every browser tool runs here.
+_browser_thread = _BoundedToolRunner(max_workers=1, max_pending=8)
+
+
+def on_browser_thread(execute: Callable[..., ToolResult]) -> Callable[..., ToolResult]:
+    """Run a browser tool's ``execute`` on the one thread that owns the page."""
+
+    @functools.wraps(execute)
+    def run(self: BaseTool, **params: Any) -> ToolResult:
+        if threading.current_thread() in _browser_thread._threads:
+            return execute(self, **params)
+        future = _browser_thread.submit(functools.partial(execute, self), **params)
+        if future is None:
+            return ToolResult(
+                tool_name=self.spec.name,
+                content="The browser is busy with other calls; try again shortly.",
+                success=False,
+            )
+        return future.result()
+
+    return run
 
 
 # ---------------------------------------------------------------------------
@@ -88,6 +113,7 @@ class BrowserNavigateTool(BaseTool):
             required_capabilities=["network:fetch"],
         )
 
+    @on_browser_thread
     def execute(self, **params: Any) -> ToolResult:
         url = params.get("url", "")
         if not url:
@@ -226,6 +252,7 @@ class BrowserClickTool(BaseTool):
         " result results item element link button option entry row".split()
     ) | frozenset(_ORDINALS)
 
+    @on_browser_thread
     def execute(self, **params: Any) -> ToolResult:
         # Models routinely name this param `target`, `text`, `element` or
         # `query` instead of `selector`; rejecting those costs the whole
@@ -429,6 +456,7 @@ class BrowserTypeTool(BaseTool):
             requires_confirmation=True,
         )
 
+    @on_browser_thread
     def execute(self, **params: Any) -> ToolResult:
         selector = params.get("selector", "")
         text = params.get("text", "")
@@ -515,6 +543,7 @@ class BrowserScreenshotTool(BaseTool):
             category="browser",
         )
 
+    @on_browser_thread
     def execute(self, **params: Any) -> ToolResult:
         path = params.get("path")
         full_page = params.get("full_page", False)
@@ -598,6 +627,7 @@ class BrowserExtractTool(BaseTool):
             category="browser",
         )
 
+    @on_browser_thread
     def execute(self, **params: Any) -> ToolResult:
         selector = params.get("selector", "body")
         extract_type = params.get("extract_type", "text")
