@@ -138,6 +138,31 @@ class TestOnAsksFirst:
         assert result.success is False
         assert sink.calls == []
 
+    def test_a_run_for_someone_else_is_refused_with_no_question_asked(self) -> None:
+        # A room bot or trusted caller: their tainted turn never waits on the owner.
+        from openjarvis.security import talk_scope
+
+        _configure(sink_policy_asks=True)
+        asked: List[str] = []
+        sink = _Sink()
+        executor = ToolExecutor(
+            [sink],
+            interactive=True,
+            confirm_callback=lambda prompt: asked.append(prompt) or True,
+        )
+        token = talk_scope.ASKER.set("Ada (matrix)")
+        try:
+            result = executor.execute(_call(), taint=SECRET)
+            clean = executor.execute(_call())
+        finally:
+            talk_scope.ASKER.reset(token)
+
+        assert result.success is False
+        assert "secret" in result.content
+        assert asked == []
+        assert clean.success is True
+        assert sink.calls == [{}]
+
 
 class TestThePromptTheGateSees:
     def test_the_taint_pattern_matches_and_keeps_the_arguments_whole(self) -> None:
