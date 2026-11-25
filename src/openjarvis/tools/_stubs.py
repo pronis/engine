@@ -531,7 +531,13 @@ class ToolExecutor:
                 # gate this is a policy hit and not an ordinary confirmation, so
                 # an "always approve this tool" rule cannot silently cover it.
                 approved = False
-                if sink_policy_asks() and self._confirm_callback is not None:
+                # A run for someone else (a room bot, a trusted caller) is refused
+                # outright: their tainted turn never waits on the owner's card.
+                if (
+                    sink_policy_asks()
+                    and self._confirm_callback is not None
+                    and not talk_scope.asker()
+                ):
                     labels = ", ".join(
                         sorted(label.value for label in effective.labels)
                     )
