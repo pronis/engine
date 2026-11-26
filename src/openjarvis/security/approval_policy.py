@@ -67,6 +67,8 @@ ALWAYS_ASK: FrozenSet[str] = frozenset(
         "research_private", "vault_read", "code", "imap_draft",
         # A click or a keystroke can submit a form on a live site.
         "browser_click", "browser_type",
+        # Restarts a service other people's sessions run through.
+        "myst_restart",
     }
 )
 

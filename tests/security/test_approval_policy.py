@@ -577,6 +577,10 @@ class TestNamesSecret:
     def test_code_always_asks(self) -> None:
         assert ap.always_asks("code", ap.READ) is True
 
+    def test_myst_restart_always_asks(self) -> None:
+        assert ap.always_asks("myst_restart", None) is True
+        assert ap.always_asks("myst_status", None) is False
+
 
 class TestSecretGate:
     def test_asks_below_every_bar_and_ignores_a_remembered_rule(
