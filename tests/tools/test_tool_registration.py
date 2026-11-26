@@ -30,6 +30,8 @@ EXPECTED_TOOLS = {
     "web_search",
     # weather.py
     "get_weather",
+    # fx_macro.py
+    "fx_macro_data",
     # code_interpreter.py
     "code_interpreter",
     # code_interpreter_docker.py
@@ -47,6 +49,8 @@ EXPECTED_TOOLS = {
     "channel_status",
     # http_request.py
     "http_request",
+    # docker_shell_exec.py
+    "docker_shell_exec",
     # shell_exec.py
     "shell_exec",
     # memory_manage.py
@@ -72,6 +76,8 @@ EXPECTED_TOOLS = {
     "audio_transcribe",
     # text_to_speech.py
     "text_to_speech",
+    # digest_collect.py
+    "digest_collect",
     # knowledge_tools.py
     "kg_add_entity",
     "kg_add_relation",
@@ -84,6 +90,22 @@ EXPECTED_TOOLS = {
     # apple_calendar.py
     "calendar_upcoming",
     "calendar_search",
+    # knowledge_search.py
+    "knowledge_search",
+    # browser.py
+    "browser_navigate",
+    "browser_click",
+    "browser_type",
+    "browser_screenshot",
+    "browser_extract",
+    # browser_axtree.py
+    "browser_axtree",
+    # proactive_tools.py
+    "check_permission",
+    "queue_action",
+    "get_pending_actions",
+    "record_decision",
+    "execute_pending_actions",
 }
 
 
@@ -92,9 +114,9 @@ def _reload_tool_modules() -> None:
 
     The autouse ``_clean_registries`` fixture clears all registries before each
     test.  A plain ``import openjarvis.tools`` won't re-register because the
-    submodules are already cached in ``sys.modules``.  We must reload the
-    individual submodules so their class-level ``@ToolRegistry.register``
-    decorators execute again.
+    submodules are already cached in ``sys.modules``.  We ensure the package is
+    imported, then reload the individual submodules so their class-level
+    ``@ToolRegistry.register`` decorators execute again.
     """
     # Run alone, nothing has imported the package yet, so there is nothing to reload.
     import openjarvis.tools  # noqa: F401
@@ -153,6 +175,31 @@ def test_calendar_tools_register_when_connector_is_imported_first():
                 "import openjarvis.connectors.apple_calendar; "
                 "from openjarvis.core.registry import ToolRegistry; "
                 "expected = {'calendar_upcoming', 'calendar_search'}; "
+                "missing = expected - set(ToolRegistry.keys()); "
+                "assert not missing, f'Missing tools: {sorted(missing)}'"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_package_import_registers_knowledge_browser_and_proactive_tools():
+    """Package import registers knowledge_search, browser, and proactive tools."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import openjarvis.tools; "
+                "from openjarvis.core.registry import ToolRegistry; "
+                "expected = {"
+                "'knowledge_search', 'browser_navigate', 'browser_axtree', "
+                "'check_permission', 'queue_action'"
+                "}; "
                 "missing = expected - set(ToolRegistry.keys()); "
                 "assert not missing, f'Missing tools: {sorted(missing)}'"
             ),

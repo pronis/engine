@@ -8,7 +8,7 @@ import { ChatError, MODEL_DOWN, OFFLINE_NOTE, chatErrorFromBody, describeChatErr
 import { savedLang } from '../../lib/guestGuide';
 import { registry, useSource } from '../../lib/sources';
 import { notifyAnswerReady } from '../../lib/answer-notify';
-import { extractDocumentText, fetchSavings, getBase, transcribeAudio } from '../../lib/api';
+import { extractDocumentText, fetchSavings, transcribeAudio } from '../../lib/api';
 import {
   ATTACH_ACCEPT,
   MAX_PICTURES,
@@ -26,6 +26,7 @@ import { listConnectors, getSyncStatus } from '../../lib/connectors-api';
 import { serializeToolCallArguments } from '../../lib/tool-call';
 import { carryPictures, keepPictures, shrinkPicture, takeCarried, withPictures } from '../../lib/pictures';
 import {
+  audioFromCompletionChunk,
   engineFromCompletionChunk,
   modelDisplayName,
   modelNameFromCompletionChunk,
@@ -362,6 +363,7 @@ export function InputArea() {
     let accumulatedContent = '';
     let usage: TokenUsage | undefined;
     let complexity: { score: number; tier: string; suggested_max_tokens: number } | undefined;
+    let audioMeta: { url: string } | undefined;
     let routedEngine: string | undefined;
     let modelName: string | undefined;
     const toolCalls: ToolCallInfo[] = [];
@@ -644,6 +646,7 @@ export function InputArea() {
             const delta = data.choices?.[0]?.delta;
             if (data.usage) usage = data.usage;
             if (data.complexity) complexity = data.complexity;
+            audioMeta = audioFromCompletionChunk(data) ?? audioMeta;
             routedEngine = engineFromCompletionChunk(data) ?? routedEngine;
             modelName = modelNameFromCompletionChunk(data) ?? modelName;
             if (delta?.content) {
@@ -728,19 +731,8 @@ export function InputArea() {
         complexity_tier: complexity?.tier,
         suggested_max_tokens: complexity?.suggested_max_tokens,
       };
-      // Check if the response has digest audio available
-      let audioMeta: { url: string } | undefined;
-      try {
-        const digestRes = await fetch(`${getBase()}/api/digest`);
-        if (digestRes.ok) {
-          const digest = await digestRes.json();
-          if (digest.audio_available) {
-            audioMeta = { url: `${getBase()}/api/digest/audio` };
-          }
-        }
-      } catch {
-        // Not a digest response or server unavailable — skip
-      }
+      // audioMeta comes from the completion itself, above: the server sets it
+      // only when this run produced audio.
 
       updateLastAssistant(
         convId,

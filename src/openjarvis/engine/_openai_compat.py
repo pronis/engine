@@ -352,8 +352,10 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     if chunk is None:
                         continue
                     note_answered_model(model, chunk.get("model"))
-                    # A usage frame carries ``"choices": []``: nothing to index.
-                    delta = (chunk.get("choices") or [{}])[0].get("delta", {})
+                    # The final chunk may carry ``"choices": []`` (usage-only
+                    # chunk, as sent by OpenAI-style gateways).
+                    choice = (chunk.get("choices") or [{}])[0]
+                    delta = choice.get("delta") or {}
                     content = delta.get("content")
                     if content:
                         yield content
@@ -412,8 +414,10 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     except json.JSONDecodeError:
                         continue
                     _raise_error_frame(chunk)
+                    # The final chunk may carry ``"choices": []`` with only
+                    # ``usage``; keep the usage instead of raising IndexError.
                     choice = (chunk.get("choices") or [{}])[0]
-                    delta = choice.get("delta", {})
+                    delta = choice.get("delta") or {}
                     finish = choice.get("finish_reason")
                     content = delta.get("content")
                     tool_calls = delta.get("tool_calls")

@@ -2,6 +2,7 @@ import type { QueueInfo, ResearchEvent, SSEEvent } from '../types';
 import { getBase, authHeaders } from './api';
 import { chatErrorFromResponse } from './chat-error';
 import { watchHidden, whenResumed } from './resume';
+import { timeZoneHeaders } from './timezone';
 
 export interface ChatRequest {
   model: string;
@@ -54,7 +55,7 @@ async function* streamChatOnce(
   const base = getBase();
   const response = await fetch(`${base}/v1/chat/completions`, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: authHeaders({ 'Content-Type': 'application/json', ...timeZoneHeaders() }),
     body: JSON.stringify(request),
     signal,
   });

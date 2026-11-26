@@ -9,6 +9,23 @@ struct PatternDef {
     regex: Regex,
     threat: ThreatLevel,
     description: &'static str,
+    /// Optional post-filter for matches the regex engine cannot express (no look-around).
+    check: Option<fn(&str, usize, usize) -> bool>,
+}
+
+/// True when `text[start..end]` is a real dotted-quad: every octet <= 255 and the match is not
+/// part of a longer dotted number (e.g. "2.432.902.008.176.640.000" or a version like "1.2.3.4.5").
+fn is_standalone_ipv4(text: &str, start: usize, end: usize) -> bool {
+    let m = &text[start..end];
+    if m.split('.')
+        .any(|o| o.parse::<u16>().map_or(true, |n| n > 255))
+    {
+        return false;
+    }
+    let b = text.as_bytes();
+    let joined_before = start >= 2 && b[start - 1] == b'.' && b[start - 2].is_ascii_digit();
+    let joined_after = end + 1 < b.len() && b[end] == b'.' && b[end + 1].is_ascii_digit();
+    !(joined_before || joined_after)
 }
 
 macro_rules! pattern {
@@ -18,6 +35,16 @@ macro_rules! pattern {
             regex: Regex::new($pat).unwrap(),
             threat: $threat,
             description: $desc,
+            check: None,
+        }
+    };
+    ($name:expr, $pat:expr, $threat:expr, $desc:expr, $check:expr) => {
+        PatternDef {
+            name: $name,
+            regex: Regex::new($pat).unwrap(),
+            threat: $threat,
+            description: $desc,
+            check: Some($check),
         }
     };
 }
@@ -123,13 +150,15 @@ static PII_PATTERNS: Lazy<Vec<PatternDef>> = Lazy::new(|| {
             "us_phone",
             r"\b(?:\+1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b",
             ThreatLevel::Medium,
-            "US phone number"
+            "US phone number",
+            not_touching_decimal_point
         ),
         pattern!(
             "ipv4_address",
             r"\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b",
             ThreatLevel::Low,
-            "IPv4 address"
+            "IPv4 address",
+            is_standalone_ipv4
         ),
     ]
 });
@@ -147,12 +176,18 @@ fn touches_decimal_point(text: &str, start: usize, end: usize) -> bool {
     followed_by_decimal || preceded_by_decimal
 }
 
+fn not_touching_decimal_point(text: &str, start: usize, end: usize) -> bool {
+    !touches_decimal_point(text, start, end)
+}
+
 fn scan_with_patterns(text: &str, patterns: &[PatternDef]) -> ScanResult {
     let mut findings = Vec::new();
     for p in patterns {
         for m in p.regex.find_iter(text) {
-            if p.name == "us_phone" && touches_decimal_point(text, m.start(), m.end()) {
-                continue;
+            if let Some(check) = p.check {
+                if !check(text, m.start(), m.end()) {
+                    continue;
+                }
             }
             findings.push(ScanFinding {
                 pattern_name: p.name.to_string(),
@@ -170,18 +205,21 @@ fn scan_with_patterns(text: &str, patterns: &[PatternDef]) -> ScanResult {
 fn redact_with_patterns(text: &str, patterns: &[PatternDef]) -> String {
     let mut result = text.to_string();
     for p in patterns {
-        let haystack = result.clone();
-        result = p
-            .regex
-            .replace_all(&haystack, |caps: &regex::Captures| {
-                let m = caps.get(0).unwrap();
-                if p.name == "us_phone" && touches_decimal_point(&haystack, m.start(), m.end()) {
-                    m.as_str().to_string()
-                } else {
-                    format!("[REDACTED:{}]", p.name)
+        let marker = format!("[REDACTED:{}]", p.name);
+        let mut out = String::with_capacity(result.len());
+        let mut last = 0;
+        for m in p.regex.find_iter(&result) {
+            if let Some(check) = p.check {
+                if !check(&result, m.start(), m.end()) {
+                    continue;
                 }
-            })
-            .to_string();
+            }
+            out.push_str(&result[last..m.start()]);
+            out.push_str(&marker);
+            last = m.end();
+        }
+        out.push_str(&result[last..]);
+        result = out;
     }
     result
 }
@@ -269,6 +307,32 @@ mod tests {
         assert!(!result.clean());
         assert_eq!(result.findings[0].pattern_name, "us_ssn");
         assert_eq!(result.highest_threat(), Some(ThreatLevel::Critical));
+    }
+
+    #[test]
+    fn test_us_phone_skips_decimal_numbers() {
+        let scanner = PIIScanner::new();
+        assert!(!scanner.scan("call 555 123 4567").clean());
+        assert!(scanner.scan("ts 1757263163.056999").clean());
+        assert_eq!(
+            scanner.redact("ts 1757263163.056999 or 555-123-4567"),
+            "ts 1757263163.056999 or [REDACTED:us_phone]"
+        );
+    }
+
+    #[test]
+    fn test_ipv4_real_and_false_positives() {
+        let scanner = PIIScanner::new();
+        assert!(!scanner.scan("server 200.10.20.30 ok").clean());
+        assert!(scanner
+            .scan("factorial of 21 is 51.090.942.171.709.440.000")
+            .clean());
+        assert!(scanner.scan("version 1.2.3.4.5").clean());
+        assert!(scanner.scan("999.1.1.1").clean());
+        assert_eq!(
+            scanner.redact("a 2.432.902.008.176.640.000 b 8.8.8.8"),
+            "a 2.432.902.008.176.640.000 b [REDACTED:ipv4_address]"
+        );
     }
 
     #[test]
