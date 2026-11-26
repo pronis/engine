@@ -143,6 +143,8 @@ interface Settings {
   speechDefaultOn?: boolean;
   // Guest mode hides Agents, Cockpit and Get Started unless this is on.
   showAdvancedPages: boolean;
+  // IANA time zone for dates in answers; '' = this device's zone.
+  timeZone: string;
 }
 
 function loadSettings(): Settings {
@@ -163,6 +165,7 @@ function loadSettings(): Settings {
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     showAdvancedPages: ownerGuestView(import.meta.env),
+    timeZone: '',
   };
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);

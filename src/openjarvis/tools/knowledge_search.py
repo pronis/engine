@@ -98,13 +98,18 @@ class KnowledgeSearchTool(BaseTool):
 
     def execute(self, **params: Any) -> ToolResult:
         if self._store is None and self._retriever is None:
-            # serve.py and the builder construct every enabled tool bare, so the
-            # store ingestion writes is opened here; it is never created empty.
+            # Built with no arguments (the server, ``jarvis ask`` and the SDK
+            # instantiate registry tools that way): use the store ingestion
+            # writes (Data Sources, uploads). It is opened only if it exists,
+            # never created empty.
             from openjarvis.core.config import DEFAULT_CONFIG_DIR
 
             default = Path(DEFAULT_CONFIG_DIR) / "knowledge.db"
             if default.is_file():
-                self._store = KnowledgeStore(default)
+                try:
+                    self._store = KnowledgeStore(default)
+                except Exception:
+                    self._store = None
         if self._store is None and self._retriever is None:
             return ToolResult(
                 tool_name="knowledge_search",

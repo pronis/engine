@@ -1,3 +1,5 @@
+// Must stay the first import: fills in crypto.randomUUID before any module uses it.
+import './lib/polyfills';
 import './lib/url-token';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
