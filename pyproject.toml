@@ -284,6 +284,8 @@ exclude = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A bare run stays offline, as CI's lane does; a later -m on the command line replaces this one.
+addopts = '-m "not live and not cloud and not hub"'
 markers = [
     "amd: requires AMD GPU",
     "apple: requires Apple Silicon",
