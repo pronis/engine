@@ -48,7 +48,7 @@ class KeepAliveService : Service() {
     val manager = getSystemService(NotificationManager::class.java)
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       manager.createNotificationChannel(
-        NotificationChannel(CHANNEL, "Connection to Pronis", NotificationManager.IMPORTANCE_MIN).apply {
+        NotificationChannel(CHANNEL, "Connection to ${getString(R.string.app_name)}", NotificationManager.IMPORTANCE_MIN).apply {
           description = "Keeps the app connected so approvals reach you while it is in the background."
           setShowBadge(false)
         })
@@ -59,7 +59,7 @@ class KeepAliveService : Service() {
     }
     val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
       .setSmallIcon(applicationInfo.icon)
-      .setContentTitle("Pronis connected")
+      .setContentTitle("${getString(R.string.app_name)} connected")
       .setContentText("Approvals reach you while the app is in the background.")
       .setContentIntent(openApp())
       .setOngoing(true)
