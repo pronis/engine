@@ -21,7 +21,7 @@ afterEach(() => {
 
 const load = async () => (await import('./store')).useAppStore;
 
-describe('hey jarvis wake setting', () => {
+describe('hey pronis wake setting', () => {
   it('is off, with a 4 s quiet, on a fresh install', async () => {
     const { wakeEnabled, wakeQuietS } = (await load()).getState().settings;
     expect(wakeEnabled).toBe(false);
