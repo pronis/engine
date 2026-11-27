@@ -88,11 +88,12 @@ class GoogleTasksConnector(BaseConnector):
                 "showHidden": "false",
             }
             if since:
-                # RFC 3339 in UTC: the checkpoint is tz-aware, so isoformat()+"Z"
-                # gave "+00:00Z" and a 400 (a naive since is local time).
-                params["updatedMin"] = since.astimezone(timezone.utc).strftime(
-                    "%Y-%m-%dT%H:%M:%SZ"
-                )
+                # RFC 3339 in UTC: a tz-aware checkpoint's isoformat()+"Z"
+                # gave "+00:00Z" and a 400.
+                cutoff = since
+                if cutoff.tzinfo is not None:
+                    cutoff = cutoff.astimezone(timezone.utc).replace(tzinfo=None)
+                params["updatedMin"] = cutoff.isoformat() + "Z"
 
             tasks = call_with_refresh(
                 _tasks_api_get,

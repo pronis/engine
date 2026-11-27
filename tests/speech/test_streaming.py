@@ -234,6 +234,9 @@ def _install_fake_kokoro(monkeypatch, phrases: int) -> List[dict]:
     calls: List[dict] = []
 
     class FakeKModel:
+        def __init__(self, **kwargs):
+            pass
+
         def to(self, device):
             return self
 
@@ -241,7 +244,7 @@ def _install_fake_kokoro(monkeypatch, phrases: int) -> List[dict]:
             return self
 
     class FakeKPipeline:
-        def __init__(self, lang_code, model):
+        def __init__(self, lang_code, model, **kwargs):
             self.lang_code = lang_code
 
         def __call__(self, text, voice, speed):

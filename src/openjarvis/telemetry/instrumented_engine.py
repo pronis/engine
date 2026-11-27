@@ -97,7 +97,9 @@ class InstrumentedEngine(InferenceEngine):
 
         gpu_sample: Optional[GpuSample] = None
         energy_sample: Optional[Any] = None
-        t0 = time.time()
+        timestamp = time.time()
+        # Use a duration clock independently of wall-clock record timestamps.
+        t0 = time.perf_counter()
 
         # A raise must still publish INFERENCE_END: watchers (the cockpit's orb)
         # hold "thinking" from INFERENCE_START until they see it.
@@ -135,7 +137,7 @@ class InstrumentedEngine(InferenceEngine):
             )
             raise
 
-        latency = time.time() - t0
+        latency = time.perf_counter() - t0
 
         usage = result.get("usage", {})
         completion_tokens = usage.get("completion_tokens", 0)
@@ -224,7 +226,7 @@ class InstrumentedEngine(InferenceEngine):
 
         prompt_tok = usage.get("prompt_tokens", 0)
         record = TelemetryRecord(
-            timestamp=t0,
+            timestamp=timestamp,
             model_id=model,
             prompt_tokens=prompt_tok,
             prompt_tokens_evaluated=prompt_tokens_evaluated or prompt_tok,
@@ -328,6 +330,7 @@ class InstrumentedEngine(InferenceEngine):
         *,
         model: str,
         t0: float,
+        timestamp: float,
         token_timestamps: list[float],
         fallback_token_count: int,
         energy_sample: Optional[Any],
@@ -335,7 +338,7 @@ class InstrumentedEngine(InferenceEngine):
         usage: Optional[Dict[str, Any]] = None,
     ) -> None:
         """Publish telemetry after a streaming call completes successfully."""
-        latency = time.time() - t0
+        latency = time.perf_counter() - t0
         usage_data = usage or {}
 
         if usage is None:
@@ -434,7 +437,7 @@ class InstrumentedEngine(InferenceEngine):
 
         engine_id = getattr(self._inner, "engine_id", "unknown")
         record = TelemetryRecord(
-            timestamp=t0,
+            timestamp=timestamp,
             model_id=model,
             prompt_tokens=prompt_tokens,
             prompt_tokens_evaluated=prompt_tokens_evaluated,
@@ -513,7 +516,8 @@ class InstrumentedEngine(InferenceEngine):
             },
         )
 
-        t0 = time.time()
+        timestamp = time.time()
+        t0 = time.perf_counter()
         token_timestamps: list[float] = []
         token_count = 0
 
@@ -533,7 +537,7 @@ class InstrumentedEngine(InferenceEngine):
                         **kwargs,
                     ):
                         if not isinstance(token, QueueStatus):
-                            token_timestamps.append(time.time())
+                            token_timestamps.append(time.perf_counter())
                             token_count += 1
                         yield token
             elif self._gpu_monitor is not None:
@@ -546,7 +550,7 @@ class InstrumentedEngine(InferenceEngine):
                         **kwargs,
                     ):
                         if not isinstance(token, QueueStatus):
-                            token_timestamps.append(time.time())
+                            token_timestamps.append(time.perf_counter())
                             token_count += 1
                         yield token
             else:
@@ -558,7 +562,7 @@ class InstrumentedEngine(InferenceEngine):
                     **kwargs,
                 ):
                     if not isinstance(token, QueueStatus):
-                        token_timestamps.append(time.time())
+                        token_timestamps.append(time.perf_counter())
                         token_count += 1
                     yield token
         except BaseException as exc:
@@ -570,6 +574,7 @@ class InstrumentedEngine(InferenceEngine):
         self._publish_stream_telemetry(
             model=model,
             t0=t0,
+            timestamp=timestamp,
             token_timestamps=token_timestamps,
             fallback_token_count=token_count,
             energy_sample=energy_sample,
@@ -598,7 +603,8 @@ class InstrumentedEngine(InferenceEngine):
             },
         )
 
-        t0 = time.time()
+        timestamp = time.time()
+        t0 = time.perf_counter()
         token_timestamps: list[float] = []
         content_chunk_count = 0
         usage: Optional[Dict[str, Any]] = None
@@ -615,7 +621,7 @@ class InstrumentedEngine(InferenceEngine):
                     **kwargs,
                 ):
                     if chunk.content:
-                        token_timestamps.append(time.time())
+                        token_timestamps.append(time.perf_counter())
                         content_chunk_count += 1
                     if chunk.usage is not None:
                         usage = chunk.usage
@@ -630,7 +636,7 @@ class InstrumentedEngine(InferenceEngine):
                     **kwargs,
                 ):
                     if chunk.content:
-                        token_timestamps.append(time.time())
+                        token_timestamps.append(time.perf_counter())
                         content_chunk_count += 1
                     if chunk.usage is not None:
                         usage = chunk.usage
@@ -644,7 +650,7 @@ class InstrumentedEngine(InferenceEngine):
                 **kwargs,
             ):
                 if chunk.content:
-                    token_timestamps.append(time.time())
+                    token_timestamps.append(time.perf_counter())
                     content_chunk_count += 1
                 if chunk.usage is not None:
                     usage = chunk.usage
@@ -653,6 +659,7 @@ class InstrumentedEngine(InferenceEngine):
         self._publish_stream_telemetry(
             model=model,
             t0=t0,
+            timestamp=timestamp,
             token_timestamps=token_timestamps,
             fallback_token_count=content_chunk_count,
             energy_sample=energy_sample,

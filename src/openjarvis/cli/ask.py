@@ -355,8 +355,10 @@ def _build_tools(
             tools.append(tool_cls(channel=channel))
         elif name == "llm":
             tools.append(tool_cls(engine=engine, model=model_name))
-        elif name == "file_read":
-            tools.append(tool_cls())
+        elif name in {"file_read", "file_write", "apply_patch", "browser_screenshot"}:
+            from openjarvis.tools._paths import file_tool_kwargs
+
+            tools.append(tool_cls(**file_tool_kwargs(name, config)))
         else:
             tools.append(tool_cls())
     return tools
@@ -412,6 +414,7 @@ def _run_agent(
         allowed_names=set(tool_names) if tool_names else None,
         secret_proxy=proxy_from_config(config),
         trust_local=trusts_local_mcp(config.security),
+        config_dir=config._config_dir,
     )
     if mcp_tools:
         # Dedup against registry tools by spec.name — first occurrence wins
