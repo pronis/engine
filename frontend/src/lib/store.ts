@@ -134,7 +134,7 @@ interface Settings {
   // Pasted text past this many tokens gets a hint that it is read in sections.
   pasteLimitTokens: number;
   speechEnabled: boolean;
-  // "hey pronis" presses the mic button; per device, off until chosen.
+  // "hey jarvis" presses the mic button; per device, off until chosen.
   wakeEnabled: boolean;
   wakeQuietS: number;
   voiceOutputEnabled: boolean;
