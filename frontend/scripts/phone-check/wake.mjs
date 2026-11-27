@@ -1,9 +1,9 @@
-// "hey jarvis" in the built chat page, headless, with every /v1 call stubbed: no backend, no real microphone.
+// "hey pronis" in the built chat page, headless, with every /v1 call stubbed: no backend, no real microphone.
 //   node scripts/phone-check/wake.mjs <chrome-headless-shell> <dist dir> <in.wav> [wake|press]
-// wake: the WAV says "hey jarvis", a request, then goes quiet. Expect the mic lit after the phrase, unlit after the
+// wake: the WAV says "hey pronis", a request, then goes quiet. Expect the mic lit after the phrase, unlit after the
 //       quiet, and one /v1/chat/completions carrying the stubbed transcript as the user message, with no press.
 // press: the mic is pressed before the phrase. Expect it to stay lit well past the quiet (a press is never stopped by silence).
-// Make the WAV with hai-voice's Kokoro (see hai-voice/web/check.py): 16 kHz mono s16 of 4 s low noise, "Hey Jarvis.",
+// Make the WAV with hai-voice's Kokoro (see hai-voice/web/check.py): 16 kHz mono s16 of 4 s low noise, "Hey Pronis.",
 // 0.6 s noise, "What is on my calendar today?", 8 s low noise.
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';

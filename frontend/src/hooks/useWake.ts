@@ -17,7 +17,7 @@ export const DEFAULT_QUIET_S = 4;
 export function wakeLine({ state, detail }: WakeStatus): string {
   if (state === 'error') return detail;
   if (state === 'loading') return 'Loading the wake word...';
-  if (state === 'armed' || state === 'awake') return "Listening for 'hey jarvis'.";
+  if (state === 'armed' || state === 'awake') return "Listening for 'hey pronis'.";
   return 'Listening starts on the chat page.';
 }
 
@@ -62,7 +62,7 @@ export function driveWake(
   };
 }
 
-/** What "hey jarvis" and the quiet that follows do to the page's recorder. Only a recording the wake started is ended by quiet. */
+/** What "hey pronis" and the quiet that follows do to the page's recorder. Only a recording the wake started is ended by quiet. */
 export function wakeRecorder(r: { canStart: () => boolean; start: () => void; stop: () => void }) {
   let woken = false;
   return {
