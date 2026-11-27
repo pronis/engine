@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import List, Literal, Optional, Tuple
 
@@ -19,23 +18,6 @@ class PromptSection:
     content: str
     source: str
     cache_segment: PromptCacheSegment
-
-
-def _now() -> datetime:
-    return datetime.now().astimezone()
-
-
-def today_line() -> str:
-    """One line naming today, read at call time: a gateway lives for days.
-
-    No time of day, so the prompt only changes once a day.
-    """
-    now = _now()
-    offset = now.strftime("%z")
-    return (
-        f"Today is {now:%A} {now:%Y-%m-%d} "
-        f"(timezone {now.tzname()}, UTC{offset[:3]}:{offset[3:]})."
-    )
 
 
 class SystemPromptBuilder:
@@ -95,17 +77,39 @@ class SystemPromptBuilder:
         if self._frozen_prefix is None:
             self._frozen_prefix = self._build_frozen_prefix()
         parts = [self._frozen_prefix]
+        time_section = self.current_time_section()
+        if time_section:
+            parts.append(f"\n\n{time_section}" if self._frozen_prefix else time_section)
         if self._session_context:
             parts.append(f"\n\n## Session Context\n\n{self._session_context}")
         if self._previous_state:
             parts.append(f"\n\n## Previous State\n\n{self._previous_state}")
-        # Last, after the cached prefix, so a new day costs one short tail.
-        parts.append(f"\n\n{today_line()}")
         return "".join(parts)
+
+    def current_time_section(self) -> str:
+        """The user's time zone and local time, or "" when turned off.
+
+        Kept out of the frozen prefix so the cached prefix stays stable.
+        """
+        if not self._sp_config.include_current_time:
+            return ""
+        from openjarvis.prompt.time_context import current_time_section
+
+        return current_time_section(self._sp_config.timezone)
 
     def sections(self) -> list[PromptSection]:
         """Return prompt sections with lightweight cache/debug metadata."""
         sections = [*self._get_frozen_sections()]
+        time_section = self.current_time_section()
+        if time_section:
+            sections.append(
+                PromptSection(
+                    name="current_time",
+                    content=time_section,
+                    source="time_context",
+                    cache_segment="dynamic_suffix",
+                )
+            )
         if self._session_context:
             sections.append(
                 PromptSection(
@@ -124,14 +128,6 @@ class SystemPromptBuilder:
                     cache_segment="dynamic_suffix",
                 )
             )
-        sections.append(
-            PromptSection(
-                name="today",
-                content=today_line(),
-                source="clock",
-                cache_segment="dynamic_suffix",
-            )
-        )
         return sections
 
     def _get_frozen_sections(self) -> list[PromptSection]:

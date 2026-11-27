@@ -55,8 +55,11 @@ class _BoundedToolRunner:
     of creating more threads.
     """
 
-    def __init__(self, max_workers: int, max_pending: int) -> None:
+    def __init__(
+        self, max_workers: int, max_pending: int, name: str = "openjarvis-tool"
+    ) -> None:
         self._max_workers = max_workers
+        self._name = name
         self._queue: queue.Queue[object] = queue.Queue(maxsize=max_pending)
         self._threads: list[threading.Thread] = []
         self._start_lock = threading.Lock()
@@ -82,7 +85,7 @@ class _BoundedToolRunner:
             for index in range(self._max_workers):
                 thread = threading.Thread(
                     target=self._worker,
-                    name=f"openjarvis-tool-{index}",
+                    name=f"{self._name}-{index}",
                     daemon=True,
                 )
                 thread.start()
@@ -657,7 +660,8 @@ class ToolExecutor:
 
         # Execute with timeout
         timeout = tool.spec.timeout_seconds or self._default_timeout
-        t0 = time.time()
+        # perf_counter: time.time() is ~16 ms on Windows; fast tools read as 0 s.
+        t0 = time.perf_counter()
         # The workers are shared threads; carry this turn's context variables
         # (e.g. whether it may write memory) into the one that runs the tool.
         run = functools.partial(contextvars.copy_context().run, tool.execute)
@@ -707,7 +711,7 @@ class ToolExecutor:
                 content=f"Tool execution error: {exc}",
                 success=False,
             )
-        latency = time.time() - t0
+        latency = time.perf_counter() - t0
         result.latency_seconds = latency
         result.metadata["arguments"] = params
 
@@ -775,7 +779,14 @@ class ToolExecutor:
                                 "source": "tool_output_injection_scan",
                                 "tool": tool_call.name,
                                 "threat_level": level,
-                                "findings": len(scan.findings),
+                                "findings": [
+                                    {
+                                        "pattern": finding.pattern_name,
+                                        "threat": finding.threat_level.value,
+                                        "description": finding.description,
+                                    }
+                                    for finding in scan.findings
+                                ],
                             },
                         )
                 # The fence applies whoever scanned: a stamped verdict is not

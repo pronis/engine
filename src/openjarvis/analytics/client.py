@@ -37,10 +37,14 @@ class AnalyticsClient:
 
     def __init__(self, config: AnalyticsConfig, anon_id: str | None = None) -> None:
         self.config = config
-        self.anon_id = anon_id or get_or_create_anon_id(config.anon_id_path)
+        self._enabled = is_analytics_enabled(config)
+        self.anon_id = (
+            anon_id or get_or_create_anon_id(config.anon_id_path)
+            if self._enabled
+            else ""
+        )
         self._lock = threading.Lock()
         self._posthog: Any = None
-        self._enabled = is_analytics_enabled(config)
         if self._enabled:
             self._init_sdk()
 
@@ -110,7 +114,12 @@ class AnalyticsClient:
         except Exception:
             pass
 
-    def shutdown(self, timeout: float = 3.0) -> None:
+    def disable(self) -> None:
+        """Stop accepting events without waiting for network delivery."""
+        with self._lock:
+            self._enabled = False
+
+    def shutdown(self, timeout: float = 3.0, *, wait: bool = True) -> None:
         """Flush and close the SDK. Call once on process exit.
 
         The SDK's own ``shutdown()`` calls ``queue.join()``, which blocks
@@ -118,30 +127,33 @@ class AnalyticsClient:
         event — with no timeout, an unreachable analytics host (offline,
         firewalled, DNS-filtered) hangs this call, and with it the whole
         server shutdown, for as long as the consumer keeps retrying. Run it
-        on a thread and cap the wait; the consumer thread is a daemon, so an
-        abandoned flush cannot block process exit.
+        on a thread and cap the wait at ``timeout``; with ``wait=False`` do
+        not wait at all. The consumer thread is a daemon, so an abandoned
+        flush cannot block process exit.
         """
         with self._lock:
-            if self._posthog is None:
-                return
-            posthog = self._posthog
+            sdk = self._posthog
             self._posthog = None
             self._enabled = False
+        if sdk is None:
+            return
 
         done = threading.Event()
 
-        def _run() -> None:
+        def close_sdk() -> None:
             try:
-                posthog.shutdown()
+                sdk.flush()
+                sdk.shutdown()
             except Exception:
                 pass
             finally:
                 done.set()
 
         threading.Thread(
-            target=_run, daemon=True, name="analytics-client-shutdown"
+            target=close_sdk, name="analytics-shutdown", daemon=True
         ).start()
-        done.wait(timeout=timeout)
+        if wait:
+            done.wait(timeout=timeout)
 
 
 __all__ = ["AnalyticsClient"]

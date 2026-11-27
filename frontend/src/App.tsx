@@ -15,11 +15,12 @@ import { useAppStore } from './lib/store';
 import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { LEADERBOARD_ENABLED } from './lib/supabase';
-import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, shouldOpenOptIn, toasterPlacement, useGuestMode } from './lib/guest';
+import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, toasterPlacement, useGuestMode } from './lib/guest';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
+import { offerAnalyticsChoice } from './lib/analytics-invitation';
 
 // A constant branch on the build flag, so Vite drops the import (and the Talk code) from every other build.
 const TalkPage = import.meta.env.VITE_OWNER_TALK === '1' ? lazy(() => import('./pages/TalkPage')) : null;
@@ -77,17 +78,21 @@ export default function App() {
     return () => clearInterval(interval);
   }, [importOverlay]);
 
-  // Fetch models on mount
+  // Wait for desktop setup so a startup request cannot clear the models
+  // SetupScreen loaded before handing off to chat.
   useEffect(() => {
+    if (!setupDone) return;
     let live = true;
     let stop = () => {};
+    setModelsLoading(true);
     fetchModels()
       .then((m) => {
-        setModels(m);
+        if (live) setModels(m);
       })
-      .catch(() => setModels([]))
+      // Preserve models already loaded by setup if this refresh fails.
+      .catch(() => {})
       .finally(() => {
-        setModelsLoading(false);
+        if (live) setModelsLoading(false);
         // the model's computer was off at launch: list again once the engine reads ok, so waiting messages can go
         if (live && !useAppStore.getState().models.length) {
           stop = loadWhenOk(registry, 'api', async () => {
@@ -101,12 +106,15 @@ export default function App() {
       live = false;
       stop();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [setupDone, setModels, setModelsLoading]);
 
   // Fetch server info
   // Asked once the engine answers: at mount a fresh install's engine is still starting, and the
-  // chat footer then names a guessed engine.
-  useEffect(() => loadWhenOk(registry, 'api', () => fetchServerInfo().then(setServerInfo)), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // chat footer then names a guessed engine. Waits for desktop setup like the model list.
+  useEffect(() => {
+    if (!setupDone) return;
+    return loadWhenOk(registry, 'api', () => fetchServerInfo().then(setServerInfo));
+  }, [setupDone, setServerInfo]);
 
   // Poll savings and optionally share to Supabase
   useEffect(() => {
@@ -144,7 +152,7 @@ export default function App() {
     refresh();
     const interval = setInterval(refresh, 30000);
     return () => clearInterval(interval);
-  }, [optInEnabled, optInDisplayName, optInAnonId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [optInEnabled, optInDisplayName, optInEmail, optInAnonId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Is this a guest build? The desktop shell says; the phone app's is set at build time.
   useEffect(() => {
@@ -155,14 +163,14 @@ export default function App() {
     loadGuestMode(async () => (await import('@tauri-apps/api/core')).invoke('get_guest_mode'));
   }, []);
 
-  // Show opt-in modal on first visit
-  // Waits for the shell's answer: a guest build never sees it.
-  useEffect(() => {
-    if (shouldOpenOptIn(guestMode, optInModalSeen)) {
-      setOptInModalOpen(true);
-      markOptInModalSeen();
-    }
-  }, [guestMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Wait for desktop setup before fetching identity or marking the dialog seen, and for the
+  // shell's answer: a guest build never sees it.
+  useEffect(() => offerAnalyticsChoice({
+    ready: setupDone && guestMode === false,
+    sharingModalSeen: optInModalSeen,
+    open: () => setOptInModalOpen(true),
+    markSharingModalSeen: markOptInModalSeen,
+  }), [setupDone, guestMode, optInModalSeen, setOptInModalOpen, markOptInModalSeen]);
 
   // Fire model_changed when the user switches models. First mount is
   // not a "change" — only emit when both prev and current are real and
