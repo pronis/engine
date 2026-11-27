@@ -1067,11 +1067,11 @@ export function SettingsPage() {
                 />
               </button>
             </SettingRow>
-            <SettingRow label="Say 'hey pronis' to start the microphone" description="Leave a short beat after the phrase. The phrase is spotted on this device; nothing is sent until recording starts.">
+            <SettingRow label="Say 'hey jarvis' to start the microphone" description="Leave a short beat after the phrase. The phrase is spotted on this device; nothing is sent until recording starts.">
               <button
                 role="switch"
                 aria-checked={settings.wakeEnabled}
-                aria-label="Say 'hey pronis' to start the microphone"
+                aria-label="Say 'hey jarvis' to start the microphone"
                 onClick={() => { updateSettings({ wakeEnabled: !settings.wakeEnabled }); showSaved(); }}
                 className="relative w-11 h-6 rounded-full transition-colors cursor-pointer"
                 style={{ background: settings.wakeEnabled ? 'var(--color-accent)' : 'var(--color-bg-tertiary)' }}

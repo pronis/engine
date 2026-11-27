@@ -806,7 +806,7 @@ export function InputArea() {
     if (content !== null) void sendMessage(content);
   }, [resend, streamState.isStreaming, sendMessage]);
 
-  // "hey pronis", the request, then quiet: sent with no press, as the cockpit's Talk does.
+  // "hey jarvis", the request, then quiet: sent with no press, as the cockpit's Talk does.
   useEffect(() => {
     if (!sendAfterWake.current || !input) return;
     sendAfterWake.current = false;
