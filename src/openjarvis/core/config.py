@@ -1237,6 +1237,10 @@ class ServerConfig:
     # lifecycle events (agent_turn_start/inference_*/tool_call_*) interleave
     # with the content chunks. Off = one content chunk after the whole turn.
     stream_events: bool = False
+    # Above zero, every connected connector syncs when the server starts and
+    # again this many minutes after each round ends. 0 = upstream: a connect
+    # or a press of Sync only.
+    connector_sync_minutes: float = 0
     cors_origins: list = field(
         default_factory=lambda: [
             "http://localhost:3000",

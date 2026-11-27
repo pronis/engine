@@ -804,3 +804,72 @@ def test_only_a_named_principal_changes_the_connectors(principal, writers, allow
         status = client.post(f"/v1/connectors/no-such/{path}", json=body).status_code
         # Past the gate, an unknown connector is a 404; at it, a 403.
         assert status == (404 if allowed else 403), (path, status)
+
+
+def _auto_sync_app(seconds: float):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openjarvis.server.connectors_router import create_connectors_router
+
+    _app = FastAPI()
+    _app.include_router(create_connectors_router(auto_sync_seconds=seconds))
+    return TestClient(_app)
+
+
+def test_auto_sync_syncs_connected_connectors_at_start_and_on_interval(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """With an interval, each connected connector syncs at startup and again."""
+    pytest.importorskip("fastapi")
+    from openjarvis.connectors.obsidian import ObsidianConnector
+    from openjarvis.connectors.sync_engine import SyncEngine
+    from openjarvis.server.connectors_router import _instances
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    synced: list[str] = []
+    monkeypatch.setattr(
+        SyncEngine,
+        "sync",
+        lambda self, connector, cancel_event=None: synced.append(
+            connector.connector_id
+        )
+        or 0,
+    )
+    monkeypatch.setitem(_instances, "obsidian", ObsidianConnector(str(vault)))
+
+    with _auto_sync_app(0.05):
+        deadline = time.monotonic() + 10
+        while synced.count("obsidian") < 2 and time.monotonic() < deadline:
+            time.sleep(0.02)
+    assert synced.count("obsidian") >= 2
+    # Only connected ones: Slack has no token in the isolated test home.
+    assert "slack" not in synced
+    assert all(_instances[cid].is_connected() for cid in set(synced))
+
+    # Shutdown stops the loop.
+    after = len(synced)
+    time.sleep(0.3)
+    assert len(synced) == after
+
+
+def test_auto_sync_is_off_by_default(tmp_path: Path, monkeypatch) -> None:
+    pytest.importorskip("fastapi")
+    from openjarvis.connectors.obsidian import ObsidianConnector
+    from openjarvis.connectors.sync_engine import SyncEngine
+    from openjarvis.server.connectors_router import _instances
+
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    synced: list[str] = []
+    monkeypatch.setattr(
+        SyncEngine,
+        "sync",
+        lambda self, connector, cancel_event=None: synced.append("x") or 0,
+    )
+    monkeypatch.setitem(_instances, "obsidian", ObsidianConnector(str(vault)))
+
+    with _auto_sync_app(0):
+        time.sleep(0.3)
+    assert synced == []

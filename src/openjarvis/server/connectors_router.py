@@ -166,12 +166,17 @@ _APPLE_ONLY = frozenset(
 _BROKEN = frozenset({"whatsapp", "outlook"})
 
 
-def create_connectors_router():
+def create_connectors_router(auto_sync_seconds: float = 0):
     """Return an APIRouter with /connectors endpoints.
 
     Importing FastAPI inside the factory avoids a hard import-time
     dependency and mirrors the pattern used by other optional routers in
     this package.
+
+    With *auto_sync_seconds* above zero, every connected connector is synced
+    once when the app starts and again that many seconds after each round
+    ends, through the same path as POST /sync. Zero = upstream: only a
+    connect or a press of Sync syncs.
     """
     try:
         from fastapi import APIRouter, Depends, HTTPException
@@ -510,6 +515,59 @@ def create_connectors_router():
             _sync_threads[connector_id] = t
             t.start()
         return "started"
+
+    _auto_sync_stop = threading.Event()
+    _auto_sync_thread: list = []
+
+    def _auto_sync_round() -> None:
+        """Sync each connected connector in turn, one at a time."""
+        _ensure_connectors_registered()
+        hidden = _BROKEN | (_APPLE_ONLY if sys.platform != "darwin" else frozenset())
+        for cid in sorted(ConnectorRegistry.keys()):
+            if _auto_sync_stop.is_set():
+                return
+            if cid in hidden:
+                continue
+            try:
+                instance = _get_or_create(cid)
+                if _disconnect_pending(cid) or not instance.is_connected():
+                    continue
+                if _start_sync(cid, instance) != "started":
+                    continue
+            except Exception:  # noqa: BLE001 - one broken connector skips, the round goes on
+                logger.exception("Auto-sync could not start %s", cid)
+                continue
+            # One at a time: several mailboxes embedding at once would
+            # crowd the chat on the same box.
+            with _sync_lock:
+                worker = _sync_threads.get(cid)
+            while worker is not None and worker.is_alive():
+                if _auto_sync_stop.is_set():
+                    return
+                worker.join(5)
+
+    def _auto_sync_loop() -> None:
+        while not _auto_sync_stop.is_set():
+            try:
+                _auto_sync_round()
+            except Exception:  # noqa: BLE001 - the loop must outlive a bad round
+                logger.exception("Auto-sync round failed")
+            _auto_sync_stop.wait(auto_sync_seconds)
+
+    def _start_auto_sync() -> None:
+        # FastAPI runs a router's startup hooks more than once.
+        if _auto_sync_thread and _auto_sync_thread[0].is_alive():
+            return
+        _auto_sync_stop.clear()
+        thread = threading.Thread(
+            target=_auto_sync_loop, daemon=True, name="connector_auto_sync"
+        )
+        _auto_sync_thread[:] = [thread]
+        thread.start()
+
+    if auto_sync_seconds > 0:
+        router.on_startup.append(_start_auto_sync)
+        router.on_shutdown.append(_auto_sync_stop.set)
 
     # ------------------------------------------------------------------
     # Endpoints

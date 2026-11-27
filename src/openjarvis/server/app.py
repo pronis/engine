@@ -508,7 +508,12 @@ def create_app(
     app.include_router(router)
     app.include_router(dashboard_router)
     app.include_router(comparison_router)
-    app.include_router(create_connectors_router())
+    sync_minutes = getattr(
+        getattr(config, "server", None), "connector_sync_minutes", 0
+    )
+    app.include_router(
+        create_connectors_router(auto_sync_seconds=float(sync_minutes or 0) * 60)
+    )
     app.include_router(mcp_servers_router)
     app.include_router(create_digest_router())
     app.include_router(mail_router)
