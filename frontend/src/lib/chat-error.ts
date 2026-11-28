@@ -43,12 +43,13 @@ export const OFFLINE_NOTE: Record<Lang, string> = {
   fr: 'L’assistant est hors ligne. Les messages que vous envoyez sont gardés sur cet appareil et envoyés à son retour.',
 };
 
-/** A guest's note while the owner's computer does not answer. */
+/** A guest's note while the owner's computer does not answer: Tailscale off on this device and the
+ * box off both read as a failed fetch, so it names the one the guest can fix first. */
 export function waitingOwnerNote(lang: Lang, owner: string): string {
   const who = owner.trim();
   return lang === 'fr'
-    ? `En attente de l’ordinateur de ${who || 'l’hôte'}. Il est peut-être éteint ou en train de redémarrer ; les messages que vous envoyez restent sur cet appareil et partent quand il répond.`
-    : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. It may be off or restarting; messages you send stay on this device and go out when it answers.`;
+    ? `En attente de l’ordinateur de ${who || 'l’hôte'}. Vérifiez que Tailscale est activé sur cet appareil ; sinon il est peut-être éteint ou en train de redémarrer. Les messages que vous envoyez restent sur cet appareil et partent quand il répond.`
+    : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. Check that Tailscale is on on this device; otherwise it may be off or restarting. Messages you send stay on this device and go out when it answers.`;
 }
 
 export const WAITING_MARK: Record<Lang, string> = {

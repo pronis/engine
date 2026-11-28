@@ -85,10 +85,10 @@ describe('isOffline', () => {
 describe('waitingOwnerNote', () => {
   it('names the owner in English and French', () => {
     expect(waitingOwnerNote('en', 'Sam')).toBe(
-      'Waiting for Sam’s computer. It may be off or restarting; messages you send stay on this device and go out when it answers.',
+      'Waiting for Sam’s computer. Check that Tailscale is on on this device; otherwise it may be off or restarting. Messages you send stay on this device and go out when it answers.',
     );
     expect(waitingOwnerNote('fr', 'Sam')).toBe(
-      'En attente de l’ordinateur de Sam. Il est peut-être éteint ou en train de redémarrer ; les messages que vous envoyez restent sur cet appareil et partent quand il répond.',
+      'En attente de l’ordinateur de Sam. Vérifiez que Tailscale est activé sur cet appareil ; sinon il est peut-être éteint ou en train de redémarrer. Les messages que vous envoyez restent sur cet appareil et partent quand il répond.',
     );
   });
   it('falls back without a name', () => {
