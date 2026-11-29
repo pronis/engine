@@ -209,3 +209,22 @@ def test_a_card_is_skipped_only_when_the_tool_answers_true(waive, asked_once) ->
     result = executor.execute(ToolCall(id="1", name="vault_read", arguments="{}"))
     assert bool(asked) is asked_once
     assert result.success is not asked_once
+
+
+@pytest.mark.parametrize("config, room", [
+    ({"room": "!r:box"}, "!r:box"),
+    ({"room": "  !r:box "}, "!r:box"),
+    ({"room": "!" + "x" * 200}, ("!" + "x" * 200)[:64]),
+    ({}, ""),
+    ({"room": 7}, ""),
+    ({"room": ["!r:box"]}, ""),
+])
+def test_the_room_is_bound_from_the_agent_config(config, room) -> None:
+    talk_scope.begin_agent(config)
+    assert talk_scope.room() == room
+
+
+def test_a_run_without_a_room_clears_the_last_ones() -> None:
+    talk_scope.begin_agent({"room": "!r:box"})
+    talk_scope.begin_agent({"tools": ["today"]})
+    assert talk_scope.room() == ""

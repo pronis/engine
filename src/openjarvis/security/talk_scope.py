@@ -48,6 +48,9 @@ ASKER: contextvars.ContextVar[str] = contextvars.ContextVar("hai_asker", default
 VAULTS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "hai_vaults", default=()
 )
+#: The chat room a managed agent's turn was started from (its config's ``room``), or "".
+#: ``chat_messages`` reads this room and no other: the model never names one.
+ROOM: contextvars.ContextVar[str] = contextvars.ContextVar("hai_room", default="")
 #: The asker's label when a private agent's config names none.
 SOMEONE_ELSE = "someone else"
 _ASKER_CHARS = 80
@@ -93,11 +96,18 @@ def begin_agent(config: object) -> None:
     if not isinstance(pinned, list):
         pinned = []
     VAULTS.set(tuple(str(v)[:_ID_CHARS] for v in pinned if isinstance(v, str) and v))
+    room = cfg.get("room")
+    ROOM.set(room.strip()[:_ID_CHARS] if isinstance(room, str) else "")
 
 
 def vaults() -> tuple[str, ...]:
     """The vaults this managed agent may read, first one the default; () for no pin."""
     return VAULTS.get()
+
+
+def room() -> str:
+    """The chat this managed-agent run was started from, or "" when none."""
+    return ROOM.get()
 
 
 def asker() -> str:
