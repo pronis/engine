@@ -117,6 +117,10 @@ class SendMessageRequest(BaseModel):
     content: str
     mode: str = "queued"
     stream: bool = False  # SSE streaming mode
+    # Taint labels the caller knows the content carries (hai-texting's @jarvis marks
+    # a turn that holds other people's chat lines "chat"). Labels only ever widen
+    # what the turn is gated on, so a caller can restrict a turn, never free it.
+    taint: List[str] = []
 
 
 class FeedbackRequest(BaseModel):
@@ -1396,6 +1400,16 @@ async def _stream_managed_agent(
     stream_tool_executor.begin_session(
         [message.text for message in llm_messages if message.text]
     )
+    # Labels a caller stamped on this agent's messages (a chat's lines are CHAT)
+    # hold for every later turn of the same talk, not only the one that carried them.
+    # ponytail: the newest 50 messages, as list_messages pages; a talk longer than
+    # that forgets the oldest stamps.
+    from openjarvis.security.taint import TaintSet, taint_from_metadata
+
+    stamped = TaintSet()
+    for stored in manager.list_messages(agent_id):
+        stamped = stamped.union(taint_from_metadata(stored))
+    stream_tool_executor.add_taint(stamped)
 
     # Forward any per-agent sampler params (repetition_penalty, top_p, …) so
     # locally-hosted models can be tuned per agent (#386).
@@ -2230,9 +2244,23 @@ def create_agent_manager_router(
                         detail="Agent is already running",
                     )
 
+        from openjarvis.security.taint import TaintLabel
+
+        known = {label.value for label in TaintLabel}
+        unknown = [t for t in req.taint if t not in known]
+        if unknown:
+            # Refused, not dropped: a misspelt label would leave the turn ungated.
+            if stream_tick_acquired:
+                manager.end_tick(agent_id)
+            raise HTTPException(
+                status_code=422, detail=f"unknown taint label(s): {unknown}"
+            )
+
         # Store user message in DB (always, regardless of stream mode)
         try:
-            msg = manager.send_message(agent_id, req.content, mode=req.mode)
+            msg = manager.send_message(
+                agent_id, req.content, mode=req.mode, taint=req.taint or None
+            )
         except Exception:
             if stream_tick_acquired:
                 manager.end_tick(agent_id)
