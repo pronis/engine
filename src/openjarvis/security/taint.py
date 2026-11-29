@@ -23,6 +23,7 @@ class TaintLabel(str, Enum):
     SECRET = "secret"
     USER_PRIVATE = "user_private"
     EXTERNAL = "external"
+    CHAT = "chat"
 
 
 @dataclass(frozen=True)
@@ -52,9 +53,13 @@ class TaintSet:
 # If a tool appears here, data with any of the listed labels MUST NOT
 # be passed to that tool.
 SINK_POLICY: Dict[str, Set[TaintLabel]] = {
-    "web_search": {TaintLabel.PII, TaintLabel.SECRET},
+    # CHAT (2026-11-29, owner): after a @jarvis turn reads the chat, outbound
+    # tools are carded for the owner and refused for others. It is not EXTERNAL
+    # because web results are EXTERNAL and a second web search must stay allowed.
+    "web_search": {TaintLabel.PII, TaintLabel.SECRET, TaintLabel.CHAT},
     # hai-research's `research` sends its question to the web.
-    "research": {TaintLabel.SECRET},
+    "research": {TaintLabel.SECRET, TaintLabel.CHAT},
+    "code": {TaintLabel.CHAT},
     # http_request is the primary outbound-exfiltration sink (is_local=False):
     # tainted data must never be POSTed/GET-appended to an arbitrary URL.
     "http_request": {TaintLabel.PII, TaintLabel.SECRET},

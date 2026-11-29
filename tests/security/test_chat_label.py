@@ -1,0 +1,133 @@
+"""``TaintLabel.CHAT``: other people's chat read this turn gates the outbound tools.
+
+CHAT is separate from EXTERNAL because web results are EXTERNAL and a second
+web search must stay allowed. An owner run is asked; a run for someone else is
+refused with no card.
+"""
+
+from __future__ import annotations
+
+from typing import Any, List
+
+import pytest
+
+from openjarvis.core.config import SecurityConfig
+from openjarvis.core.types import ToolCall, ToolResult
+from openjarvis.security import talk_scope
+from openjarvis.security.taint import (
+    TaintLabel,
+    TaintSet,
+    configure_detector,
+    taint_from_metadata,
+)
+from openjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
+
+CHAT = TaintSet.from_labels(TaintLabel.CHAT)
+EXTERNAL = TaintSet.from_labels(TaintLabel.EXTERNAL)
+SINKS = ["web_search", "research", "code"]
+
+
+class _Tool(BaseTool):
+    tool_id = "t"
+
+    def __init__(self, name: str, output_taint: frozenset = frozenset()) -> None:
+        self._name = name
+        self.output_taint = output_taint
+        self.calls: List[dict] = []
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(name=self._name, description="t", parameters={})
+
+    def execute(self, **params: Any) -> ToolResult:
+        self.calls.append(params)
+        return ToolResult(tool_name=self._name, content="ok", success=True)
+
+
+def _call(name: str) -> ToolCall:
+    return ToolCall(id="1", name=name, arguments="{}")
+
+
+@pytest.fixture(autouse=True)
+def _asks_on():
+    configure_detector(SecurityConfig(sink_policy_asks=True))
+    yield
+    configure_detector(SecurityConfig())
+
+
+def test_chat_round_trips_through_metadata() -> None:
+    assert TaintLabel.CHAT.value == "chat"
+    assert taint_from_metadata({"taint": ["chat"]}) == CHAT
+
+
+@pytest.mark.parametrize("name", SINKS)
+def test_a_run_for_someone_else_is_refused_with_no_card(name: str) -> None:
+    asked: List[str] = []
+    sink = _Tool(name)
+    executor = ToolExecutor(
+        [sink],
+        interactive=True,
+        confirm_callback=lambda p: asked.append(p) or True,
+    )
+    executor.reset_taint(CHAT)
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(_call(name))
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert result.success is False
+    assert "Taint violation" in result.content
+    assert asked == []
+    assert sink.calls == []
+
+
+@pytest.mark.parametrize("name", SINKS)
+@pytest.mark.parametrize("answer", [True, False])
+def test_an_owner_run_is_asked(name: str, answer: bool) -> None:
+    asked: List[str] = []
+    sink = _Tool(name)
+    executor = ToolExecutor(
+        [sink],
+        interactive=True,
+        confirm_callback=lambda p: asked.append(p) or answer,
+    )
+    executor.reset_taint(CHAT)
+    result = executor.execute(_call(name))
+    assert len(asked) == 1
+    assert "taint: chat" in asked[0]
+    assert result.success is answer
+    assert len(sink.calls) == (1 if answer else 0)
+    if not answer:
+        assert "Taint violation" in result.content
+
+
+def test_a_chat_tool_output_taints_the_lane_for_the_next_call() -> None:
+    asked: List[str] = []
+    reader = _Tool("chat_messages", output_taint=frozenset({TaintLabel.CHAT}))
+    sink = _Tool("web_search")
+    executor = ToolExecutor(
+        [reader, sink],
+        taint_tracking=True,
+        interactive=True,
+        confirm_callback=lambda p: asked.append(p) or False,
+    )
+    assert executor.execute(_call("chat_messages")).success is True
+    result = executor.execute(_call("web_search"))
+    assert result.success is False
+    assert len(asked) == 1 and "taint: chat" in asked[0]
+
+
+@pytest.mark.parametrize("name", SINKS)
+def test_external_alone_does_not_gate_the_sinks(name: str) -> None:
+    asked: List[str] = []
+    sink = _Tool(name)
+    executor = ToolExecutor(
+        [sink],
+        interactive=True,
+        confirm_callback=lambda p: asked.append(p) or True,
+    )
+    executor.reset_taint(EXTERNAL)
+    result = executor.execute(_call(name))
+    assert result.success is True
+    assert asked == []
+    assert sink.calls == [{}]
