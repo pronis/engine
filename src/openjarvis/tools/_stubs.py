@@ -571,13 +571,17 @@ class ToolExecutor:
                 and effective.has(TaintLabel.EXTERNAL)
                 and (tool_call.name in gated or target)
             ):
-                # Same prompt shape as the confirmation below so the
-                # ApprovalGate can parse the tool name out of it.
+                # The sink-policy ask's shape, labels last, so the ApprovalGate
+                # parses the tool name and treats it as a taint ask: no bar and
+                # no ordinary "always approve" answers it. Unlabelled, the
+                # interactive bar approved it with no card (security review
+                # 2026-11-29).
+                labels = ", ".join(sorted(label.value for label in effective.labels))
+                where = f" [target: {target}]" if target else ""
                 prompt = (
-                    f"Allow execution of tool '{tool_call.name}' with args {params}?"
+                    f"Allow execution of tool '{tool_call.name}' with args"
+                    f" {params}{where}? [taint: {labels}]"
                 )
-                if target:
-                    prompt += f" [target: {target}]"
                 confirmed = bool(
                     self._interactive
                     and self._confirm_callback is not None

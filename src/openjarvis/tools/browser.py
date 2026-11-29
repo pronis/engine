@@ -11,7 +11,12 @@ from typing import Any, Callable, List, Optional
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._paths import resolve_allowed_dirs
-from openjarvis.tools._stubs import BaseTool, ToolSpec, _BoundedToolRunner
+from openjarvis.tools._stubs import (
+    BaseTool,
+    SinkContext,
+    ToolSpec,
+    _BoundedToolRunner,
+)
 
 
 class _BrowserSession:
@@ -117,6 +122,15 @@ class BrowserNavigateTool(BaseTool):
             category="browser",
             required_capabilities=["network:fetch"],
         )
+
+    def sink_target(self, params: dict, context: SinkContext) -> str | None:
+        """A visit can carry text out in its URL. Under EXTERNAL taint a URL the
+        user did not type is put to them, as web_search's fetch is (security
+        review 2026-11-29: a page could send the browser anywhere unasked)."""
+        url = str(params.get("url") or "").strip()
+        if url and url not in context.user_text:
+            return f"opens {url[:200]}, a URL the user did not type"
+        return None
 
     @on_browser_thread
     def execute(self, **params: Any) -> ToolResult:
