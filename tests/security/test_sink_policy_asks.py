@@ -224,3 +224,52 @@ class TestTheRememberedRuleCannotCoverIt:
             f"{ACTION_TYPE}:web_search",
             f"{ACTION_TYPE}:web_search{TAINT_KEY_SUFFIX}",
         ]
+
+
+class TestTheBarNeverAnswersATaintAsk:
+    """The interactive bar approves up to "write" with no card; a taint-policy ask
+    must still reach the owner (security review 2026-11-29: a CHAT-stamped
+    @jarvis talk ran web_search with no card)."""
+
+    class _Store:
+        bus = None
+
+        def __init__(self) -> None:
+            self.queued: List[str] = []
+
+        def get_permission(self, key: str) -> None:
+            return None
+
+        def queue_action(self, **kwargs: Any) -> Any:
+            self.queued.append(kwargs["description"])
+            return type("A", (), {"id": "a1"})()
+
+        def get_action(self, action_id: str) -> None:
+            return None  # read as denied: nobody answered
+
+        def update_status(self, *args: Any) -> None:
+            pass
+
+    def _gate(self):
+        from openjarvis.core.config import ApprovalPolicyConfig
+        from openjarvis.security import approval_gate
+
+        store = self._Store()
+        gate = approval_gate.ApprovalGate(
+            store=store, timeout=0.0, context="interactive",
+            policy=ApprovalPolicyConfig(enabled=True, interactive="write"),
+        )
+        return gate, store
+
+    @pytest.mark.parametrize("tool", ["web_search", "remember", "browser_navigate"])
+    def test_a_taint_ask_is_queued_not_auto_approved(self, tool: str) -> None:
+        gate, store = self._gate()
+        prompt = f"Allow execution of tool '{tool}' with args {{}}? [taint: chat]"
+        assert gate.confirm(prompt) is False
+        assert store.queued == [prompt]
+
+    def test_an_ordinary_call_still_rides_the_bar(self) -> None:
+        gate, store = self._gate()
+        ok = "Allow execution of tool 'web_search' with args {}?"
+        assert gate.confirm(ok) is True
+        assert store.queued == []

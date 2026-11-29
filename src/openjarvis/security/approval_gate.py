@@ -198,8 +198,15 @@ class ApprovalGate:
             if not secret:
                 if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
                     return True
-                if cls is not None and auto_approved(
-                    self._policy, self._context, cls
+                # A taint-policy ask never rides the bar: it exists because the
+                # call carries chat, PII or a secret, which the bar's class (a
+                # web search is a "write") knows nothing of. Without this the
+                # interactive bar answered every such ask with no card
+                # (security review 2026-11-29).
+                if (
+                    cls is not None
+                    and not labels
+                    and auto_approved(self._policy, self._context, cls)
                 ):
                     return True
 
