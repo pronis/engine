@@ -24,7 +24,13 @@ from openjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
 
 CHAT = TaintSet.from_labels(TaintLabel.CHAT)
 EXTERNAL = TaintSet.from_labels(TaintLabel.EXTERNAL)
-SINKS = ["web_search", "research", "code"]
+SINKS = [
+    "web_search", "research", "code",
+    # Widened 2026-11-29: a chat line also reached these with no card (security review).
+    "http_request", "channel_send", "channel_tools", "code_interpreter", "file_write",
+    "document_write", "remember", "shell_exec", "git_tool",
+    "browser_navigate", "browser_click", "browser_type",
+]
 
 
 class _Tool(BaseTool):
@@ -131,3 +137,17 @@ def test_external_alone_does_not_gate_the_sinks(name: str) -> None:
     assert result.success is True
     assert asked == []
     assert sink.calls == [{}]
+
+
+@pytest.mark.parametrize(
+    "name", ["browser_extract", "browser_axtree", "browser_screenshot", "think"]
+)
+def test_chat_leaves_read_only_tools_open(name: str) -> None:
+    asked: List[str] = []
+    sink = _Tool(name)
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or False
+    )
+    executor.reset_taint(CHAT)
+    assert executor.execute(_call(name)).success is True
+    assert asked == []

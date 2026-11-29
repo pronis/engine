@@ -70,6 +70,17 @@ SINK_POLICY: Dict[str, Set[TaintLabel]] = {
     "file_write": {TaintLabel.SECRET},
 }
 
+# CHAT also gates every tool that sends, stores or steers outward, not only the
+# three above: a chat line could otherwise write a remembered "fact", stage a
+# document, or carry the chat out in a URL (security review 2026-11-29). The
+# browser's read-only tools (extract, axtree, screenshot) stay open.
+for _sink in (
+    "http_request", "channel_send", "channel_tools", "code_interpreter",
+    "file_write", "document_write", "remember", "shell_exec", "git_tool",
+    "browser_navigate", "browser_click", "browser_type",
+):
+    SINK_POLICY.setdefault(_sink, set()).add(TaintLabel.CHAT)
+
 # Sinks that EXTERNAL content (a channel message, a fetched document, a web,
 # browser or MCP tool result) may only drive after an explicit approval.
 # ``remember`` writes a line every later prompt recalls.
