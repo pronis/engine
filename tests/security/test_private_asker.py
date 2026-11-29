@@ -214,7 +214,7 @@ def test_a_card_is_skipped_only_when_the_tool_answers_true(waive, asked_once) ->
 @pytest.mark.parametrize("config, room", [
     ({"room": "!r:box"}, "!r:box"),
     ({"room": "  !r:box "}, "!r:box"),
-    ({"room": "!" + "x" * 200}, ("!" + "x" * 200)[:64]),
+    ({"room": "!" + "x" * 200}, ""),  # cut short it would name another room
     ({}, ""),
     ({"room": 7}, ""),
     ({"room": ["!r:box"]}, ""),

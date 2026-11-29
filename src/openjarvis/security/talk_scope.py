@@ -97,7 +97,9 @@ def begin_agent(config: object) -> None:
         pinned = []
     VAULTS.set(tuple(str(v)[:_ID_CHARS] for v in pinned if isinstance(v, str) and v))
     room = cfg.get("room")
-    ROOM.set(room.strip()[:_ID_CHARS] if isinstance(room, str) else "")
+    room = room.strip() if isinstance(room, str) else ""
+    # Never cut short: a truncated id would name another room, or none.
+    ROOM.set(room if len(room) <= _ID_CHARS else "")
 
 
 def vaults() -> tuple[str, ...]:
