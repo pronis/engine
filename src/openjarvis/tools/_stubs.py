@@ -27,6 +27,7 @@ from openjarvis.security import talk_scope
 from openjarvis.security.taint import (
     EXTERNAL_SINKS,
     INJECTION_KEY,
+    SINK_POLICY,
     TaintLabel,
     TaintSet,
     auto_detect_taint,
@@ -534,12 +535,14 @@ class ToolExecutor:
                 # gate this is a policy hit and not an ordinary confirmation, so
                 # an "always approve this tool" rule cannot silently cover it.
                 approved = False
-                # A run for someone else (a room bot, a trusted caller) is refused
-                # outright: their tainted turn never waits on the owner's card.
+                # A run for someone else (a room bot, a trusted caller) carrying the
+                # owner's secret or PII is refused outright (D.160); their own chat
+                # alone goes to the owner's card (D.171 amended, 2026-11-30).
+                hit = effective.labels & SINK_POLICY.get(tool_call.name, set())
                 if (
                     sink_policy_asks()
                     and self._confirm_callback is not None
-                    and not talk_scope.asker()
+                    and (not talk_scope.asker() or hit <= {TaintLabel.CHAT})
                 ):
                     labels = ", ".join(
                         sorted(label.value for label in effective.labels)

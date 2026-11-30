@@ -67,18 +67,40 @@ def test_chat_round_trips_through_metadata() -> None:
 
 
 @pytest.mark.parametrize("name", SINKS)
-def test_a_run_for_someone_else_is_refused_with_no_card(name: str) -> None:
+@pytest.mark.parametrize("answer", [True, False])
+def test_a_run_for_someone_else_is_asked(name: str, answer: bool) -> None:
+    # The caller's own chat line is CHAT: refusing it made a person's `@claude` useless
+    # (owner, 2026-11-30); the owner's card decides instead.
     asked: List[str] = []
     sink = _Tool(name)
     executor = ToolExecutor(
         [sink],
         interactive=True,
-        confirm_callback=lambda p: asked.append(p) or True,
+        confirm_callback=lambda p: asked.append(p) or answer,
     )
     executor.reset_taint(CHAT)
     token = talk_scope.ASKER.set("Ada (matrix)")
     try:
         result = executor.execute(_call(name))
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert len(asked) == 1 and "taint: chat" in asked[0]
+    assert result.success is answer
+    assert len(sink.calls) == (1 if answer else 0)
+
+
+def test_a_run_for_someone_else_with_a_secret_too_is_refused_with_no_card() -> None:
+    asked: List[str] = []
+    sink = _Tool("web_search")
+    executor = ToolExecutor(
+        [sink],
+        interactive=True,
+        confirm_callback=lambda p: asked.append(p) or True,
+    )
+    executor.reset_taint(TaintSet.from_labels(TaintLabel.CHAT, TaintLabel.SECRET))
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(_call("web_search"))
     finally:
         talk_scope.ASKER.reset(token)
     assert result.success is False
