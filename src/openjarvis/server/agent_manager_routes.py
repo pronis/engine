@@ -899,6 +899,13 @@ def _tool_progress_label(tool_name: str, args: str) -> str:
     return label
 
 
+#: Added to the system prompt of a turn that runs with no tools.
+_NO_TOOLS = (
+    "You have no tools in this turn: you cannot search, read, run, send or "
+    "check anything now. Answer only from what is above, in plain text, never "
+    "as a tool call. Never say you did, started or checked something in this "
+    "turn."
+)
 #: Asked, with no tools offered, when a managed agent's turns end without an answer.
 _WRAP_UP_ASK = (
     "No more tools are available. Answer the request now with the facts the tools "
@@ -994,11 +1001,6 @@ async def _stream_managed_agent(
     # asyncio.to_thread copies this context into the tool executor's thread.
     talk_scope.begin_agent(config)
 
-    if final_system_prompt and final_system_prompt.strip():
-        llm_messages.append(
-            Message(role=Role.SYSTEM, content=final_system_prompt.strip())
-        )
-
     # Resolve one live toolkit for every managed-agent path.  The same
     # instances are advertised to the model and used for execution below.
     agent_type = agent_record.get("agent_type", "")
@@ -1033,6 +1035,14 @@ async def _stream_managed_agent(
         knowledge_db_path=getattr(app_state, "knowledge_db_path", None),
         app_config=app_config,
     )
+    if not resolved_toolkit.openai_specs:
+        # Told by code: a model offered no tools wrote calls as text, or said
+        # it had done what nothing ran (@jarvis late turns, 2026-11-14, -28).
+        final_system_prompt = f"{final_system_prompt or ''}\n\n{_NO_TOOLS}"
+    if final_system_prompt and final_system_prompt.strip():
+        llm_messages.append(
+            Message(role=Role.SYSTEM, content=final_system_prompt.strip())
+        )
 
     # Load prior conversation context (DESC order, reverse for chronological).
     # Replaying recorded tool_calls (assistant tool-use + tool results) keeps

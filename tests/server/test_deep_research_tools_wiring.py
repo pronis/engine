@@ -305,7 +305,10 @@ async def test_disconnected_research_stream_keeps_tick_until_worker_finishes(
     release = threading.Event()
     completed = threading.Event()
     toolkit = SimpleNamespace(
-        instances=[_MCPResearchProbe()], mcp_clients=[], close=MagicMock()
+        instances=[_MCPResearchProbe()],
+        openai_specs=[],
+        mcp_clients=[],
+        close=MagicMock(),
     )
 
     class BlockedResearchAgent:
