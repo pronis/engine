@@ -50,7 +50,7 @@ async def _system(tools: list[str]) -> tuple[str, bool]:
         agent_record={"id": "a1", "name": "axela-t", "agent_type": "simple",
                       "config": {"model": "m", "mcp_tools": False, "tools": tools,
                                  "system_prompt": "Someone called you in a chat."}},
-        user_content="@axela what do you think about connecting ingram cloud to "
+        user_content="@axela what do you think about connecting our cloud to "
         "zed? Do research online first, then into my notes.",
         message_id="m1", engine=engine, bus=None, app_state=app_state,
     )
