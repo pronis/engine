@@ -86,10 +86,13 @@ def current_time_section(configured: str = "", now: Optional[datetime] = None) -
         "Unless the user asks otherwise, convert timestamps from tools to "
         "the user's time zone and label them with that zone or UTC offset. "
         "Preserve date-only values and all-day event dates. "
-        "Anything dated before today has already happened, and your own "
-        "knowledge is older than today: check dates and current events with a "
-        "tool, not from memory. Web results mark each date with how far it is "
-        "from today, such as [13 days ago]."
+        "Anything dated before today has already happened. Your own knowledge "
+        "stops at a past date, months or more before today, and is out of date "
+        "for anything that changes: dates, events, schedules, versions, "
+        "prices, who holds a role. Look those up with a tool, never answer "
+        "them from memory. If you have no tool this turn, say your answer "
+        "comes from memory that may be out of date. Web results mark each "
+        "date with how far it is from today, such as [13 days ago]."
     )
 
 

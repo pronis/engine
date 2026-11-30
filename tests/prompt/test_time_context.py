@@ -40,6 +40,16 @@ def test_request_zone_converts_utc_to_local(request_tz) -> None:
     assert "Preserve date-only values and all-day event dates" in section
 
 
+def test_section_says_own_knowledge_is_stale() -> None:
+    section = current_time_section("Europe/Berlin", now=NOW)
+    assert "stops at a past date" in section
+    assert "who holds a role" in section
+    assert "Look those up with a tool" in section
+    assert "If you have no tool this turn" in section
+    assert "memory that may be out of date" in section
+    assert "[13 days ago]" in section
+
+
 def test_request_zone_beats_config(request_tz) -> None:
     request_tz("Asia/Tokyo")
     assert "Asia/Tokyo (UTC+09:00)" in current_time_section("Africa/Cairo", now=NOW)
