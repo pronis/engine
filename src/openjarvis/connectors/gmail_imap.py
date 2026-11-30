@@ -527,7 +527,10 @@ class GmailIMAPConnector(BaseConnector):
                         continue
                     raw = message_record[1]
                     # INBOX is selected read-only, so this FETCH never sets \Seen.
-                    seen = b"\\Seen" in imaplib.ParseFlags(message_record[0])
+                    flags = imaplib.ParseFlags(message_record[0])
+                    seen = b"\\Seen" in flags
+                    # A star: the owner keeping a mail on purpose.
+                    flagged = b"\\Flagged" in flags
                     msg = email_lib.message_from_bytes(raw)
                 except (IMAP4.abort, OSError) as exc:
                     if consecutive_reconnects >= max_reconnects:
@@ -603,6 +606,7 @@ class GmailIMAPConnector(BaseConnector):
                         "imap_uidvalidity": uidvalidity,
                         "account": em,
                         "seen": seen,
+                        "flagged": flagged,
                         "headers": {
                             name: " ".join(_decode_header(msg.get(name)).split())
                             for name in _KEPT_HEADERS

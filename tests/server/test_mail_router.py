@@ -50,6 +50,7 @@ class FakeMailbox:
                 "imap_uidvalidity": "777",
                 "headers": {"subject": "hi"},
                 "seen": True,
+                "flagged": True,
             },
         )
         self.reached = {"me@one.example": True, "me@two.example": False}
@@ -99,6 +100,7 @@ def test_each_account_answers_with_messages_and_whether_it_was_reached(mailbox):
                     "id": "imap:<1@x>",
                     "headers": {"subject": "hi"},
                     "read": True,
+                    "flagged": True,
                     "body": "the letter itself",
                     "uid": "41",
                     "uidvalidity": "777",

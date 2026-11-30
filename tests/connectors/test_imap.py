@@ -586,7 +586,9 @@ def _mailbox(sender: bytes, flags: bytes = b"") -> MagicMock:
 def test_a_second_address_joins_others_and_both_sync(tmp_path: Path) -> None:
     path = str(tmp_path / "imap.json")
     clients = {
-        "imap.one.example": _mailbox(b"ada@one.example", b"\\Answered \\Seen"),
+        "imap.one.example": _mailbox(
+            b"ada@one.example", b"\\Answered \\Seen \\Flagged"
+        ),
         "imap.two.example": _mailbox(b"bob@two.example"),
     }
 
@@ -617,6 +619,8 @@ def test_a_second_address_joins_others_and_both_sync(tmp_path: Path) -> None:
         "bob@two.example",
     ]
     assert [d.metadata["seen"] for d in docs] == [True, False]
+    # A star (IMAP \\Flagged): the owner keeping a mail on purpose, ranked first.
+    assert [d.metadata["flagged"] for d in docs] == [True, False]
     assert fresh.reached == {"me@one.example": True, "me@two.example": True}
 
 
