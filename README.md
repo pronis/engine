@@ -1,5 +1,7 @@
+> **EvolveJarvis is an unofficial fork of [OpenJarvis](https://github.com/open-jarvis/OpenJarvis), the engine of Pronis.** It is not affiliated with or endorsed by the OpenJarvis project. The text below is upstream's README; the links and badges point at the upstream project. What this fork changes is in its git history: diff branch `evolve` against upstream's `main`, as [`NOTICE`](NOTICE) says.
+
 <div align="center">
-  <img alt="OpenJarvis" src="assets/OpenJarvis_Horizontal_Logo.png" width="400">
+  <h1>OpenJarvis (upstream)</h1>
 
   <p><i>Personal AI, On Personal Devices.</i></p>
 

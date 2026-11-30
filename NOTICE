@@ -3,4 +3,5 @@ A modified version of OpenJarvis (https://github.com/open-jarvis/OpenJarvis),
 Copyright 2025 The OpenJarvis Authors, licensed under the Apache License 2.0.
 
 Modifications Copyright 2026 Alexandre De Groodt, as part of HAI OS.
-Every change to upstream files is listed in PATCHES.md.
+The changes to upstream files are recorded in this repository's git history: a diff of
+branch `evolve` against the upstream repository's `main` branch lists every one of them.
