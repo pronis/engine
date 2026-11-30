@@ -13,6 +13,7 @@ Each message carries its plain-text body, cut at ``BODY_CHARS``, so the panel
 can open one without a second login: ``sync`` already fetched it. With it come
 ``uid`` and ``uidvalidity``, which ``POST /v1/mail/seen`` takes back to mark that
 message read on the server once the owner has opened it.
+``flagged`` is the message's star (IMAP ``\\Flagged``), which the page ranks first.
 
 ``unseen=true`` answers with the newest unread messages only (IMAP ``SEARCH
 UNSEEN``), for a reader triaging what is left to read: its *limit* may reach
@@ -78,6 +79,7 @@ def _connector_accounts(
                 "id": doc.doc_id,
                 "headers": dict(doc.metadata.get("headers") or {}),
                 "read": doc.metadata.get("seen") is True,
+                "flagged": doc.metadata.get("flagged") is True,
                 "body": (doc.content or "")[:BODY_CHARS],
                 "uid": str(doc.metadata.get("imap_uid", "")),
                 "uidvalidity": str(doc.metadata.get("imap_uidvalidity", "")),
