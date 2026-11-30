@@ -881,6 +881,14 @@ class WebSearchTool(BaseTool):
         return None
 
     def execute(self, **params: Any) -> ToolResult:
+        result = self._search_or_fetch(**params)
+        if result.success:
+            from openjarvis.prompt.time_context import mark_dates
+
+            result.content = mark_dates(result.content)
+        return result
+
+    def _search_or_fetch(self, **params: Any) -> ToolResult:
         query = params.get("query", "")
         if not query:
             return ToolResult(

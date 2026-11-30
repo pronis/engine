@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import pytest
 
@@ -10,6 +10,7 @@ from openjarvis.core.config import SystemPromptConfig
 from openjarvis.prompt.builder import SystemPromptBuilder
 from openjarvis.prompt.time_context import (
     current_time_section,
+    mark_dates,
     reset_request_timezone,
     set_request_timezone,
     valid_timezone,
@@ -116,3 +117,44 @@ def test_dst_and_fractional_offsets(zone, now, offset, local):
     section = current_time_section(zone, now=now)
     assert offset in section
     assert local in section
+
+
+TODAY = date(2026, 11, 29)
+
+
+@pytest.mark.parametrize(
+    ("text", "marked"),
+    [
+        ("16 November 2026 FOSDEM 2027: deadline", "16 November 2026 [13 days ago]"),
+        ("Nov 8, 2026 · Latest news", "Nov 8, 2026 [21 days ago]"),
+        ("Monday, February 1st, 2027 in Brussels", "February 1st, 2027 [in 64 days]"),
+        ("opens 2026-11-30.", "2026-11-30 [tomorrow]"),
+        ("29 nov. 2026", "29 nov. 2026 [today]"),
+        ("Sept 28 2026", "Sept 28 2026 [62 days ago]"),
+    ],
+)
+def test_dates_are_marked_with_their_distance_from_today(text, marked) -> None:
+    assert marked in mark_dates(text, TODAY)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "at 2026-11-16T10:00:00Z",  # a timestamp: the converter rule above handles it
+        "31 February 2026",
+        "Feb 6-7",  # no year: no distance to compute
+        "16 November 2026 [13 days ago]",  # marked once only
+    ],
+)
+def test_what_is_not_a_full_date_is_left_alone(text) -> None:
+    assert mark_dates(text, TODAY) == text
+
+
+def test_marks_read_the_users_clock(monkeypatch) -> None:
+    import openjarvis.prompt.time_context as tc
+
+    monkeypatch.setattr(
+        tc, "local_now", lambda configured="": datetime(2026, 11, 29, 21, 14)
+    )
+    assert mark_dates("16 November 2026") == "16 November 2026 [13 days ago]"
+    assert "Sunday 2026-11-29 21:14" in tc.current_time_section("Europe/Brussels")
