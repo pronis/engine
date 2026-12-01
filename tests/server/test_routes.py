@@ -338,7 +338,8 @@ class TestMemoryServiceWiring:
             "/v1/chat/completions",
             headers={"x-pronis-talk": "talk-b", "x-pronis-talk-secret": "1",
                      "Authorization": "Bearer owner-secret"},
-            json={"model": "test-model", "messages": [{"role": "user", "content": "q"}]},
+            json={"model": "test-model",
+                  "messages": [{"role": "user", "content": "q"}]},
         )
         assert new.status_code == 200
         assert seen == [("talk-b", True)]
