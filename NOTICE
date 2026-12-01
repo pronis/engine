@@ -5,3 +5,13 @@ Copyright 2025 The OpenJarvis Authors, licensed under the Apache License 2.0.
 Modifications Copyright 2026 Alexandre De Groodt, as part of HAI OS.
 The changes to upstream files are recorded in this repository's git history: a diff of
 branch `evolve` against the upstream repository's `main` branch lists every one of them.
+
+Every file that differs from the upstream OpenJarvis `main` branch (https://github.com/open-jarvis/OpenJarvis) has been modified by the Pronis project; the git history of this repository records each change.
+
+Bundled third-party software
+
+The browser wake-word spotter in `frontend/public/wake/` bundles the WebAssembly build of sherpa-onnx's keyword spotter (https://github.com/k2-fsa/sherpa-onnx, Apache-2.0) and the `sherpa-onnx-kws-zipformer-gigaspeech-3.3M` model (published by the sherpa-onnx project, Apache-2.0).
+
+Dependencies under other licences
+
+These are not shipped in this repository; they are installed from their package registries at install time. The WhatsApp bridge (`src/openjarvis/channels/whatsapp_baileys_bridge`) installs `@whiskeysockets/libsignal-node` (GPL-3.0) and sharp-libvips (LGPL-3.0-or-later) through npm. python-telegram-bot (LGPL-3.0) is installed from PyPI.
