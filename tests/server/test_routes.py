@@ -333,6 +333,16 @@ class TestMemoryServiceWiring:
         assert chat({"Authorization": "Bearer owner-secret"}) == 200
         assert seen == [("", False), ("talk-a", True)]
 
+        seen.clear()
+        new = client.post(
+            "/v1/chat/completions",
+            headers={"x-pronis-talk": "talk-b", "x-pronis-talk-secret": "1",
+                     "Authorization": "Bearer owner-secret"},
+            json={"model": "test-model", "messages": [{"role": "user", "content": "q"}]},
+        )
+        assert new.status_code == 200
+        assert seen == [("talk-b", True)]
+
     def test_tools_off_header_reaches_the_turn_and_not_the_next(self):
         from openjarvis.security import talk_scope
 

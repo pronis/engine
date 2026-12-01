@@ -49,6 +49,17 @@ def test_name_is_read_from_the_list_and_listed_once():
 
 
 @respx.mock
+def test_name_is_read_from_the_new_field_spelling():
+    rows = {"data": [{"id": "local", "pronis_own": {"name": NAME}}]}
+    respx.get(MODELS).mock(return_value=httpx.Response(200, json=rows))
+    engine = LemonadeEngine(host="http://testhost:13305")
+    try:
+        assert engine.model_name("local") == NAME
+    finally:
+        engine.close()
+
+
+@respx.mock
 def test_a_model_missing_from_the_list_is_listed_again():
     # The box changed model since the first listing: the new id must be found.
     first = {"data": [{"id": "old", "hai_own": {"name": "Old-Model"}}]}

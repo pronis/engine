@@ -9,6 +9,7 @@ from typing import Any, Dict, List
 
 import httpx
 
+from openjarvis.core import pronis
 from openjarvis.core.types import Message
 from openjarvis.engine._base import (
     EngineConnectionError,
@@ -465,11 +466,11 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # A row's own display name (the door's ``hai_own.name``), so a stable
         # alias such as ``local`` can be shown as the model behind it.
         self._names = {
-            m["id"]: m["hai_own"]["name"]
+            m["id"]: own["name"]
             for m in rows
-            if isinstance(m.get("hai_own"), dict)
-            and isinstance(m["hai_own"].get("name"), str)
-            and m["hai_own"]["name"].strip()
+            if isinstance(own := pronis.wire_field(m, "hai_own"), dict)
+            and isinstance(own.get("name"), str)
+            and own["name"].strip()
         }
         return [m["id"] for m in rows]
 
