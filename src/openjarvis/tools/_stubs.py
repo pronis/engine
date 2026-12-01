@@ -27,6 +27,7 @@ from openjarvis.security import talk_scope
 from openjarvis.security.taint import (
     EXTERNAL_SINKS,
     INJECTION_KEY,
+    PRIVATE_OUTPUT_TOOLS,
     SINK_POLICY,
     TaintLabel,
     TaintSet,
@@ -739,6 +740,10 @@ class ToolExecutor:
             marked = getattr(tool, "output_taint", None)
             if marked:
                 detected = detected.union(TaintSet.from_labels(*marked))
+            if tool_call.name in PRIVATE_OUTPUT_TOOLS:
+                detected = detected.union(
+                    TaintSet.from_labels(TaintLabel.USER_PRIVATE)
+                )
             if self.taint_tracking and not getattr(tool, "is_local", True):
                 # A remote tool's output is external content entering the
                 # lane: stamp it and scan it here, once, for every such tool.

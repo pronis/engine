@@ -17,6 +17,7 @@ from openjarvis.core.config import load_config
 from openjarvis.core.events import EventBus, EventType
 from openjarvis.core.types import Conversation, Message, Role, ToolResult
 from openjarvis.engine._stubs import InferenceEngine
+from openjarvis.security import model_egress
 
 _ALLOWED_ENGINE_OPTION_KEYS = frozenset({"num_ctx", "num_gpu"})
 
@@ -303,13 +304,15 @@ class BaseAgent(ABC):
         gen_kwargs.update(extra_kwargs)
         publishes = self._bus and not getattr(self._engine, "_publishes_events", False)
         try:
-            result = self._engine.generate(
-                messages,
-                model=self._model,
-                temperature=self._temperature,
-                max_tokens=self._max_tokens,
-                **gen_kwargs,
-            )
+            # The turn's private labels ride the call (security review G4).
+            with model_egress.turn(getattr(self, "_executor", None)):
+                result = self._engine.generate(
+                    messages,
+                    model=self._model,
+                    temperature=self._temperature,
+                    max_tokens=self._max_tokens,
+                    **gen_kwargs,
+                )
         except BaseException as exc:
             # Pair the START above: watchers hold "thinking" until they see the END.
             if publishes:

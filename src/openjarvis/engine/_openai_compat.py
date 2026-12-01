@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import contextvars
+import functools
 import json
 import logging
 from collections.abc import AsyncIterator, Sequence
@@ -32,6 +36,7 @@ from openjarvis.engine._stubs import (
     token_listener,
 )
 from openjarvis.intelligence.model_catalog import resolve_model_id_for_engine
+from openjarvis.security import model_egress
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +119,36 @@ def _assemble_stream(chunks: list[dict]) -> dict:
         data["choices"] = [{"message": message, "finish_reason": finish or "stop"}]
     return data
 
+
+
+async def _open_chat_stream(
+    stack: contextlib.AsyncExitStack,
+    client: httpx.AsyncClient,
+    url: str,
+    payload: Dict[str, Any],
+    model: str,
+) -> httpx.Response:
+    """Open the streamed chat; again after the owner's yes to a private refusal.
+
+    hai-context keeps a conversation holding his private material on his
+    computers until he approves it on a card (``model_egress``, review G4).
+    """
+    resp = await stack.enter_async_context(
+        client.stream("POST", url, json=payload, headers=model_egress.headers(model))
+    )
+    if resp.is_success:
+        return resp
+    await resp.aread()
+    if not model_egress.refused(resp.status_code, resp.text):
+        return resp
+    # The card blocks until the owner answers: off the event loop, in this context.
+    ask = functools.partial(contextvars.copy_context().run, model_egress.approve, model)
+    if not await asyncio.to_thread(ask):
+        return resp
+    await resp.aclose()
+    return await stack.enter_async_context(
+        client.stream("POST", url, json=payload, headers=model_egress.headers(model))
+    )
 
 class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
     """Base for engines that serve the OpenAI ``/v1/chat/completions`` API."""
@@ -198,10 +233,11 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             payload["stream_options"] = {"include_usage": True}
 
         def post() -> httpx.Response | dict:
+            said = model_egress.headers(model)
             if not (listener or on_token):
-                return self._client.post(url, json=payload)
+                return self._client.post(url, json=payload, headers=said)
             chunks: list[dict] = []
-            with self._client.stream("POST", url, json=payload) as r:
+            with self._client.stream("POST", url, json=payload, headers=said) as r:
                 if not r.is_success:
                     r.read()
                     return r
@@ -226,6 +262,14 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         try:
             url = f"{self._api_prefix}/chat/completions"
             resp = post()
+            # hai-context keeps a private conversation on the owner's computers until he
+            # says yes on a card; then the same call goes again (model_egress, G4).
+            if (
+                isinstance(resp, httpx.Response)
+                and model_egress.refused(resp.status_code, resp.text)
+                and model_egress.approve(model)
+            ):
+                resp = post()
             if isinstance(resp, httpx.Response):
                 if resp.status_code == 400 and "tools" in payload:
                     payload.pop("tools", None)
@@ -396,7 +440,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             # ASYNC streaming (see ``stream``): non-blocking shared client so
             # rich streaming never stalls the event loop and honours ``timeout``.
             client = self._get_async_client()
-            async with client.stream("POST", url, json=payload) as resp:
+            async with contextlib.AsyncExitStack() as stack:
+                resp = await _open_chat_stream(stack, client, url, payload, model)
                 # ``not is_success`` covers 3xx as well as 4xx/5xx. With
                 # ``follow_redirects`` off (the default) an unexpected redirect
                 # would otherwise fall through to ``aiter_lines`` and surface as

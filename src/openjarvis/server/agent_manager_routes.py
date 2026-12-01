@@ -22,6 +22,7 @@ from openjarvis.agents.tool_resolver import (
 from openjarvis.agents.tool_resolver import (
     ensure_registries_populated as _ensure_registries_populated,
 )
+from openjarvis.security import model_egress
 from openjarvis.server.model_capabilities import is_embed_only_model
 
 try:
@@ -1489,6 +1490,8 @@ async def _stream_managed_agent(
 
     async def generate():
         """Async generator yielding SSE-formatted chunks with real token streaming."""
+        # This request's task is the turn: its private labels ride each model call.
+        model_egress.bind(stream_tool_executor)
 
         collected_content = ""
         answered = False

@@ -81,6 +81,19 @@ for _sink in (
 ):
     SINK_POLICY.setdefault(_sink, set()).add(TaintLabel.CHAT)
 
+# Tools whose output is the owner's private material whatever it says: his notes,
+# messages, mail, calendar, contacts and documents. It rides the turn as
+# USER_PRIVATE, so a conversation holding it asks before it leaves his
+# computers (model_egress, security review G4).
+PRIVATE_OUTPUT_TOOLS: FrozenSet[str] = frozenset({
+    "vault_find", "vault_read", "research_private", "knowledge_search",
+    "chat_messages", "mail", "today",
+    "gmail_search_emails", "gmail_get_thread", "gmail_list_unread",
+    "calendar_get_events_today", "calendar_search_events", "calendar_next_meeting",
+    "contacts_find", "contacts_get_info",
+    "gdrive_search_files", "gdrive_get_document", "gdrive_list_recent",
+})
+
 # Sinks that EXTERNAL content (a channel message, a fetched document, a web,
 # browser or MCP tool result) may only drive after an explicit approval.
 # ``remember`` writes a line every later prompt recalls.
