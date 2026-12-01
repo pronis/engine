@@ -193,6 +193,62 @@ def _split_segments(command: str) -> list[str]:
     return segments
 
 
+# A container started with any of these holds the host, not a sandbox: root on
+# its files, its processes or its network (security review G6, 2026-12-01).
+_CONTAINER_START = frozenset({"run", "create", "exec"})
+_CONTAINER_ESCAPE_FLAGS = frozenset(
+    {"--privileged", "--cap-add", "--security-opt", "--device"}
+)
+_HOST_NAMESPACES = frozenset(
+    {"pid", "network", "net", "ipc", "uts", "userns", "cgroupns"}
+)
+_HOST_DIRS = (
+    "/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/run", "/var/run",
+    "/usr", "/bin", "/sbin", "/lib", "/var/lib",
+)
+
+
+def _host_path(source: str) -> bool:
+    """A bind source that exposes the host: its root, a system dir, a home's
+    root or a dotfile in it, or a container engine's socket."""
+    path = source.rstrip("/") or "/"
+    if path in ("/", "~", "$HOME", "${HOME}", "/home") or ".sock" in path:
+        return True
+    if any(seg.startswith(".") and seg not in (".", "..") for seg in path.split("/")):
+        return True  # ~/.ssh, $HOME/.config, /home/x/.gnupg, .env
+    if path.startswith("/home/") and path.count("/") == 2:
+        return True  # a whole home directory
+    return any(path == d or path.startswith(d + "/") for d in _HOST_DIRS)
+
+
+def _hands_over_the_host(args: list[str]) -> bool:
+    """True when a docker/podman run gives the container the host.
+
+    Over-reads on purpose: a flag after the image is the container's own
+    argument, yet still counts; a wrong "destructive" only asks the owner.
+    """
+    for index, word in enumerate(args):
+        flag, eq, value = word.partition("=")
+        if not eq and index + 1 < len(args):
+            value = args[index + 1]
+        if flag.startswith("-v") and len(flag) > 2 and not flag.startswith("--"):
+            flag, value = "-v", word[2:]
+        if flag in _CONTAINER_ESCAPE_FLAGS:
+            return True
+        if flag[2:] in _HOST_NAMESPACES and flag.startswith("--") and value == "host":
+            return True
+        if flag in ("-v", "--volume"):
+            source = value.split(":", 1)[0]
+        elif flag == "--mount":
+            fields = dict(part.partition("=")[::2] for part in value.split(","))
+            source = fields.get("source") or fields.get("src", "")
+        else:
+            continue
+        if source and _host_path(source):
+            return True
+    return False
+
+
 def classify_command(command: str) -> str:
     """Class of a shell command line; the highest segment wins."""
     best = -1
@@ -313,9 +369,14 @@ def _classify_words(words: list[str]) -> str:
             if arg.startswith("-") and not arg.startswith("--") and "i" in arg[1:]:
                 return WRITE
         return READ
-    if name == "docker":
+    if name in ("docker", "podman"):
         verb = rest[0] if rest else ""
         sub_verb = rest[1] if len(rest) > 1 else ""
+        starts = verb in _CONTAINER_START or (
+            verb == "container" and sub_verb in _CONTAINER_START
+        )
+        if starts and _hands_over_the_host(rest):
+            return DESTRUCTIVE
         # ``system`` and ``volume`` are groups, not deletions: ``system df`` and
         # ``volume ls`` only read. It is the prune/rm members that destroy.
         if verb in {"rm", "rmi", "prune"} or sub_verb in {"prune", "rm"}:
