@@ -226,6 +226,26 @@ CASES = [
     ("echo $(rm -rf x)", ap.DESTRUCTIVE),
     ("kill -9 1", ap.DESTRUCTIVE),
     ("docker rm x", ap.DESTRUCTIVE),
+    # A container handed the host is root on it (security review G6).
+    ("docker run -v /:/host alpine", ap.DESTRUCTIVE),
+    ("sudo docker run -v/:/h alpine", ap.DESTRUCTIVE),
+    ("docker run --privileged alpine", ap.DESTRUCTIVE),
+    ("docker run --pid=host alpine", ap.DESTRUCTIVE),
+    ("docker run --network host alpine", ap.DESTRUCTIVE),
+    ("docker container run --cap-add=SYS_ADMIN x", ap.DESTRUCTIVE),
+    ("docker run -v /var/run/docker.sock:/s x", ap.DESTRUCTIVE),
+    ("docker run --mount type=bind,source=/etc,target=/e x", ap.DESTRUCTIVE),
+    ("docker run -v ~/.ssh:/k x", ap.DESTRUCTIVE),
+    ("docker run -v /home/alex:/h x", ap.DESTRUCTIVE),
+    ("docker create --device /dev/sda x", ap.DESTRUCTIVE),
+    ("docker exec --privileged c sh", ap.DESTRUCTIVE),
+    ("podman run --privileged x", ap.DESTRUCTIVE),
+    # ...and an ordinary container stays an ordinary write.
+    ("docker run -it ubuntu bash", ap.WRITE),
+    ("docker run -v .:/app x", ap.WRITE),
+    ("docker run -v /home/alex/proj:/p x", ap.WRITE),
+    ("docker run -v data:/data -p 8080:80 nginx", ap.WRITE),
+    ("podman ps", ap.READ),
 ]
 
 
