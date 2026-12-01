@@ -2,7 +2,7 @@ EvolveJarvis
 A modified version of OpenJarvis (https://github.com/open-jarvis/OpenJarvis),
 Copyright 2025 The OpenJarvis Authors, licensed under the Apache License 2.0.
 
-Modifications Copyright 2026 Alexandre De Groodt, as part of HAI OS.
+Modifications Copyright 2026 Alexandre De Groodt, as part of Pronis.
 The changes to upstream files are recorded in this repository's git history: a diff of
 branch `evolve` against the upstream repository's `main` branch lists every one of them.
 
