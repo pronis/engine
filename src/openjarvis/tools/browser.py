@@ -24,11 +24,10 @@ _NO_NETWORK = ("data:", "blob:", "about:")
 def guard_requests(page: Any) -> None:
     """Fail every request *page* makes to a private or metadata address.
 
-    browser_navigate checks only the URL it is given; a redirect, a script's
-    navigation or an ``<img>`` could still reach the gateway, the tailnet or the
-    LAN (security review G5, 2026-12-01). Playwright's ``route`` never sees a
-    redirect hop, so this pauses each request in Chromium itself (CDP Fetch),
-    redirect hops included, and lets it go only past ``check_ssrf``.
+    Covers redirects, script navigation and subresources as well as the URL
+    browser_navigate is given. Playwright's ``route`` never sees a redirect hop,
+    so this pauses each request in Chromium itself (CDP Fetch) and lets it go
+    only past ``check_ssrf``.
     """
     from openjarvis.security.ssrf import check_ssrf
 
@@ -40,9 +39,6 @@ def guard_requests(page: Any) -> None:
             allowed = url.startswith(_NO_NETWORK) or check_ssrf(url) is None
         except Exception:
             allowed = False  # a request left paused would hang the page
-        # ponytail: check_ssrf resolves DNS, then Chromium resolves again; a
-        # rebinding name can still slip between the two. A resolving proxy
-        # closes that, add one if a real attack ever needs it.
         try:
             if allowed:
                 cdp.send("Fetch.continueRequest", {"requestId": event["requestId"]})

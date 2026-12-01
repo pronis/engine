@@ -2,8 +2,7 @@
 
 hai-texting's @jarvis inlines a room's earlier lines into the prompt and stamps the
 message "chat" when any of them is someone else's. The stamp must gate the stream
-turn and every later turn of the same talk; an unknown label is refused, never dropped
-(security review 2026-11-29).
+turn and every later turn of the same talk; an unknown label is refused, never dropped.
 """
 
 from __future__ import annotations

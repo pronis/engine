@@ -71,9 +71,8 @@ SINK_POLICY: Dict[str, Set[TaintLabel]] = {
 }
 
 # CHAT also gates every tool that sends, stores or steers outward, not only the
-# three above: a chat line could otherwise write a remembered "fact", stage a
-# document, or carry the chat out in a URL (security review 2026-11-29). The
-# browser's read-only tools (extract, axtree, screenshot) stay open.
+# three above: writing a remembered "fact", staging a document, or a URL.
+# The browser's read-only tools (extract, axtree, screenshot) stay open.
 for _sink in (
     "http_request", "channel_send", "channel_tools", "code_interpreter",
     "file_write", "document_write", "remember", "shell_exec", "git_tool",
@@ -81,10 +80,10 @@ for _sink in (
 ):
     SINK_POLICY.setdefault(_sink, set()).add(TaintLabel.CHAT)
 
-# Tools whose output is the owner's private material whatever it says: his notes,
+# Tools whose output is the owner's private material whatever it says: notes,
 # messages, mail, calendar, contacts and documents. It rides the turn as
-# USER_PRIVATE, so a conversation holding it asks before it leaves his
-# computers (model_egress, security review G4).
+# USER_PRIVATE, so a conversation holding it asks before it leaves the owner's
+# computers (model_egress).
 PRIVATE_OUTPUT_TOOLS: FrozenSet[str] = frozenset({
     "vault_find", "vault_read", "research_private", "knowledge_search",
     "chat_messages", "mail", "today",

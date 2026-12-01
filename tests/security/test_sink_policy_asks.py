@@ -228,8 +228,7 @@ class TestTheRememberedRuleCannotCoverIt:
 
 class TestTheBarNeverAnswersATaintAsk:
     """The interactive bar approves up to "write" with no card; a taint-policy ask
-    must still reach the owner (security review 2026-11-29: a CHAT-stamped
-    @jarvis talk ran web_search with no card)."""
+    must still reach the owner."""
 
     class _Store:
         bus = None

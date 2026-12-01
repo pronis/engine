@@ -304,7 +304,7 @@ class BaseAgent(ABC):
         gen_kwargs.update(extra_kwargs)
         publishes = self._bus and not getattr(self._engine, "_publishes_events", False)
         try:
-            # The turn's private labels ride the call (security review G4).
+            # The turn's private labels ride the call (model_egress).
             with model_egress.turn(getattr(self, "_executor", None)):
                 result = self._engine.generate(
                     messages,

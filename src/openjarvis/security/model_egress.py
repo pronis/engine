@@ -1,13 +1,13 @@
 """A conversation holding the owner's private material asks before it leaves.
 
-Security review G4 (2026-12-01). A turn that read his notes, messages, mail or
-contacts, or surfaced what looks like PII or a secret, carries those labels on
-its executor. Every model call of the turn names them to hai-context in
-``x-pronis-taint``. hai-context is the one that knows where a model runs (this
-box, another of his, a friend's, a cloud), and it refuses to send such a
-conversation off his computers with ``private_context``. The engine then asks
-him with a card, and on his yes repeats the call with ``x-pronis-private-ok``; one
-yes covers that model for the rest of the turn.
+A turn that read the owner's notes, messages, mail or contacts, or surfaced
+what looks like PII or a secret, carries those labels on its executor. Every
+model call of the turn names them to hai-context in ``x-pronis-taint``.
+hai-context knows where a model runs (this box, another of the owner's, a
+friend's, a cloud) and refuses to send such a conversation off the owner's
+computers with ``private_context``. The engine then asks on a card, and on a
+yes repeats the call with ``x-pronis-private-ok``; one yes covers that model
+for the rest of the turn.
 """
 
 from __future__ import annotations

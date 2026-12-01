@@ -26,7 +26,7 @@ CHAT = TaintSet.from_labels(TaintLabel.CHAT)
 EXTERNAL = TaintSet.from_labels(TaintLabel.EXTERNAL)
 SINKS = [
     "web_search", "research", "code",
-    # Widened 2026-11-29: a chat line also reached these with no card (security review).
+    # Every outbound sink, not only the first three.
     "http_request", "channel_send", "channel_tools", "code_interpreter", "file_write",
     "document_write", "remember", "shell_exec", "git_tool",
     "browser_navigate", "browser_click", "browser_type",

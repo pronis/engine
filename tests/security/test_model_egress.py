@@ -1,10 +1,8 @@
 """A conversation holding the owner's private material asks before it leaves.
 
-Security review G4 (2026-12-01): a turn that read the owner's notes or messages
-sent them, whole, to a friend's model or a cloud model, with no warning. The
-engine now names the turn's private labels to hai-context, which refuses to
-send such a conversation off his computers; the engine asks him on a card, and
-only his yes repeats the call.
+The engine names the turn's private labels to hai-context, which refuses to
+send such a conversation off the owner's computers; the engine asks on a card,
+and only a yes repeats the call.
 """
 
 from __future__ import annotations

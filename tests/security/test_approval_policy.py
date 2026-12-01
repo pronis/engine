@@ -226,7 +226,7 @@ CASES = [
     ("echo $(rm -rf x)", ap.DESTRUCTIVE),
     ("kill -9 1", ap.DESTRUCTIVE),
     ("docker rm x", ap.DESTRUCTIVE),
-    # A container handed the host is root on it (security review G6).
+    # A container handed the host is root on it.
     ("docker run -v /:/host alpine", ap.DESTRUCTIVE),
     ("sudo docker run -v/:/h alpine", ap.DESTRUCTIVE),
     ("docker run --privileged alpine", ap.DESTRUCTIVE),
@@ -604,7 +604,7 @@ class TestNamesSecret:
         "cat ~/.netrc",
     ])
     def test_every_boxs_credentials_are_secret(self, home, command) -> None:
-        # Security review G7: with secret_paths empty only ~/.config/hai asked.
+        # Asks with security.secret_paths empty.
         assert ap.names_secret({"command": command}) is True
 
     def test_a_neighbour_of_a_credential_store_is_not(self, home) -> None:

@@ -200,9 +200,7 @@ class ApprovalGate:
                     return True
                 # A taint-policy ask never rides the bar: it exists because the
                 # call carries chat, PII or a secret, which the bar's class (a
-                # web search is a "write") knows nothing of. Without this the
-                # interactive bar answered every such ask with no card
-                # (security review 2026-11-29).
+                # web search is a "write") knows nothing of.
                 if (
                     cls is not None
                     and not labels

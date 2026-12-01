@@ -577,9 +577,7 @@ class ToolExecutor:
             ):
                 # The sink-policy ask's shape, labels last, so the ApprovalGate
                 # parses the tool name and treats it as a taint ask: no bar and
-                # no ordinary "always approve" answers it. Unlabelled, the
-                # interactive bar approved it with no card (security review
-                # 2026-11-29).
+                # no ordinary "always approve" answers it.
                 labels = ", ".join(sorted(label.value for label in effective.labels))
                 where = f" [target: {target}]" if target else ""
                 prompt = (

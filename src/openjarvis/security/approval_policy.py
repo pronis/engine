@@ -76,7 +76,7 @@ ALWAYS_ASK: FrozenSet[str] = frozenset(
 #: that approves their own cards. ``security.secret_paths`` adds to it.
 SECRET_ROOT = "~/.config/hai"
 #: Where every box keeps its keys and logins, whoever the owner is: a call naming
-#: one asks like one naming the cockpit token (security review G7). An owner's
+#: one asks like one naming the cockpit token. An owner's
 #: own place, a private vault, still goes in ``security.secret_paths``.
 CREDENTIAL_ROOTS = (
     "~/.ssh", "~/.gnupg", "~/.password-store", "~/.local/share/keyrings",
@@ -203,7 +203,7 @@ def _split_segments(command: str) -> list[str]:
 
 
 # A container started with any of these holds the host, not a sandbox: root on
-# its files, its processes or its network (security review G6, 2026-12-01).
+# its files, its processes or its network.
 _CONTAINER_START = frozenset({"run", "create", "exec"})
 _CONTAINER_ESCAPE_FLAGS = frozenset(
     {"--privileged", "--cap-add", "--security-opt", "--device"}

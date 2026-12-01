@@ -130,8 +130,8 @@ async def _open_chat_stream(
 ) -> httpx.Response:
     """Open the streamed chat; again after the owner's yes to a private refusal.
 
-    hai-context keeps a conversation holding his private material on his
-    computers until he approves it on a card (``model_egress``, review G4).
+    hai-context keeps a conversation holding private material on the owner's
+    computers until the owner approves it on a card (``model_egress``).
     """
     resp = await stack.enter_async_context(
         client.stream("POST", url, json=payload, headers=model_egress.headers(model))

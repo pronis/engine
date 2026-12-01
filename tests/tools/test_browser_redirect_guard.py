@@ -1,9 +1,7 @@
 """A page the browser may open cannot steer it to a private address.
 
-Security review G5 (2026-12-01): browser_navigate checked only the URL it was
-given, so a public page could 302 or script the browser onto the gateway, the
-tailnet or the LAN, and the tool read that page back. Real Chromium here: the
-redirect hop is exactly what Playwright's ``route`` cannot see.
+Real Chromium here: the redirect hop is exactly what Playwright's ``route``
+cannot see.
 """
 
 from __future__ import annotations

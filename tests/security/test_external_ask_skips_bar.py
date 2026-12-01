@@ -1,9 +1,4 @@
-"""An EXTERNAL-tainted ask reaches the owner's card; the bar never answers it.
-
-Security review 2026-11-29: the executor's EXTERNAL gate asked unlabelled,
-which the ApprovalGate judged like a routine confirmation, so the interactive bar
-("write") approved remember with no card, and browser_navigate was never asked at all.
-"""
+"""An EXTERNAL-tainted ask reaches the owner's card; the bar never answers it."""
 
 from __future__ import annotations
 
