@@ -1,8 +1,10 @@
+# Version-update PRs off (limit 0) until the public repo is the only history;
+# security updates are unaffected.
 version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/frontend"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
@@ -15,7 +17,7 @@ updates:
 
   - package-ecosystem: "cargo"
     directory: "/frontend/src-tauri"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
@@ -32,7 +34,7 @@ updates:
     ignore:
       - dependency-name: "rig-core"
         update-types: ["version-update:semver-major"]
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
@@ -45,7 +47,7 @@ updates:
 
   - package-ecosystem: "uv"
     directory: "/"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
@@ -58,7 +60,7 @@ updates:
 
   - package-ecosystem: "github-actions"
     directory: "/"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 0
     schedule:
       interval: "weekly"
     groups:
