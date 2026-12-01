@@ -75,6 +75,15 @@ ALWAYS_ASK: FrozenSet[str] = frozenset(
 #: Always a secret root: it holds the owner's cockpit token, and whoever holds
 #: that approves their own cards. ``security.secret_paths`` adds to it.
 SECRET_ROOT = "~/.config/hai"
+#: Where every box keeps its keys and logins, whoever the owner is: a call naming
+#: one asks like one naming the cockpit token (security review G7). An owner's
+#: own place, a private vault, still goes in ``security.secret_paths``.
+CREDENTIAL_ROOTS = (
+    "~/.ssh", "~/.gnupg", "~/.password-store", "~/.local/share/keyrings",
+    "~/.netrc", "~/.git-credentials", "~/.config/gh", "~/.docker/config.json",
+    "~/.aws", "~/.azure", "~/.config/gcloud", "~/.kube",
+    "~/.mozilla", "~/.config/google-chrome", "~/.config/chromium",
+)
 _configured_secret_paths: tuple[str, ...] = ()
 
 _READ_CMDS = frozenset(
@@ -475,7 +484,7 @@ def configure_secret_paths(security: Any) -> None:
 
 
 def secret_roots() -> tuple[str, ...]:
-    return (SECRET_ROOT, *_configured_secret_paths)
+    return (SECRET_ROOT, *CREDENTIAL_ROOTS, *_configured_secret_paths)
 
 
 def _expand(path: str) -> str:

@@ -594,6 +594,24 @@ class TestNamesSecret:
         ap.configure_secret_paths(None)
         assert ap.names_secret({"p": f"{notes}/a.md"}) is False
 
+    @pytest.mark.parametrize("command", [
+        "cat ~/.ssh/id_ed25519",
+        "cp $HOME/.aws/credentials /tmp/x",
+        "cat ~/.config/gh/hosts.yml",
+        "tar czf - ~/.gnupg",
+        "sqlite3 ~/.mozilla/firefox/x.default/cookies.sqlite .dump",
+        "cat ~/.docker/config.json",
+        "cat ~/.netrc",
+    ])
+    def test_every_boxs_credentials_are_secret(self, home, command) -> None:
+        # Security review G7: with secret_paths empty only ~/.config/hai asked.
+        assert ap.names_secret({"command": command}) is True
+
+    def test_a_neighbour_of_a_credential_store_is_not(self, home) -> None:
+        neighbours = "cat ~/.sshrc ~/.config/ghostty/config"
+        assert ap.names_secret({"command": neighbours}) is False
+        assert ap.names_secret({"command": "cat ~/.docker/daemon.json"}) is False
+
     def test_code_always_asks(self) -> None:
         assert ap.always_asks("code", ap.READ) is True
 
