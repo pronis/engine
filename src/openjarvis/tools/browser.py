@@ -18,6 +18,46 @@ from openjarvis.tools._stubs import (
     _BoundedToolRunner,
 )
 
+_NO_NETWORK = ("data:", "blob:", "about:")
+
+
+def guard_requests(page: Any) -> None:
+    """Fail every request *page* makes to a private or metadata address.
+
+    browser_navigate checks only the URL it is given; a redirect, a script's
+    navigation or an ``<img>`` could still reach the gateway, the tailnet or the
+    LAN (security review G5, 2026-12-01). Playwright's ``route`` never sees a
+    redirect hop, so this pauses each request in Chromium itself (CDP Fetch),
+    redirect hops included, and lets it go only past ``check_ssrf``.
+    """
+    from openjarvis.security.ssrf import check_ssrf
+
+    cdp = page.context.new_cdp_session(page)
+
+    def paused(event: dict) -> None:
+        url = event["request"]["url"]
+        try:
+            allowed = url.startswith(_NO_NETWORK) or check_ssrf(url) is None
+        except Exception:
+            allowed = False  # a request left paused would hang the page
+        # ponytail: check_ssrf resolves DNS, then Chromium resolves again; a
+        # rebinding name can still slip between the two. A resolving proxy
+        # closes that, add one if a real attack ever needs it.
+        try:
+            if allowed:
+                cdp.send("Fetch.continueRequest", {"requestId": event["requestId"]})
+            else:
+                cdp.send(
+                    "Fetch.failRequest",
+                    {"requestId": event["requestId"], "errorReason": "BlockedByClient"},
+                )
+        except Exception:
+            pass  # the page closed under the request
+
+    cdp.on("Fetch.requestPaused", paused)
+    every = {"urlPattern": "*", "requestStage": "Request"}
+    cdp.send("Fetch.enable", {"patterns": [every]})
+
 
 class _BrowserSession:
     """Manages a shared Playwright browser session (lazy init)."""
@@ -39,6 +79,8 @@ class _BrowserSession:
         self._playwright = sync_playwright().start()
         self._browser = self._playwright.chromium.launch(headless=True)
         self._page = self._browser.new_page()
+        guard_requests(self._page)
+        self._page.context.on("page", guard_requests)
 
     @property
     def page(self):
