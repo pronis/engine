@@ -38,8 +38,8 @@ class _Context:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.seen.append(dict(request.headers))
-        private = request.headers.get("x-hai-taint")
-        if private and request.headers.get("x-hai-private-ok") != "1":
+        private = request.headers.get("x-pronis-taint")
+        if private and request.headers.get("x-pronis-private-ok") != "1":
             return httpx.Response(403, json=REFUSAL)
         if json.loads(request.content).get("stream"):
             return httpx.Response(200, text='data: {"choices":[{"delta":'
@@ -76,7 +76,7 @@ def test_a_private_turn_is_sent_only_after_the_owners_yes() -> None:
     assert len(asked) == 1
     assert asked[0].startswith("Allow execution of tool 'send_to_model'")
     assert asked[0].endswith("[taint: user_private]") and FRIEND in asked[0]
-    assert [h.get("x-hai-private-ok") for h in context.seen] == [None, "1"]
+    assert [h.get("x-pronis-private-ok") for h in context.seen] == [None, "1"]
 
 
 def test_the_owners_no_stops_it_and_nothing_is_sent_again() -> None:
@@ -95,7 +95,7 @@ def test_one_yes_covers_the_rest_of_the_turn() -> None:
         engine.generate(MESSAGES, model=FRIEND)
         engine.generate(MESSAGES, model=FRIEND)
     assert len(asked) == 1
-    assert context.seen[-1].get("x-hai-private-ok") == "1"
+    assert context.seen[-1].get("x-pronis-private-ok") == "1"
 
 
 @pytest.mark.parametrize("labels", [(), (TaintLabel.EXTERNAL, TaintLabel.CHAT)])
@@ -104,7 +104,7 @@ def test_a_turn_with_nothing_private_says_nothing_and_asks_nothing(labels) -> No
     executor, asked = _executor(True, labels)
     with model_egress.turn(executor):
         _engine(context).generate(MESSAGES, model=FRIEND)
-    assert asked == [] and "x-hai-taint" not in context.seen[0]
+    assert asked == [] and "x-pronis-taint" not in context.seen[0]
 
 
 @pytest.mark.asyncio
@@ -115,7 +115,7 @@ async def test_the_streamed_turn_asks_the_same_way() -> None:
     chunks = [c async for c in _engine(context).stream_full(MESSAGES, model=FRIEND)]
     assert any(c.content == "ok" for c in chunks)
     assert len(asked) == 1
-    assert [h.get("x-hai-private-ok") for h in context.seen] == [None, "1"]
+    assert [h.get("x-pronis-private-ok") for h in context.seen] == [None, "1"]
 
 
 @pytest.mark.asyncio

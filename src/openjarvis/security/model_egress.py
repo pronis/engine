@@ -3,10 +3,10 @@
 Security review G4 (2026-12-01). A turn that read his notes, messages, mail or
 contacts, or surfaced what looks like PII or a secret, carries those labels on
 its executor. Every model call of the turn names them to hai-context in
-``x-hai-taint``. hai-context is the one that knows where a model runs (this
+``x-pronis-taint``. hai-context is the one that knows where a model runs (this
 box, another of his, a friend's, a cloud), and it refuses to send such a
 conversation off his computers with ``private_context``. The engine then asks
-him with a card, and on his yes repeats the call with ``x-hai-private-ok``; one
+him with a card, and on his yes repeats the call with ``x-pronis-private-ok``; one
 yes covers that model for the rest of the turn.
 """
 
@@ -19,8 +19,8 @@ from typing import Any, Dict, Iterator, List, Optional, Set
 
 from openjarvis.security.taint import TaintLabel
 
-TAINT_HEADER = "x-hai-taint"
-PRIVATE_OK_HEADER = "x-hai-private-ok"
+TAINT_HEADER = "x-pronis-taint"
+PRIVATE_OK_HEADER = "x-pronis-private-ok"
 REFUSAL = "private_context"
 PRIVATE_LABELS = frozenset(
     {TaintLabel.USER_PRIVATE, TaintLabel.PII, TaintLabel.SECRET}
