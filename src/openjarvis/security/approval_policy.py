@@ -107,11 +107,15 @@ _DESTRUCTIVE_CMDS = frozenset(
     reboot shutdown halt poweroff""".split()
 )
 # Package managers: install-shaped verbs ask always; remove-shaped destroy.
-_PKG_INSTALL = frozenset("install i add ci get tool -S -Sy -Syu upgrade update".split())
+# ``create`` makes a conda environment from downloaded packages (and runs an
+# ``npm create`` package).
+_PKG_INSTALL = frozenset(
+    "install i add ci get tool create -S -Sy -Syu upgrade update".split()
+)
 _PKG_REMOVE = frozenset("uninstall remove rm purge autoremove -R -Rs prune".split())
 _PKG_MANAGERS = frozenset(
     """pip pip3 pipx uv npm yarn pnpm bun cargo go gem brew apt apt-get dnf yum
-    pacman zypper apk snap flatpak conda mamba poetry""".split()
+    pacman zypper apk snap flatpak conda mamba micromamba poetry""".split()
 )
 _WRAPPERS = frozenset(
     """sudo doas env nohup time command exec nice ionice busybox setsid

@@ -210,6 +210,12 @@ CASES = [
     ("brew install jq", ap.INSTALL),
     ("cargo install x", ap.INSTALL),
     ("go get x", ap.INSTALL),
+    # The sandboxed agents' micromamba (hai-os machine/bench/tools) downloads
+    # the packages of the environment it creates.
+    ("micromamba create -y -p ./env -c conda-forge glslang glm", ap.INSTALL),
+    ("conda create -n x numpy", ap.INSTALL),
+    ("mamba install -y x", ap.INSTALL),
+    ("micromamba remove -p ./env x", ap.DESTRUCTIVE),
     ("rm -rf x", ap.DESTRUCTIVE),
     ("ls; rm x", ap.DESTRUCTIVE),
     ("ls & rm x", ap.DESTRUCTIVE),
