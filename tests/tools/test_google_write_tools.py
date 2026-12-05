@@ -152,8 +152,9 @@ def test_save_into_a_named_existing_folder(google) -> None:
 
 
 def test_save_escapes_the_folder_name_in_the_query(google) -> None:
-    google.add_file("a family member's \\ stuff", FOLDER)
-    assert _run("gdrive_save", name="n", text="t", folder="a family member's \\ stuff").success
+    folder_name = "a family member's \\ stuff"
+    google.add_file(folder_name, FOLDER)
+    assert _run("gdrive_save", name="n", text="t", folder=folder_name).success
     q = google.calls[0][2]["q"]
     assert "name = 'a family member\\'s \\\\ stuff'" in q
 
