@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from pathlib import Path
 
 
 def env(name: str, default: str | None = None) -> str | None:
@@ -38,3 +39,25 @@ def wire_field(row: Mapping[str, object], name: str) -> object:
     """`row["pronis_<x>"]` else `row["hai_<x>"]` (`name` is `hai_<x>`), else None."""
     new = row.get("pronis_" + name.removeprefix("hai_"))
     return row.get(name) if new is None else new
+
+
+_BASES = {
+    "config": (".config",),
+    "state": (".local", "state"),
+    "share": (".local", "share"),
+    "cache": (".cache",),
+}
+
+
+def home(kind: str) -> Path:
+    """The box folder for `kind`: `<base>/pronis` if it exists, else `<base>/hai`.
+
+    A box moves `hai` to `pronis` (leaving a link) on its own schedule, so the
+    folder is looked up on every call. The engine spells these folders without
+    XDG variables, so this does too.
+    """
+    if kind not in _BASES:
+        raise ValueError(f"unknown box folder kind {kind!r}; one of {sorted(_BASES)}")
+    base = Path.home().joinpath(*_BASES[kind])
+    new = base / "pronis"
+    return new if new.exists() else base / "hai"
