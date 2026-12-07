@@ -1,6 +1,6 @@
 # EvolveJarvis — a local fork of open-jarvis/OpenJarvis
 
-- Off GitHub since 2026-09-04. The private `evolve` branch is checked out and lives on the composition's Forgejo as the `forgejo` remote, which hai-os `machine/sync/git_sync.py` keeps level on every box; it is never pushed to a GitHub remote. Push it with `git push forgejo evolve`: `forgejo`'s `main` is the upstream mirror, and the branch has no upstream configured, so `@{u}` fails.
+- Off GitHub since 2026-09-04. The private `evolve` branch is checked out and lives on the composition's Forgejo as the `forgejo` remote, which pronis `machine/sync/git_sync.py` keeps level on every box; it is never pushed to a GitHub remote. Push it with `git push forgejo evolve`: `forgejo`'s `main` is the upstream mirror, and the branch has no upstream configured, so `@{u}` fails.
 - `main` tracks the public upstream (`upstream` is `open-jarvis/OpenJarvis`). Pull with `git fetch upstream && git merge --ff-only upstream/main`.
 - Setup: `uv sync -p 3.12 --python-preference only-managed --extra dev --extra framework-comparison --extra server`, then `uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml`.
 - Never run the `uv sync` half alone: without the `maturin develop` that follows it, 114 tests fail with `MemoryBackendUnavailable` and the gate reverts your commit. Check with `.venv/bin/python -c "from openjarvis._rust_bridge import RUST_AVAILABLE; print(RUST_AVAILABLE)"`.
