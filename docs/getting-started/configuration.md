@@ -265,8 +265,12 @@ include_current_time = true
 timezone = "America/New_York"
 ```
 
-When enabled, prompts include the current local time and zone after the cached
-prefix. The web UI sends the device's zone, or the choice in **Settings →
+When enabled, the system prompt names the user's zone and today's date after the
+cached prefix, and the user's latest message ends with the local time it was sent
+(`[Sent at 20:14, the user's local time.]`). The minute stays out of the system
+prompt because chat templates place the tool list after it: a system prompt that
+changed every minute made a local model re-read the whole tool list on every chat.
+Agents that build their own prompt (the operatives) still name the minute there. The web UI sends the device's zone, or the choice in **Settings →
 Appearance → Time zone**, with chat and managed-agent requests. That zone applies
 to the request and immediate workers it starts. Unknown zones are ignored.
 

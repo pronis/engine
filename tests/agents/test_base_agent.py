@@ -208,6 +208,7 @@ class TestBuildMessages:
     def test_prompt_builder_merges_context_system_message(self):
         engine = MagicMock()
         prompt_builder = MagicMock()
+        prompt_builder.current_time_note.return_value = ""
         prompt_builder.build.return_value = "You are OpenJarvis."
         agent = _ConcreteAgent(engine, "m", prompt_builder=prompt_builder)
         conv = Conversation()
@@ -230,6 +231,7 @@ class TestBuildMessages:
     def test_prompt_builder_preserves_caller_system_context(self):
         engine = MagicMock()
         prompt_builder = MagicMock()
+        prompt_builder.current_time_note.return_value = ""
         prompt_builder.build.return_value = "Agent instructions."
         agent = _ConcreteAgent(engine, "m", prompt_builder=prompt_builder)
         conv = Conversation()
@@ -266,6 +268,7 @@ class TestBuildMessages:
     def test_empty_built_prompt_still_folds_context_system_messages(self):
         engine = MagicMock()
         prompt_builder = MagicMock()
+        prompt_builder.current_time_note.return_value = ""
         prompt_builder.build.return_value = ""
         agent = _ConcreteAgent(engine, "m", prompt_builder=prompt_builder)
         conv = Conversation()
@@ -294,6 +297,7 @@ class TestBuildMessages:
     def test_server_identity_already_merged_with_memory_is_not_duplicated(self):
         engine = MagicMock()
         prompt_builder = MagicMock()
+        prompt_builder.current_time_note.return_value = ""
         prompt_builder.build.return_value = "OpenJarvis identity."
         agent = _ConcreteAgent(engine, "m", prompt_builder=prompt_builder)
         conv = Conversation()
@@ -314,6 +318,7 @@ class TestBuildMessages:
     def test_only_empty_context_system_messages_emit_no_system_message(self):
         engine = MagicMock()
         prompt_builder = MagicMock()
+        prompt_builder.current_time_note.return_value = ""
         prompt_builder.build.return_value = None
         agent = _ConcreteAgent(engine, "m", prompt_builder=prompt_builder)
         conv = Conversation()

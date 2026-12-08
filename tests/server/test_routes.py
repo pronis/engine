@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,6 +14,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 from openjarvis.core.events import EventBus, EventType  # noqa: E402
 from openjarvis.core.types import Role  # noqa: E402
 from openjarvis.server.app import create_app  # noqa: E402
+
+# The user's local minute, appended to their latest message (time_context).
+SENT_AT = re.compile(r"\n\n\[Sent at \d\d:\d\d, the user's local time\.\]")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1306,10 +1310,10 @@ class TestIdentityPromptInjection:
         assert messages[0].content.count("You are OpenJarvis.") == 1
         assert "First instruction." in messages[0].content
         assert "Second instruction." in messages[0].content
-        assert [message.content for message in messages[1:]] == [
+        assert SENT_AT.fullmatch(messages[3].content.replace("after", "", 1))
+        assert [message.content for message in messages[1:3]] == [
             "before",
             "reply",
-            "after",
         ]
 
     def test_direct_merges_identity_and_auto_memory_into_one_system_message(self):
@@ -1346,6 +1350,12 @@ class TestIdentityPromptInjection:
         assert len(system_messages) == 1
         assert "OpenJarvis" in system_messages[0].content
         assert "favorite color is blue" in system_messages[0].content
+        # The prompt names the date only; the minute reaches the model on the
+        # user's message, never the stored question.
+        assert "Today is" in system_messages[0].content
+        assert SENT_AT.fullmatch(
+            messages[-1].content.replace("What is my favorite color?", "", 1)
+        )
 
     def test_direct_never_sends_quarantined_fact_to_engine(self):
         from openjarvis.memory.store import Fact
@@ -1568,7 +1578,7 @@ class TestIdentityPromptInjection:
             Role.USER,
         ]
         assert "drinks tea" in second[3].content
-        assert second[4].content == "And my drink?"
+        assert SENT_AT.fullmatch(second[4].content.replace("And my drink?", "", 1))
         assert [len(m) for m in marked] == [1, 1]
         assert "drinks tea" in marked[1][0]
 

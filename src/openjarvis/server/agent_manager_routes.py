@@ -1051,8 +1051,17 @@ async def _stream_managed_agent(
     history = manager.list_messages(agent_id, limit=50)
     llm_messages.extend(_replay_history_messages(history, message_id))
 
-    # Append the current user message
-    llm_messages.append(Message(role=Role.USER, content=user_content))
+    # Append the current user message; the prompt names the date only, so the
+    # model's copy carries the minute (the stored message stays as sent).
+    from openjarvis.prompt.time_context import time_note_for
+
+    time_note = time_note_for(getattr(app_config, "system_prompt", None))
+    llm_messages.append(
+        Message(
+            role=Role.USER,
+            content=f"{user_content}\n\n{time_note}" if time_note else user_content,
+        )
+    )
 
     # Mark the user message as delivered
     manager.mark_message_delivered(message_id)

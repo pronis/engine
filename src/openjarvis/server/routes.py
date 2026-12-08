@@ -64,6 +64,11 @@ def _to_messages(chat_messages) -> list[Message]:
                 or None,
                 tool_call_id=m.tool_call_id,
                 images=m.images or None,
+                metadata=(
+                    {"openjarvis_identity_prompt": True}
+                    if getattr(m, "_identity_prompt", False) is True
+                    else {}
+                ),
             )
         )
     return messages
@@ -164,6 +169,46 @@ def _ensure_identity_prompt(messages: list[Message], app_config) -> list[Message
         )
 
     return [combined_system, *non_system_messages]
+
+
+def _stamp_latest_user(messages: list[Message], app_config) -> list[Message]:
+    """Append the user's local minute to their latest message for the model.
+
+    The server identity names the date only, so a local model's cached prefix
+    holds all day (chat templates put the tools after the system message).
+    Only the model's copy is stamped: the request, its trace and the stored
+    exchange keep the user's words.
+    """
+    if not (
+        messages
+        and messages[0].role == Role.SYSTEM
+        and messages[0].metadata.get("openjarvis_identity_prompt")
+    ):
+        return messages
+    try:
+        cfg = app_config
+        if cfg is None:
+            from openjarvis.core.config import load_config
+
+            cfg = load_config()
+        from openjarvis.prompt.time_context import time_note_for
+
+        note = time_note_for(getattr(cfg, "system_prompt", None))
+    except Exception:
+        logging.getLogger("openjarvis.server").debug(
+            "Time note resolution failed; sending the message unstamped",
+            exc_info=True,
+        )
+        return messages
+    if not note:
+        return messages
+    for index in range(len(messages) - 1, 0, -1):
+        last = messages[index]
+        if last.role == Role.USER and isinstance(last.content, str):
+            stamped = list(messages)
+            stamped[index] = replace(last, content=f"{last.content}\n\n{note}")
+            return stamped
+    return messages
 
 
 @router.post("/v1/chat/stop")
@@ -284,6 +329,10 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 for msg, chat_msg in zip(enriched, new_msgs):
                     if msg.role == Role.USER and msg.metadata.get("memory_context"):
                         chat_msg._memory_context = True
+                    if msg.role == Role.SYSTEM and msg.metadata.get(
+                        "openjarvis_identity_prompt"
+                    ):
+                        chat_msg._identity_prompt = True
                 request_body.messages = new_msgs
         except Exception:
             logging.getLogger("openjarvis.server").debug(
@@ -874,7 +923,9 @@ def _handle_direct(
 ) -> ChatCompletionResponse:
     """Direct engine call without agent."""
     messages = _to_messages(req.messages)
-    messages = _ensure_identity_prompt(messages, app_config)
+    messages = _stamp_latest_user(
+        _ensure_identity_prompt(messages, app_config), app_config
+    )
     kwargs: dict[str, Any] = {}
     if req.tools:
         kwargs["tools"] = req.tools
@@ -1348,7 +1399,9 @@ async def _handle_stream_tools(
     regresses non-tool-capable engines.
     """
     messages = _to_messages(req.messages)
-    messages = _ensure_identity_prompt(messages, app_config)
+    messages = _stamp_latest_user(
+        _ensure_identity_prompt(messages, app_config), app_config
+    )
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
     use_cloud = await asyncio.to_thread(_uses_direct_cloud_router, engine, model)
     telemetry_engine = _telemetry_engine(engine, model, use_cloud)
@@ -1475,7 +1528,9 @@ async def _handle_stream(
     from openjarvis.server.cloud_router import stream_cloud, stream_local
 
     messages = _to_messages(req.messages)
-    messages = _ensure_identity_prompt(messages, app_config)
+    messages = _stamp_latest_user(
+        _ensure_identity_prompt(messages, app_config), app_config
+    )
     chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
 
     # Last user message — recorded as the trace query.

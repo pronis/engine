@@ -168,3 +168,54 @@ def test_marks_read_the_users_clock(monkeypatch) -> None:
     )
     assert mark_dates("16 November 2026") == "16 November 2026 [13 days ago]"
     assert "Sunday 2026-11-29 21:14" in tc.current_time_section("Europe/Brussels")
+
+
+def test_system_prompt_holds_all_day_and_the_minute_rides_the_user_turn(
+    monkeypatch,
+) -> None:
+    """A local model reuses its cache only for an unchanged prefix, and chat
+    templates render the tools after the system message: a minute in the system
+    prompt made every chat re-read ~9,800 tokens (558 s on a 4-CPU guest)."""
+    from unittest.mock import MagicMock
+
+    from openjarvis.agents._stubs import AgentResult, BaseAgent
+    from openjarvis.core.types import Role
+    from openjarvis.prompt import time_context
+
+    clock = {"now": datetime(2026, 12, 8, 19, 14, tzinfo=timezone.utc)}
+
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["now"] if tz is None else clock["now"].astimezone(tz)
+
+    monkeypatch.setattr(time_context, "datetime", _Clock)
+
+    class _Agent(BaseAgent):
+        agent_id = "time_test"
+
+        def run(self, input, context=None, **kwargs):
+            return AgentResult(content="", turns=1)
+
+    builder = SystemPromptBuilder(
+        "You are Jarvis.",
+        system_prompt_config=SystemPromptConfig(timezone="Europe/Brussels"),
+    )
+    agent = _Agent(MagicMock(), "m", prompt_builder=builder)
+
+    first = agent._build_messages("ping")
+    clock["now"] = datetime(2026, 12, 8, 19, 24, tzinfo=timezone.utc)
+    second = agent._build_messages("pong")
+
+    assert [m.role for m in first] == [Role.SYSTEM, Role.USER]
+    assert first[0].content == second[0].content
+    assert "Tuesday 2026-12-08" in first[0].content
+    assert "20:14" not in first[0].content
+    assert first[1].content == "ping\n\n[Sent at 20:14, the user's local time.]"
+    assert second[1].content == "pong\n\n[Sent at 20:24, the user's local time.]"
+
+
+def test_turning_time_off_leaves_the_user_turn_alone() -> None:
+    cfg = SystemPromptConfig(include_current_time=False)
+    builder = SystemPromptBuilder("You are Jarvis.", system_prompt_config=cfg)
+    assert builder.current_time_note() == ""

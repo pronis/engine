@@ -29,6 +29,8 @@ class ChatMessage(BaseModel):
     # Retrieved context the server placed in the turn (memory.context_in_turn);
     # private, so no request body can set it.
     _memory_context: bool = PrivateAttr(default=False)
+    # The server's own identity prompt, folded in before memory; private too.
+    _identity_prompt: bool = PrivateAttr(default=False)
 
 
 class ChatCompletionRequest(BaseModel):

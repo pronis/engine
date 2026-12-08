@@ -72,17 +72,31 @@ def _offset(delta: Optional[timedelta]) -> str:
     return f"UTC{sign}{hours:02d}:{mins:02d}"
 
 
-def current_time_section(configured: str = "", now: Optional[datetime] = None) -> str:
-    """A short prompt section with the user's time zone and local time."""
+def current_time_section(
+    configured: str = "", now: Optional[datetime] = None, *, clock: bool = True
+) -> str:
+    """A short prompt section with the user's time zone and local time.
+
+    ``clock=False`` names the date only, so the section holds all day: a local
+    model reuses its cache only for an unchanged prefix, and chat templates put
+    the tools after the system message. The minute then goes on the user's
+    message (``sent_at_note``).
+    """
     name, zone = resolve_timezone(configured)
     local = (now or local_now(configured)).astimezone(zone)
     label = (
         f"{name} ({_offset(local.utcoffset())})" if name else _offset(local.utcoffset())
     )
+    when = (
+        f"Their current local time is {local.strftime('%A %Y-%m-%d %H:%M')}. "
+        if clock
+        else f"Today is {local.strftime('%A %Y-%m-%d')} for them; each of their "
+        "messages ends with the local time it was sent. "
+    )
     return (
         "## Current Time\n\n"
         f"The user's time zone is {label}. "
-        f"Their current local time is {local.strftime('%A %Y-%m-%d %H:%M')}. "
+        f"{when}"
         "Unless the user asks otherwise, convert timestamps from tools to "
         "the user's time zone and label them with that zone or UTC offset. "
         "Preserve date-only values and all-day event dates. "
@@ -94,6 +108,21 @@ def current_time_section(configured: str = "", now: Optional[datetime] = None) -
         "comes from memory that may be out of date. Web results mark each "
         "date with how far it is from today, such as [13 days ago]."
     )
+
+
+def sent_at_note(configured: str = "", now: Optional[datetime] = None) -> str:
+    """The line appended to the user's message: their local time of day."""
+    local = (now or local_now(configured)).astimezone(resolve_timezone(configured)[1])
+    return f"[Sent at {local.strftime('%H:%M')}, the user's local time.]"
+
+
+def time_note_for(system_prompt_config) -> str:
+    """``sent_at_note`` under ``[system_prompt]``, or "" when time is turned off."""
+    if system_prompt_config is not None and not getattr(
+        system_prompt_config, "include_current_time", True
+    ):
+        return ""
+    return sent_at_note(getattr(system_prompt_config, "timezone", "") or "")
 
 
 _MONTHS = {

@@ -76,6 +76,7 @@ def searxng(monkeypatch):
 class _Recording(_ToolCallingEngine):
     async def stream_full(self, messages, *, model, **kwargs):
         self.system = next(m.content for m in messages if m.role is Role.SYSTEM)
+        self.user = [m.content for m in messages if m.role is Role.USER][-1]
         async for chunk in super().stream_full(messages, model=model, **kwargs):
             yield chunk
 
@@ -109,7 +110,9 @@ async def test_a_jarvis_turn_knows_today_and_how_far_each_found_date_is(
         pass
 
     assert engine.system.startswith("You are Jarvis.")
-    assert "Sunday 2026-11-29 21:14" in engine.system
+    assert "Today is Sunday 2026-11-29" in engine.system
+    assert "21:14" not in engine.system  # the minute rides the user's message
+    assert engine.user.endswith("\n\n[Sent at 21:14, the user's local time.]")
     seen = engine.observed_tool_result
     assert "Key Dates - FOSDEM 2027" in seen
     assert "16 November 2026 [13 days ago] FOSDEM 2027: deadline" in seen

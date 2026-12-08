@@ -232,8 +232,10 @@ class BaseAgent(ABC):
             and any(m.role == Role.SYSTEM for m in context.conversation.messages)
         )
 
+        time_note = ""
         if self._prompt_builder is not None:
             effective_system_prompt = self._prompt_builder.build()
+            time_note = self._prompt_builder.current_time_note()
         elif system_prompt:
             effective_system_prompt = system_prompt
         elif _context_has_system:
@@ -274,6 +276,8 @@ class BaseAgent(ABC):
         if context_messages:
             messages.extend(context_messages)
         images = context.metadata.get("images") if context is not None else None
+        if time_note:
+            input = f"{input}\n\n{time_note}"
         messages.append(Message(role=Role.USER, content=input, images=images or None))
         return messages
 
