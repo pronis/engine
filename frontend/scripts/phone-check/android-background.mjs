@@ -77,7 +77,7 @@ console.log('visibility', await ev(`document.visibilityState`));
 if (!process.env.NO_DROP) await fetch(`${fake}/${process.env.CUT || 'drop'}`);
 // No DevTools call while away: Android may freeze the page, as it does with nobody watching.
 await sleep(Number(process.env.BG_WAIT_S || 20) * 1000);
-adb('shell', 'monkey', '-p', pkg, '-c', 'android.intent.category.LAUNCHER', '1');
+adb('shell', 'am', 'start', '-n', `${pkg}/.MainActivity`); // never monkey: it turns the phone's auto-rotate on
 const back = Date.now();
 for (let i = 0; i < 60 && !(await ev(`${thread}?.textContent.includes('heard you')`)); i++) await sleep(250);
 await sleep(3000);
