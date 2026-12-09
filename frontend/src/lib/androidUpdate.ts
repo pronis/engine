@@ -53,7 +53,9 @@ export async function checkAndroidUpdate(
   get: typeof fetch = fetch,
 ): Promise<AndroidUpdate | null> {
   try {
-    const res = await get(`${door}/updates/${updateManifest()}?current=${encodeURIComponent(current)}`);
+    // no-store: the URL is the same on every check, and the door's manifest has no Cache-Control,
+    // so the WebView's heuristic cache kept showing an old release for days.
+    const res = await get(`${door}/updates/${updateManifest()}?current=${encodeURIComponent(current)}`, { cache: 'no-store' });
     if (!res.ok) return null;
     const m = await res.json();
     if (typeof m?.version !== 'string' || typeof m?.url !== 'string') return null;

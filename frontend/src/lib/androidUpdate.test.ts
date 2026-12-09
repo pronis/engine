@@ -61,13 +61,15 @@ describe('checkAndroidUpdate', () => {
   it('asks the door for android.json with the running version', async () => {
     const get = vi.fn(answer({ version: '1.0.9', url: apk }));
     await checkAndroidUpdate(DOOR, '1.0.8', get);
-    expect(get).toHaveBeenCalledWith(`${DOOR}/updates/android.json?current=1.0.8`);
+    // Never from the WebView's cache: the URL is the same on every check and a cached manifest hides a release.
+    expect(get).toHaveBeenCalledWith(`${DOOR}/updates/android.json?current=1.0.8`, { cache: 'no-store' });
   });
   it('reads android-owner.json in the owner build, so a friend release cannot replace it', async () => {
     vi.stubEnv('VITE_OWNER_TALK', '1');
     const get = vi.fn(answer({ version: '1.0.9', url: apk }));
     await checkAndroidUpdate(DOOR, '1.0.8', get);
-    expect(get).toHaveBeenCalledWith(`${DOOR}/updates/android-owner.json?current=1.0.8`);
+    // Never from the WebView's cache: the URL is the same on every check and a cached manifest hides a release.
+    expect(get).toHaveBeenCalledWith(`${DOOR}/updates/android-owner.json?current=1.0.8`, { cache: 'no-store' });
   });
   it('offers nothing for the same version, an older one, a refusal or a network error', async () => {
     expect(await checkAndroidUpdate(DOOR, '1.0.9', answer({ version: '1.0.9', url: apk }))).toBeNull();
