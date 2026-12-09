@@ -28,7 +28,7 @@ const agent: ManagedAgent = {
   updated_at: 1700000100,
 };
 
-const offline = (since: number): SourceStatus => ({ id: 'api', label: 'OpenJarvis backend', state: 'offline', since, detail: 'unreachable', fix: '/settings' });
+const offline = (since: number): SourceStatus => ({ id: 'api', label: 'Pronis engine', state: 'offline', since, detail: 'unreachable', fix: '/settings' });
 
 describe('notification normalizer', () => {
   it('each input shape becomes the expected notification', () => {
@@ -53,7 +53,7 @@ describe('notification normalizer', () => {
     expect(toNotification({ source: 'source', status: offline(1700000000000) })).toEqual({
       id: 'source:api:offline:1700000000000',
       level: 'error',
-      title: 'OpenJarvis backend is offline',
+      title: 'Pronis engine is offline',
       body: 'unreachable',
       ts: 1700000000000,
       read: false,

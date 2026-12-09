@@ -238,7 +238,7 @@ const gatewayUrl = (): string => (import.meta.env.VITE_AGUI_URL as string | unde
 export const SOURCES: SourceDef[] = [
   {
     id: 'api',
-    label: 'OpenJarvis backend',
+    label: 'Pronis engine',
     fix: '/settings',
     probe: async () => {
       const h = await healthState();

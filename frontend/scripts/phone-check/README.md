@@ -40,7 +40,7 @@ adb install -r OpenJarvis.apk && adb shell monkey -p com.openjarvis.staff -c and
 adb forward tcp:9338 localabstract:$(adb shell cat /proc/net/unix | grep -o 'webview_devtools_remote_[0-9]*' | head -1)
 python3 scripts/phone-check/fakedoor.py 18799 /tmp/out/chat.log &
 node scripts/phone-check/android-document.mjs 9338 <door origin baked into the APK> http://127.0.0.1:18799 /tmp/out
-adb shell ls "'/sdcard/Download/HAI OS'"   # the three files
+adb shell ls "'/sdcard/Download/Pronis'"   # the three files
 ```
 
 It prints whether the bridge exists, the three buttons, their labels after each Save and every door request it answered; `android-document.png` and `android-document-saved.png` show the card before and after.
