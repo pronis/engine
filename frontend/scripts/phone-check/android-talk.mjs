@@ -105,12 +105,39 @@ console.log('page visibility in background', await ev(`document.visibilityState`
 await fetch(`${fake}/push-approval`);
 await sleep(3000);
 const posted = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
-console.log('notification "Approval waiting" posted', /Approval waiting/.test(posted), /shell_exec · coder/.test(posted));
+console.log('notification "Approve web_search?" posted', /Approve web_search\?/.test(posted), /web_search · jarvis/.test(posted));
+// The card's buttons, pressed in the shade as the owner would: each must send the page's own
+// `approval` frame from the background listener's socket, and the card goes once it is resolved.
+const press = async (label) => {
+  execFileSync('adb', ['shell', 'cmd', 'statusbar', 'expand-notifications']);
+  await sleep(1500);
+  execFileSync('adb', ['shell', 'uiautomator', 'dump', '/sdcard/ui.xml']);
+  const ui = execFileSync('adb', ['shell', 'cat', '/sdcard/ui.xml']).toString();
+  const node = [...ui.matchAll(/<node [^>]*>/g)].map((m) => m[0])
+    .find((n) => new RegExp(`text="${label}"`, 'i').test(n) && /clickable="true"/.test(n));
+  const b = node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+  if (!b) return false;
+  execFileSync('adb', ['shell', 'input', 'tap', String((+b[1] + +b[3]) >> 1), String((+b[2] + +b[4]) >> 1)]);
+  await sleep(2500);
+  execFileSync('adb', ['shell', 'cmd', 'statusbar', 'collapse']);
+  return true;
+};
+const answers = () => readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"type": "approval"') || l.includes('"type":"approval"'));
+const pushedId = () => JSON.parse(readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"pushed"')).pop()).pushed;
+for (const decision of ['Deny', 'Approve']) {
+  if (decision === 'Approve') { await fetch(`${fake}/push-approval`); await sleep(3000); }
+  const id = pushedId();
+  const before = answers().length;
+  console.log(`${decision} button found`, await press(decision));
+  console.log(`${decision} sent`, answers().slice(before));
+  const shade = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
+  console.log(`card ${id} gone after ${decision}`, !shade.includes(`tag=${id}`) && !shade.includes(`|${id}|`));
+}
 // BG_WAIT_S: stay in the background that long untouched (no DevTools call: Android may freeze the
 // process), then push a second approval. A link that survived posts a second notification.
 const bgWait = Number(process.env.BG_WAIT_S || 0);
 if (bgWait) {
-  const count = (t) => (t.match(/Approval waiting/g) || []).length;
+  const count = (t) => (t.match(/Approve web_search\?/g) || []).length;
   await sleep(bgWait * 1000);
   await fetch(`${fake}/push-approval`);
   await sleep(5000);

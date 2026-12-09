@@ -162,6 +162,8 @@ describe('reduce', () => {
     const kept = reduce(s, f('ACTIVITY_DELTA', { messageId: 'approval-c3', activityType: 'approval', patch: [{ op: 'replace', path: '/status', value: 'pending' }] }));
     expect(kept.pending.find((p) => p.id === 'c3')?.what).toBe('code');
     expect(approvalFrame('c3', 'approve')).toEqual({ type: 'approval', id: 'c3', decision: 'approve' });
+    // The Android notification's buttons send this same frame (ApprovalCardTest.kt pins the text).
+    expect(JSON.stringify(approvalFrame('a1b2c3', 'approve'))).toBe('{"type":"approval","id":"a1b2c3","decision":"approve"}');
     expect(reduce(s, custom('approval.failed', { id: 'c3', decision: 'approve', reason: 'HTTP 404' })).error)
       .toBe('The answer did not reach the engine: HTTP 404');
   });
