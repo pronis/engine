@@ -22,7 +22,7 @@ import { startingText, useSource } from '../lib/sources';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { QUIET_CHOICES, useWakeStatus, wakeLine } from '../hooks/useWake';
 import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
-import { checkAndroidUpdate, doorOf, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
+import { checkAndroidUpdate, doorOf, installAndroidUpdate, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
   checkHealth,
@@ -483,10 +483,13 @@ export function SettingsPage() {
   }, []);
 
   const [apk, setApk] = useState<AndroidUpdate | null>(null);
+  // How the phone app's own install goes: downloading, installing, or why it stopped.
+  const [apkNote, setApkNote] = useState('');
   const handleCheckNow = useCallback(async () => {
     if (apk) {
-      const { openUrl } = await import('@tauri-apps/plugin-opener');
-      await openUrl(apk.url).catch(() => {});
+      await installAndroidUpdate(apk, (p) => setApkNote(
+        p.state === 'downloading' ? 'Downloading…' : p.state === 'installing' ? 'Installing: confirm on the screen Android shows' : p.detail,
+      )).catch(() => {});
       return;
     }
     if (!isTauri()) return;
@@ -1257,7 +1260,7 @@ export function SettingsPage() {
               >
                 <RefreshCw size={12} className={updateCheckState === 'checking' ? 'animate-spin' : ''} />
                 {updateCheckState === 'checking' && 'Checking...'}
-                {updateCheckState === 'available' && (apk ? `Download version ${apk.version}` : 'Update available — see banner above')}
+                {updateCheckState === 'available' && (apk ? (apkNote || `Update to version ${apk.version}`) : 'Update available — see banner above')}
                 {updateCheckState === 'latest' && 'Already up to date'}
                 {updateCheckState === 'idle' && 'Check now'}
               </button>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { isTauri } from '../../lib/api';
-import { checkAndroidUpdate, doorOf, isAndroidApp } from '../../lib/androidUpdate';
+import { checkAndroidUpdate, doorOf, installAndroidUpdate, isAndroidApp } from '../../lib/androidUpdate';
 import { updateCheckReady, updaterToggleShown, useGuestMode } from '../../lib/guest';
 
 type UpdateState = 'idle' | 'available' | 'downloading' | 'ready' | 'error';
@@ -31,6 +31,7 @@ export function UpdateChecker() {
   const [version, setVersion] = useState('');
   const [progress, setProgress] = useState(0);
   const [errorMsg, setErrorMsg] = useState('');
+  const [note, setNote] = useState('');
   const [dismissed, setDismissed] = useState(false);
   const updateRef = useRef<any>(null);
   const guestMode = useGuestMode();
@@ -89,12 +90,23 @@ export function UpdateChecker() {
     if (!update) return;
 
     if (isAndroidApp()) {
-      // The phone's browser downloads the APK (the door knows it by its Tailscale identity) and
-      // Android's installer takes over from its notification; no install permission is needed here.
+      // The app downloads the APK, checks it against the door's checksum and hands it to Android's
+      // installer, which asks to confirm (UpdateInstaller.kt). Without the checksum, the phone's
+      // browser downloads it and the installer takes over from its notification.
       try {
-        const { openUrl } = await import('@tauri-apps/plugin-opener');
-        await openUrl(update.url);
-        setState('idle');
+        const direct = !!update.sha256;
+        await installAndroidUpdate(update, (p) => {
+          if (p.state === 'downloading' || p.state === 'installing') {
+            setNote(p.state === 'downloading' ? 'Downloading update…' : 'Installing: confirm on the screen Android shows');
+            setState('downloading');
+          } else {
+            setErrorMsg(p.detail);
+            setState('error');
+            // Asked for the permission: the banner comes back so the next tap installs.
+            setTimeout(() => setState(p.state === 'permission' ? 'available' : 'idle'), 5000);
+          }
+        });
+        if (!direct) setState('idle');
       } catch (e: any) {
         setErrorMsg(e?.message || 'Could not open the download');
         setState('error');
@@ -153,6 +165,7 @@ export function UpdateChecker() {
       state={state}
       version={version}
       progress={progress}
+      note={note}
       errorMsg={errorMsg}
       showDisable={updaterToggleShown(guestMode)}
       onDownload={handleDownload}
@@ -167,6 +180,7 @@ export function UpdateBanner({
   state,
   version,
   progress,
+  note = '',
   errorMsg,
   showDisable,
   onDownload,
@@ -177,6 +191,8 @@ export function UpdateBanner({
   state: UpdateState;
   version: string;
   progress: number;
+  /** said instead of the percentage when the phone app installs, which reports no progress */
+  note?: string;
   errorMsg: string;
   showDisable: boolean;
   onDownload: () => void;
@@ -201,14 +217,16 @@ export function UpdateBanner({
         </div>
       )}
 
-      {state === 'downloading' && (
+      {state === 'downloading' && (note ? (
+        <div style={styles.row}><span>{note}</span></div>
+      ) : (
         <div style={styles.row}>
           <span>Downloading update… {progress}%</span>
           <div style={styles.progressBar}>
             <div style={{ ...styles.progressFill, width: `${progress}%` }} />
           </div>
         </div>
-      )}
+      ))}
 
       {state === 'ready' && (
         <div style={styles.row}>

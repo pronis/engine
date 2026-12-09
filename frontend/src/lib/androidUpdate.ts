@@ -1,9 +1,23 @@
 // The phone app cannot use Tauri's updater plugin (desktop only). The door serves an
-// `android.json` beside `latest.json` ({version, url}); the app compares and opens the APK.
+// `android.json` beside `latest.json` ({version, url, size, sha256}); the app compares, then
+// installs the APK itself (HaiUpdate, UpdateInstaller.kt) or, from a manifest without the checksum
+// or an app without the bridge, opens it in the browser as before.
 export interface AndroidUpdate {
   version: string;
   url: string;
+  /** bytes and SHA-256 of the APK, which the app checks before installing it */
+  size?: number;
+  sha256?: string;
 }
+
+/** How a one-tap install goes, from the shell's `hai-update` events. */
+export interface UpdateProgress {
+  state: 'permission' | 'downloading' | 'installing' | 'failed';
+  detail: string;
+}
+
+type Bridge = { install(url: string, sha256: string, size: number): void };
+const bridge = (): Bridge | undefined => (window as unknown as { HaiUpdate?: Bridge }).HaiUpdate;
 
 /** The phone app: a Tauri webview built with a remote engine (VITE_REMOTE_AGENT). */
 export function isAndroidApp(): boolean {
@@ -45,8 +59,30 @@ export async function checkAndroidUpdate(
     if (typeof m?.version !== 'string' || typeof m?.url !== 'string') return null;
     // The APK is only ever fetched from the door itself, whatever the manifest says.
     if (!m.url.startsWith(`${door}/updates/`)) return null;
-    return isNewerVersion(m.version, current) ? { version: m.version, url: m.url } : null;
+    if (!isNewerVersion(m.version, current)) return null;
+    const checked = Number.isSafeInteger(m.size) && m.size > 0 && typeof m.sha256 === 'string' && /^[0-9a-f]{64}$/.test(m.sha256);
+    return { version: m.version, url: m.url, ...(checked ? { size: m.size, sha256: m.sha256 } : {}) };
   } catch {
     return null;
   }
+}
+
+/**
+ * One tap: the shell downloads, checks and installs the APK, and `onProgress` hears how it goes.
+ * Without the checksum or the bridge (an older app or manifest) the browser downloads it instead.
+ */
+export async function installAndroidUpdate(update: AndroidUpdate, onProgress: (p: UpdateProgress) => void = () => {}): Promise<void> {
+  const shell = bridge();
+  if (shell && update.sha256 && update.size) {
+    const hear = (e: Event) => {
+      const p = (e as CustomEvent<UpdateProgress>).detail;
+      onProgress(p);
+      if (p.state === 'failed' || p.state === 'permission') window.removeEventListener('hai-update', hear);
+    };
+    window.addEventListener('hai-update', hear);
+    shell.install(update.url, update.sha256, update.size);
+    return;
+  }
+  const { openUrl } = await import('@tauri-apps/plugin-opener');
+  await openUrl(update.url);
 }

@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import org.json.JSONObject
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -27,7 +28,12 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private var web: WebView? = null
+
   override fun onWebViewCreate(webView: WebView) {
+    web = webView
+    webView.addJavascriptInterface(Update(), "HaiUpdate")
+    UpdateInstaller.listener = { state -> tellPage(state) }
     webView.addJavascriptInterface(Gallery(), "HaiGallery")
     webView.addJavascriptInterface(Files(), "HaiFiles")
     webView.addJavascriptInterface(KeepAlive(), "HaiKeepAlive")
@@ -58,6 +64,19 @@ class MainActivity : TauriActivity() {
           // Android refuses a foreground service started from the background; the page asks again on its next start.
         }
       }
+    }
+  }
+
+  // How an update goes, as a `hai-update` event the page listens for (src/lib/androidUpdate.ts).
+  private fun tellPage(state: JSONObject) {
+    runOnUiThread { web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('hai-update', { detail: $state }))", null) }
+  }
+
+  // One tap downloads, checks and installs the door's newer APK (UpdateInstaller.kt).
+  inner class Update {
+    @JavascriptInterface
+    fun install(url: String, sha256: String, size: Double) {
+      runOnUiThread { UpdateInstaller(this@MainActivity) { tellPage(it) }.install(url, sha256, size.toLong()) }
     }
   }
 

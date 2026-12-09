@@ -2,7 +2,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { UpdateBanner } from '../components/Desktop/UpdateChecker';
-import { checkAndroidUpdate, doorOf, isAndroidApp, isNewerVersion } from './androidUpdate';
+import { checkAndroidUpdate, doorOf, installAndroidUpdate, isAndroidApp, isNewerVersion } from './androidUpdate';
+
+const openUrl = vi.fn(async () => {});
+vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl }));
 
 const DOOR = 'https://hai.example.ts.net:18710';
 const answer = (body: unknown, ok = true) => (async () => ({ ok, json: async () => body })) as unknown as typeof fetch;
@@ -75,5 +78,45 @@ describe('checkAndroidUpdate', () => {
   it('refuses an APK that is not on the door', async () => {
     expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9', url: 'https://evil.example/a.apk' }))).toBeNull();
     expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9' }))).toBeNull();
+  });
+});
+
+// The manifest's size and SHA-256 (guest-updates.py android) are what the shell checks the
+// download against before Android's installer sees it (UpdateInstaller.kt, ApkTest.kt).
+describe('one-tap Android update', () => {
+  const apk = `${DOOR}/updates/HAI-OS_1.0.9.apk`;
+  const sha256 = 'ab'.repeat(32);
+
+  it('keeps the size and checksum of a manifest that has them, and drops malformed ones', async () => {
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9', url: apk, size: 1234, sha256 })))
+      .toEqual({ version: '1.0.9', url: apk, size: 1234, sha256 });
+    for (const bad of [{ size: 1234 }, { size: -1, sha256 }, { size: 1.5, sha256 }, { size: 1234, sha256: 'AB'.repeat(32) }, { size: 1234, sha256: 'abc' }]) {
+      expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9', url: apk, ...bad }))).toEqual({ version: '1.0.9', url: apk });
+    }
+  });
+
+  it('hands a checked update to the shell and passes its progress on', async () => {
+    const listeners: ((e: Event) => void)[] = [];
+    const install = vi.fn();
+    vi.stubGlobal('window', {
+      HaiUpdate: { install },
+      addEventListener: (_: string, f: (e: Event) => void) => listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const heard: string[] = [];
+    await installAndroidUpdate({ version: '1.0.9', url: apk, size: 1234, sha256 }, (p) => heard.push(p.state));
+    expect(install).toHaveBeenCalledWith(apk, sha256, 1234);
+    listeners[0]({ detail: { state: 'downloading', detail: '' } } as unknown as Event);
+    listeners[0]({ detail: { state: 'failed', detail: 'mismatch' } } as unknown as Event);
+    expect(heard).toEqual(['downloading', 'failed']);
+    expect(openUrl).not.toHaveBeenCalled();
+  });
+
+  it('opens the browser for an update without a checksum, or in an app without the shell bridge', async () => {
+    vi.stubGlobal('window', { HaiUpdate: { install: vi.fn() } });
+    await installAndroidUpdate({ version: '1.0.9', url: apk });
+    vi.stubGlobal('window', {});
+    await installAndroidUpdate({ version: '1.0.9', url: apk, size: 1234, sha256 });
+    expect(openUrl).toHaveBeenCalledTimes(2);
   });
 });
