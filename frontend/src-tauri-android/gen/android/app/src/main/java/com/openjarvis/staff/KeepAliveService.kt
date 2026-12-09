@@ -27,8 +27,9 @@ import org.json.JSONObject
 // The owner app's own link to the Talk thread while it is in the background. Chromium freezes a
 // hidden page's timers after about 5 minutes even under a foreground service (2026-11-14, hs36),
 // so the page cannot be the one listening: this service holds a second WebSocket to the door,
-// reads only the approvals from it, and posts "Approval waiting" once per id. The page keeps
-// everything else. Started by the page with its socket address (HaiKeepAlive.start, owner build
+// reads only the approvals from it, and posts "Approval waiting" once per id; it also tells the
+// answer to a question asked in the app (KeepAlive.asked) once it ends. The page keeps everything
+// else. Started by the page with its socket address (HaiKeepAlive.start, owner build
 // only). Android requires the ongoing notification; its channel is the quietest there is.
 class KeepAliveService : Service() {
   private val main = Handler(Looper.getMainLooper())
@@ -41,6 +42,12 @@ class KeepAliveService : Service() {
   // Approval ids pending now, and every id already told about: one notification per id.
   private val pending = mutableSetOf<String>()
   private val told = mutableSetOf<String>()
+  // The answer to the asked question is being written; its talk's name, from the talk list.
+  private var turn = false
+  private var current: String? = null
+  private val titles = mutableMapOf<String, String>()
+  private var naming = false
+  private val announce = Runnable { answered() }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
@@ -55,6 +62,10 @@ class KeepAliveService : Service() {
       manager.createNotificationChannel(
         NotificationChannel(APPROVALS, "Approvals", NotificationManager.IMPORTANCE_HIGH).apply {
           description = "An agent waits for your answer."
+        })
+      manager.createNotificationChannel(
+        NotificationChannel(ANSWERS, "Answers", NotificationManager.IMPORTANCE_DEFAULT).apply {
+          description = "An answer to what you asked in Talk arrived while the app was in the background."
         })
     }
     val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
@@ -132,11 +143,19 @@ class KeepAliveService : Service() {
     }
   }
 
-  // The approvals in one frame, read as src/lib/talk.ts `reduce` reads them.
+  // The approvals and the turn in one frame, read as src/lib/talk.ts `reduce` reads them.
   private fun read(text: String) {
     val ev = try { JSONObject(text) } catch (e: JSONException) { return }
     when (ev.optString("type")) {
+      "STATE_DELTA" -> {
+        val ops = ev.optJSONArray("delta")
+        for (i in 0 until (ops?.length() ?: 0)) {
+          val op = ops!!.optJSONObject(i)
+          if (op != null && str(op, "path") == "/chat_turn") replying(op.optBoolean("value"))
+        }
+      }
       "STATE_SNAPSHOT" -> {
+        replying(ev.optJSONObject("snapshot")?.optBoolean("chat_turn") ?: false)
         val activity = ev.optJSONObject("snapshot")?.optJSONObject("activity")
         val now = mutableMapOf<String, JSONObject>()
         activity?.keys()?.forEach { key ->
@@ -167,8 +186,59 @@ class KeepAliveService : Service() {
         when (str(ev, "name")) {
           "approval.requested" -> waiting(id, value)
           "approval.resolved" -> resolved(id)
+          "talk.list" -> listed(value)
         }
       }
+    }
+  }
+
+  // A turn that starts after the app asked is the answer; its end (live, or read from the snapshot
+  // after a reconnect) is told once. A turn the cockpit started is never told.
+  private fun replying(on: Boolean) {
+    if (on) {
+      if (awaiting) turn = true
+      return
+    }
+    if (!turn) return
+    turn = false
+    awaiting = false
+    if (inFront) return
+    // A new talk is named after its first answer: ask for the list, and tell without a name if
+    // it does not come.
+    naming = socket?.send("{\"type\":\"talk.list\"}") == true
+    if (naming) main.postDelayed(announce, NAME_WAIT_MS) else answered()
+  }
+
+  private fun listed(value: JSONObject) {
+    current = str(value, "current") ?: current
+    val talks = value.optJSONArray("talks")
+    for (i in 0 until (talks?.length() ?: 0)) {
+      val talk = talks!!.optJSONObject(i) ?: continue
+      val id = str(talk, "id") ?: continue
+      titles[id] = str(talk, "title") ?: continue
+    }
+    if (naming) {
+      main.removeCallbacks(announce)
+      answered()
+    }
+  }
+
+  // The talk's name only, never the answer: the lock screen shows it.
+  private fun answered() {
+    naming = false
+    if (inFront) return
+    val notification = NotificationCompat.Builder(this, ANSWERS)
+      .setSmallIcon(applicationInfo.icon)
+      .setContentTitle("Answer ready")
+      .setContentText(current?.let { titles[it] } ?: "Talk")
+      .setContentIntent(openTalk())
+      .setAutoCancel(true)
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .build()
+    try {
+      NotificationManagerCompat.from(this).notify(ANSWER_ID, notification)
+    } catch (e: SecurityException) {
+      // notifications not allowed; the answer is in Talk
     }
   }
 
@@ -212,11 +282,19 @@ class KeepAliveService : Service() {
     this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
     PendingIntent.FLAG_IMMUTABLE)
 
+  private fun openTalk(): PendingIntent = PendingIntent.getActivity(
+    this, 1, Intent(this, MainActivity::class.java).putExtra(MainActivity.OPEN, "/talk")
+      .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
   companion object {
     private const val CHANNEL = "hai-connected"
     private const val APPROVALS = "hai-approvals"
+    private const val ANSWERS = "hai-answers"
     private const val ID = 4207
     private const val APPROVAL_ID = 4208
+    private const val ANSWER_ID = 4209
+    private const val NAME_WAIT_MS = 3_000L
     private const val EXTRA_URL = "url"
     private const val RETRY_MIN_MS = 1_000L
     private const val RETRY_MAX_MS = 60_000L
@@ -224,6 +302,9 @@ class KeepAliveService : Service() {
     // Set by MainActivity's onStart/onStop. Not ProcessLifecycleOwner: it reports the stop 700 ms
     // late, and an approval in that window was counted as seen in front and never told.
     @Volatile var inFront = false
+
+    // Set by the page when it sends a question (KeepAlive.asked): only that turn's end is told.
+    @Volatile var awaiting = false
 
     private fun bare(id: String?) = (id ?: "").removePrefix("approval-")
 

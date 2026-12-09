@@ -33,7 +33,9 @@ export type NotificationInput =
   | { source: 'agent-error'; agent: ManagedAgent }
   | { source: 'source'; status: SourceStatus }
   | { source: 'run'; event: AgentEvent }
-  | { source: 'gateway'; frame: GatewayFrame };
+  | { source: 'gateway'; frame: GatewayFrame }
+  /** an answer to a question asked from the phone's Talk, ended while another page was shown */
+  | { source: 'answer'; talk: string; at: number };
 
 export const NOTIFICATIONS_CAP = 100;
 export const ERROR_AGENTS_INTERVAL_MS = 30000;
@@ -131,6 +133,16 @@ export function toNotification(input: NotificationInput, now: number = Date.now(
     }
     case 'gateway':
       return fromGateway(input.frame, now);
+    case 'answer':
+      return {
+        id: `answer:${input.at}`,
+        level: 'success',
+        title: 'Answer ready',
+        body: input.talk,
+        ts: input.at,
+        read: false,
+        action: { label: 'Open Talk', to: '/talk' },
+      };
   }
 }
 
