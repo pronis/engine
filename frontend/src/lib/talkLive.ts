@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from 'react';
 import { getBase } from './api';
 import type { PendingApproval } from './api';
-import { notifyWhenAway } from './answer-notify';
+import { ANSWER_READY_TITLE, notifyWhenAway } from './answer-notify';
 import { registry } from './sources';
 import {
   approvalFrame, connectTalk, initialTalk, reduce, talkSocketUrl, untold,
@@ -26,11 +26,42 @@ const told = new Set<string>();
 
 // The Android shell's background listener (MainActivity.KeepAlive); absent elsewhere. Where it
 // exists it tells approvals itself, so the page stays quiet and nothing rings twice.
-const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: string): void } }).HaiKeepAlive;
+const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: string): void; asked?(): void } }).HaiKeepAlive;
+// A question asked from this app and not yet answered: only its answer is told, never the turns
+// the owner runs at his desk in the cockpit.
+let asked = false;
+
+/** Where an answer to a question asked here is told once it ends: nowhere while Talk is on screen;
+ * by the Android listener while the app is in the background (the page may be frozen); by a
+ * system notification from the page where no listener exists; in the app's notifications while
+ * another page is shown. */
+export function answerTold(on: { hidden: boolean; talkShown: boolean; listener: boolean }): 'none' | 'system' | 'feed' {
+  if (on.hidden) return on.listener ? 'none' : 'system';
+  return on.talkShown ? 'none' : 'feed';
+}
+
+function tellAnswer(talk: TalkState): void {
+  const name = talk.talks.find((t) => t.id === talk.current)?.title || 'Talk';
+  const where = answerTold({
+    hidden: document.visibilityState === 'hidden',
+    talkShown: window.location.pathname === '/talk',
+    listener: !!keepAlive(),
+  });
+  if (where === 'system') void notifyWhenAway(ANSWER_READY_TITLE, name);
+  else if (where === 'feed') {
+    void import('./store').then(({ useAppStore }) =>
+      useAppStore.getState().pushNotification({ source: 'answer', talk: name, at: Date.now() }));
+  }
+}
 
 function set(next: TalkLive): void {
   const before = live.talk.pending;
+  const answering = live.talk.replying;
   live = next;
+  if (asked && answering && !next.talk.replying) {
+    asked = false;
+    tellAnswer(next.talk);
+  }
   if (next.talk.pending !== before) {
     if (!keepAlive()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
     // The bell and the dock read the approvals source; it re-reads from here at once.
@@ -63,7 +94,16 @@ export function startTalk(): void {
 }
 
 export function sendTalk(frame: Frame): boolean {
-  return link?.send(frame) ?? false;
+  const sent = link?.send(frame) ?? false;
+  if (sent && (frame.type === 'chat' || frame.type === 'chat.regenerate')) {
+    asked = true;
+    try {
+      keepAlive()?.asked?.();
+    } catch {
+      // a bridge error never stops the question
+    }
+  }
+  return sent;
 }
 
 export function answerApproval(id: string, decision: 'approve' | 'deny'): boolean {

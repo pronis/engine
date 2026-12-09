@@ -5,9 +5,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const notifyWhenAway = vi.fn(async () => {});
 let onFrame: (f: object) => void = () => {};
-vi.mock('./answer-notify', () => ({ notifyWhenAway }));
+vi.mock('./answer-notify', () => ({ notifyWhenAway, ANSWER_READY_TITLE: 'Answer ready' }));
 vi.mock('./api', () => ({ getBase: () => 'https://door.example:18710' }));
 vi.mock('./sources', () => ({ registry: { refresh: async () => {} } }));
+const pushNotification = vi.fn();
+vi.mock('./store', () => ({ useAppStore: { getState: () => ({ pushNotification }) } }));
 vi.mock('./talk', async (orig) => ({
   ...(await orig<typeof import('./talk')>()),
   connectTalk: (_url: string, frame: (f: object) => void) => {
@@ -44,5 +46,64 @@ describe('startTalk and the Android background listener', () => {
     startTalk();
     onFrame(pendingFrame);
     expect(notifyWhenAway).toHaveBeenCalledWith('Approval waiting', 'shell_exec · coder');
+  });
+});
+
+// The owner asks from his phone and leaves the app or the page; the answer is told once, where he
+// will see it: never while Talk is on screen, never for a turn asked elsewhere (the cockpit).
+describe('an answer told when it arrives unseen', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+    notifyWhenAway.mockClear();
+    pushNotification.mockClear();
+  });
+
+  const talkList = { type: 'CUSTOM', name: 'talk.list', value: { current: 't1', talks: [{ id: 't1', title: 'Plan the week', updated: '', count: 2 }] } };
+  const turn = (on: boolean) => ({ type: 'STATE_DELTA', delta: [{ op: 'add', path: '/chat_turn', value: on }] });
+
+  async function ask(page: { hidden: boolean; path: string; listener?: object }, fromHere = true) {
+    vi.stubGlobal('window', { location: { pathname: page.path }, ...(page.listener ? { HaiKeepAlive: page.listener } : {}) });
+    vi.stubGlobal('document', { visibilityState: page.hidden ? 'hidden' : 'visible' });
+    const { startTalk, sendTalk } = await import('./talkLive');
+    startTalk();
+    onFrame(talkList);
+    if (fromHere) sendTalk({ type: 'chat', messages: [{ role: 'user', content: 'What time is it?' }] });
+    onFrame(turn(true));
+    onFrame(turn(false));
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
+  it('says nothing while Talk is on screen', async () => {
+    await ask({ hidden: false, path: '/talk' });
+    expect(notifyWhenAway).not.toHaveBeenCalled();
+    expect(pushNotification).not.toHaveBeenCalled();
+  });
+
+  it('puts it in the app notifications on another page, with the talk name', async () => {
+    await ask({ hidden: false, path: '/settings' });
+    expect(pushNotification).toHaveBeenCalledTimes(1);
+    expect(pushNotification.mock.calls[0][0]).toMatchObject({ source: 'answer', talk: 'Plan the week' });
+    expect(notifyWhenAway).not.toHaveBeenCalled();
+  });
+
+  it('leaves the app in the background to the Android listener, which it tells a question was asked', async () => {
+    const listener = { start: vi.fn(), asked: vi.fn() };
+    await ask({ hidden: true, path: '/talk', listener });
+    expect(listener.asked).toHaveBeenCalledTimes(1);
+    expect(notifyWhenAway).not.toHaveBeenCalled();
+    expect(pushNotification).not.toHaveBeenCalled();
+  });
+
+  it('notifies from the page in the background where no listener exists', async () => {
+    await ask({ hidden: true, path: '/talk' });
+    expect(notifyWhenAway).toHaveBeenCalledWith('Answer ready', 'Plan the week');
+  });
+
+  it('says nothing about a turn asked elsewhere', async () => {
+    await ask({ hidden: false, path: '/settings' }, false);
+    await ask({ hidden: true, path: '/talk' }, false);
+    expect(notifyWhenAway).not.toHaveBeenCalled();
+    expect(pushNotification).not.toHaveBeenCalled();
   });
 });

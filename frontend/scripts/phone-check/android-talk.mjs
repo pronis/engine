@@ -83,20 +83,66 @@ await ev(`document.querySelector('button[aria-label="Talks"]').click()`);
 await sleep(500);
 console.log('drawer talks', await ev(`document.querySelectorAll('[data-talk-drawer] button').length`));
 await shot('android-talk-drawer');
-// In the background, a new approval: one system notification, posted by the background listener.
 const { execFileSync } = await import('node:child_process');
+const answers = () => (execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString().match(/Answer ready/g) || []).length;
+// The reply above ended with Talk on screen: no "Answer ready". One asked just before Home ends in
+// the background: one, posted by the background listener (run the fake with SLOW of 3 s or more).
+console.log('answer notifications after a reply on screen', answers());
+await ev(`(async () => {
+  const ta = document.querySelector('textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'And tomorrow?');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  document.querySelector('button[aria-label="Send"]').click();
+})()`);
+execFileSync('adb', ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
+for (let i = 0; i < 60 && answers() === 0; i++) await sleep(500);
+console.log('answer notifications after a reply in the background', answers());
+// In the background, a new approval: one system notification, posted by the background listener.
 execFileSync('adb', ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
 for (let i = 0; i < 40 && (await ev(`document.visibilityState`)) !== 'hidden'; i++) await sleep(250);
 console.log('page visibility in background', await ev(`document.visibilityState`));
 await fetch(`${fake}/push-approval`);
 await sleep(3000);
 const posted = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
-console.log('notification "Approval waiting" posted', /Approval waiting/.test(posted), /shell_exec · coder/.test(posted));
+console.log('notification "Approve web_search?" posted', /Approve web_search\?/.test(posted), /web_search · jarvis/.test(posted));
+// The card's buttons, pressed in the shade as the owner would: each must send the page's own
+// `approval` frame from the background listener's socket, and the card goes once it is resolved.
+// Pressed by accessibility node with shade-press (shade-press/build.sh, installed beforehand): the
+// shade's `uiautomator dump` can lag the screen, and a tap at its bounds lands on another app.
+const press = async (label) => {
+  execFileSync('adb', ['shell', 'cmd', 'statusbar', 'expand-notifications']);
+  await sleep(1500);
+  let result = 'not on screen';
+  // The shade builds only the rows on screen: a slow upward drag scrolls it (a fling or a sideways
+  // drag would dismiss a row), then ask again.
+  for (let i = 0; i < 8 && result === 'not on screen'; i++) {
+    // At the end of the list the same drag closes the shade: reopen it before each try.
+    if (i) { execFileSync('adb', ['shell', 'input', 'swipe', '600', '1800', '600', '1200', '800']); await sleep(800); execFileSync('adb', ['shell', 'cmd', 'statusbar', 'expand-notifications']); await sleep(800); }
+    const out = execFileSync('adb', ['shell', `am instrument -w -e title 'Approve web_search?' -e label ${label} pronis.shadepress/.Press`]).toString();
+    result = out.match(/result=(.*)/)?.[1] ?? out.trim();
+  }
+  await sleep(2500);
+  execFileSync('adb', ['shell', 'cmd', 'statusbar', 'collapse']);
+  return result;
+};
+const approvalFrames = () => readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"type": "approval"') || l.includes('"type":"approval"'));
+const pushedId = () => JSON.parse(readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"pushed"')).pop()).pushed;
+for (const decision of ['Deny', 'Approve']) {
+  if (decision === 'Approve') { await fetch(`${fake}/push-approval`); await sleep(3000); }
+  const id = pushedId();
+  const before = approvalFrames().length;
+  console.log(`${decision} button`, await press(decision));
+  console.log(`${decision} sent`, approvalFrames().slice(before));
+  const shade = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
+  // Live records only: the id stays in dumpsys's history lines ("intercepted: 0|pkg|4208|<id>|…").
+  console.log(`card ${id} gone after ${decision}`, !shade.split('\n').some((l) => l.includes('NotificationRecord(') && l.includes(`tag=${id} `)));
+}
 // BG_WAIT_S: stay in the background that long untouched (no DevTools call: Android may freeze the
 // process), then push a second approval. A link that survived posts a second notification.
 const bgWait = Number(process.env.BG_WAIT_S || 0);
 if (bgWait) {
-  const count = (t) => (t.match(/Approval waiting/g) || []).length;
+  const count = (t) => (t.match(/Approve web_search\?/g) || []).length;
   await sleep(bgWait * 1000);
   await fetch(`${fake}/push-approval`);
   await sleep(5000);

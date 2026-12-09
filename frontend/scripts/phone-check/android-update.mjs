@@ -51,11 +51,11 @@ console.log('offered', await ev(`${button('/Update to version/')}?.textContent ?
 const states = [];
 await ev(`addEventListener('hai-update', (e) => (window.__upd ||= []).push(e.detail.state + (e.detail.detail ? ': ' + e.detail.detail : '')))`);
 // Android asks once whether this app may install apps; the app opens that settings screen and says
-// so. The check reads what it said, grants it as the person would, comes back and taps again.
+// so (Android 15 shows it as Settings' SpaActivity, so any Settings screen in focus counts). The check reads what it said, grants it as the person would, comes back and taps again.
 await ev(`${button('/Update to version/')}.click()`);
 await sleep(2500);
 const first = await ev(`JSON.stringify(window.__upd || [])`).catch(() => '[]');
-console.log('first tap', first, 'settings screen open', adb('shell', 'dumpsys', 'activity', 'top').includes('ManageAppExternalSources') || /unknown|external/i.test(adb('shell', 'dumpsys', 'window', 'displays').match(/mCurrentFocus=.*$/m)?.[0] ?? ''));
+console.log('first tap', first, 'settings screen open', adb('shell', 'dumpsys', 'activity', 'top').includes('ManageAppExternalSources') || /unknown|external|com\.android\.settings\//i.test(adb('shell', 'dumpsys', 'window', 'displays').match(/mCurrentFocus=.*$/m)?.[0] ?? ''));
 if (first.includes('permission')) {
   adb('shell', 'appops', 'set', pkg, 'REQUEST_INSTALL_PACKAGES', 'allow');
   adb('shell', 'input', 'keyevent', 'KEYCODE_BACK');
