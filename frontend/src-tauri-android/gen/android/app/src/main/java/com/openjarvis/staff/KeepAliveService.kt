@@ -42,6 +42,8 @@ class KeepAliveService : Service() {
   // Approval ids pending now, and every id already told about: one notification per id.
   private val pending = mutableSetOf<String>()
   private val told = mutableSetOf<String>()
+  // The row each told card was drawn from, to redraw it with a note when a button is pressed.
+  private val cards = mutableMapOf<String, JSONObject>()
   // The answer to the asked question is being written; its talk's name, from the talk list.
   private var turn = false
   private var current: String? = null
@@ -79,6 +81,10 @@ class KeepAliveService : Service() {
       .build()
     ServiceCompat.startForeground(this, ID, notification,
       if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0)
+    if (intent?.action == ACTION_ANSWER) {
+      answer(intent.getStringExtra(EXTRA_ID).orEmpty(), intent.getStringExtra(EXTRA_DECISION).orEmpty())
+      return START_NOT_STICKY
+    }
     val next = intent?.getStringExtra(EXTRA_URL)
     if (next != null && next != url) {
       url = next
@@ -186,6 +192,7 @@ class KeepAliveService : Service() {
         when (str(ev, "name")) {
           "approval.requested" -> waiting(id, value)
           "approval.resolved" -> resolved(id)
+          "approval.failed" -> failed(id, str(value, "reason"))
           "talk.list" -> listed(value)
         }
       }
@@ -250,32 +257,76 @@ class KeepAliveService : Service() {
 
   private fun resolved(id: String) {
     pending.remove(id)
+    cards.remove(id)
     // Answered elsewhere (the cockpit, the open app): the notification has nothing left to ask.
     NotificationManagerCompat.from(this).cancel(id, APPROVAL_ID)
   }
 
-  // Tool and agent only, never the arguments, as talk.ts `untold` words it.
+  // The card in full, expanded, with Approve and Deny. Locked, the phone shows only that an approval
+  // waits: the content and the buttons come after unlocking, and Approve asks for the unlock again.
   private fun tell(id: String, row: JSONObject) {
     // The open app shows the card itself.
     if (inFront) return
-    val payload = row.optJSONObject("payload")
-    val what = str(payload, "tool") ?: str(row, "tool") ?: str(payload, "action") ?: str(row, "action")
-      ?: str(row, "capability") ?: str(row, "summary") ?: str(row, "description") ?: "action"
-    val who = str(payload, "agent") ?: str(row, "agent_name") ?: str(row, "agent") ?: str(row, "agent_id")
-    val notification = NotificationCompat.Builder(this, APPROVALS)
+    cards[id] = row
+    post(id, card(row, id, null))
+  }
+
+  private fun card(row: JSONObject, id: String, note: String?): NotificationCompat.Builder {
+    val text = ApprovalCard.of(row)
+    val body = (listOfNotNull(note) + text.lines).joinToString("\n")
+    val hidden = NotificationCompat.Builder(this, APPROVALS)
       .setSmallIcon(applicationInfo.icon)
-      .setContentTitle("Approval waiting")
-      .setContentText(if (who != null) "$what · $who" else what)
+      .setContentTitle("${getString(R.string.app_name)} needs your approval")
+      .build()
+    return NotificationCompat.Builder(this, APPROVALS)
+      .setSmallIcon(applicationInfo.icon)
+      .setContentTitle(text.title)
+      .setContentText(note ?: text.summary)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(body))
       .setContentIntent(openApp())
-      .setAutoCancel(true)
+      .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+      .setPublicVersion(hidden)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-      .build()
+      // A group of its own: Android bundles an app's ungrouped notifications once there are four
+      // (connected, an answer, two cards) and a bundled card shows no Approve or Deny.
+      .setGroup("approval-$id")
+      .addAction(NotificationCompat.Action.Builder(0, "Approve", decide(id, "approve"))
+        .setAuthenticationRequired(true).build())
+      .addAction(NotificationCompat.Action.Builder(0, "Deny", decide(id, "deny")).build())
+  }
+
+  private fun post(id: String, builder: NotificationCompat.Builder) {
     try {
-      NotificationManagerCompat.from(this).notify(id, APPROVAL_ID, notification)
+      NotificationManagerCompat.from(this).notify(id, APPROVAL_ID, builder.build())
     } catch (e: SecurityException) {
       // notifications not allowed; the card still waits in the app
     }
+  }
+
+  private fun decide(id: String, decision: String): PendingIntent {
+    val intent = Intent(this, KeepAliveService::class.java).setAction(ACTION_ANSWER)
+      .putExtra(EXTRA_ID, id).putExtra(EXTRA_DECISION, decision)
+    val code = "$id/$decision".hashCode()
+    val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) PendingIntent.getForegroundService(this, code, intent, flags)
+    else PendingIntent.getService(this, code, intent, flags)
+  }
+
+  // A button pressed: the same one-off frame the page's card sends. The notification stays until
+  // hai-surface says the card is resolved (resolved() cancels it), so a frame that got lost is seen.
+  private fun answer(id: String, decision: String) {
+    if (id.isEmpty() || (decision != "approve" && decision != "deny")) return
+    val row = cards[id] ?: JSONObject()
+    val sent = socket?.send(ApprovalCard.frame(id, decision)) == true
+    val note = if (!sent) "Not sent: no connection to the door. Open the app to answer."
+      else if (decision == "approve") "Approving…" else "Denying…"
+    post(id, card(row, id, note).setOnlyAlertOnce(true).setSilent(true))
+  }
+
+  private fun failed(id: String, reason: String?) {
+    val row = cards[id] ?: return
+    post(id, card(row, id, "Not answered: ${reason ?: "the engine did not take it"}").setSilent(true))
   }
 
   private fun openApp(): PendingIntent = PendingIntent.getActivity(
@@ -294,6 +345,9 @@ class KeepAliveService : Service() {
     private const val ID = 4207
     private const val APPROVAL_ID = 4208
     private const val ANSWER_ID = 4209
+    private const val ACTION_ANSWER = "com.openjarvis.staff.ANSWER"
+    private const val EXTRA_ID = "id"
+    private const val EXTRA_DECISION = "decision"
     private const val NAME_WAIT_MS = 3_000L
     private const val EXTRA_URL = "url"
     private const val RETRY_MIN_MS = 1_000L

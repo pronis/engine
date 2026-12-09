@@ -51,7 +51,8 @@ def http(connection, request):
             log.write(json.dumps({"pushed": PUSHED[-1], "sockets": len(SOCKETS)}) + "\n")
         for ws in SOCKETS:
             asyncio.ensure_future(ws.send(ev("ACTIVITY_SNAPSHOT", messageId=f"approval-{PUSHED[-1]}", activityType="approval",
-                content={"status": "pending", "approval_id": PUSHED[-1], "payload": {"tool": "shell_exec", "agent": "coder"}})))
+                content={"status": "pending", "approval_id": PUSHED[-1], "payload": {"tool": "web_search", "agent": "jarvis", "taint": "chat, pii",
+                                                        "arguments": "{'query': 'flights to Lisbon in March', 'max_results': 5}"}})))
     body = json.dumps({"status": "ok", "object": "list", "data": [{"id": "fake", "object": "model", "owned_by": "door"}]}).encode()
     return Response(200, "OK", Headers({"Content-Type": "application/json", "Access-Control-Allow-Origin": "*",
                                          "Access-Control-Allow-Headers": "*", "Content-Length": str(len(body))}), body)
