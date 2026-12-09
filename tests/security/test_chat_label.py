@@ -7,6 +7,7 @@ refused with no card.
 
 from __future__ import annotations
 
+import json
 from typing import Any, List
 
 import pytest
@@ -109,6 +110,54 @@ def test_a_run_for_someone_else_with_a_secret_too_is_refused_with_no_card() -> N
     assert sink.calls == []
 
 
+@pytest.mark.parametrize("name", ["web_search", "research"])
+def test_personal_data_stops_every_web_query_for_someone_else(name: str) -> None:
+    # 2026-12-09: a friend's turn found PII on a page; web_search was refused ten
+    # times, then `research`, which had no PII row, sent its question to the web.
+    asked: List[str] = []
+    sink = _Tool(name)
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or True
+    )
+    executor.reset_taint(TaintSet.from_labels(TaintLabel.PII))
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(_call(name))
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert "Taint violation" in result.content
+    assert sink.calls == []
+
+
+@pytest.mark.parametrize(
+    ("labels", "carded"),
+    [
+        ((TaintLabel.PII,), True),
+        ((TaintLabel.PII, TaintLabel.CHAT), True),
+        ((TaintLabel.PII, TaintLabel.SECRET), False),
+    ],
+)
+def test_others_personal_data_asks_cards_pii_but_never_a_secret(labels, carded) -> None:
+    # The owner, 2026-12-09: refused or carded is a setting; a secret stays refused.
+    configure_detector(
+        SecurityConfig(sink_policy_asks=True, others_personal_data_asks=True)
+    )
+    asked: List[str] = []
+    sink = _Tool("web_search")
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or True
+    )
+    executor.reset_taint(TaintSet.from_labels(*labels))
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(_call("web_search"))
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert len(asked) == (1 if carded else 0)
+    assert result.success is carded
+    assert len(sink.calls) == (1 if carded else 0)
+
+
 @pytest.mark.parametrize("name", SINKS)
 @pytest.mark.parametrize("answer", [True, False])
 def test_an_owner_run_is_asked(name: str, answer: bool) -> None:
@@ -184,3 +233,65 @@ def test_chat_leaves_read_only_tools_open(name: str) -> None:
     executor.reset_taint(CHAT)
     assert executor.execute(_call(name)).success is True
     assert asked == []
+
+
+@pytest.fixture
+def people(tmp_path):
+    path = tmp_path / "people.txt"
+    path.write_text(
+        "# generated\nAda Lovelace\nAnn\nBobo\nJosé García\n", encoding="utf-8"
+    )
+    configure_detector(SecurityConfig(sink_policy_asks=True, people_file=str(path)))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("query", "named"),
+    [
+        ("Ada Lovelace birthday", True),
+        ("ada lovelace", True),
+        ("where does Ann work", True),
+        ("bobo's school", True),
+        ("annual report", False),
+        ("weather in Brussels", False),
+        ("Jos\u00e9 Garc\u00eda", True),
+    ],
+)
+def test_a_query_naming_someone_from_the_chats_is_asked(people, query, named) -> None:
+    # The owner, 2026-12-09: the people in his chats are known by display name, so a
+    # query naming one counts as personal data (a card for him), whole words only.
+    asked: List[str] = []
+    sink = _Tool("web_search")
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or True
+    )
+    result = executor.execute(
+        ToolCall(id="1", name="web_search", arguments=json.dumps({"query": query}))
+    )
+    assert len(asked) == (1 if named else 0)
+    assert result.success is True
+    if named:
+        assert "pii" in asked[0]
+
+
+def test_a_name_in_a_page_or_question_does_not_taint_the_talk(people) -> None:
+    # Only a call's own arguments are matched: a page naming "Ann" must not card every
+    # later search of the talk.
+    executor = ToolExecutor(
+        [_Tool("web_search")], interactive=True, confirm_callback=None
+    )
+    executor.begin_session(["What does Ada Lovelace do?"])
+    assert not executor.taint.labels
+
+
+def test_a_friends_query_naming_someone_is_refused(people) -> None:
+    sink = _Tool("research")
+    executor = ToolExecutor([sink], interactive=True, confirm_callback=lambda p: True)
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(
+            ToolCall(id="1", name="research", arguments='{"question": "who is Bobo"}')
+        )
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert "Taint violation" in result.content and sink.calls == []

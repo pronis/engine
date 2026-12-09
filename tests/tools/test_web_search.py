@@ -58,6 +58,14 @@ class TestWebSearchTool:
         tool = WebSearchTool(api_key="test-key")
         assert tool.spec.metadata["requires_api_key"] == "TAVILY_API_KEY"
 
+    def test_spec_tells_the_model_to_search_by_role_not_name(self):
+        # 2026-12-09: a turn put people's names into a dozen queries; a bare name
+        # matches no PII pattern, so nothing asked: the model is told before it
+        # writes one.
+        from openjarvis.security.taint import QUERY_PRIVACY
+
+        assert QUERY_PRIVACY in WebSearchTool(api_key="test-key").spec.description
+
     def test_spec_parameters_require_query(self):
         tool = WebSearchTool(api_key="test-key")
         assert "query" in tool.spec.parameters["properties"]

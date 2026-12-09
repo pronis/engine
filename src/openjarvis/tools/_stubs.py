@@ -33,6 +33,8 @@ from openjarvis.security.taint import (
     TaintSet,
     auto_detect_taint,
     check_taint,
+    names_someone,
+    others_pii_asks,
     sink_policy_asks,
     stamp_external,
 )
@@ -534,6 +536,12 @@ class ToolExecutor:
         with self._taint_lock:
             lane_taint = self._taint
         effective = lane_taint if taint is None else lane_taint.union(taint)
+        # A query naming someone from the owner's chats is personal data for this
+        # call only; the talk's taint is untouched (owner, 2026-12-09).
+        if tool_call.name in SINK_POLICY and names_someone(
+            json.dumps(params, ensure_ascii=False, default=str)
+        ):
+            effective = effective.union(TaintSet.from_labels(TaintLabel.PII))
         confirmed = False
         asked = False
         if effective:
@@ -546,12 +554,16 @@ class ToolExecutor:
                 approved = put = False
                 # A run for someone else (a room bot, a trusted caller) carrying the
                 # owner's secret or PII is refused outright (D.160); their own chat
-                # alone goes to the owner's card (D.171 amended, 2026-11-30).
+                # alone goes to the owner's card (D.171 amended, 2026-11-30), and PII
+                # too where ``others_personal_data_asks`` is on (2026-12-09).
                 hit = effective.labels & SINK_POLICY.get(tool_call.name, set())
+                cardable = {TaintLabel.CHAT} | (
+                    {TaintLabel.PII} if others_pii_asks() else set()
+                )
                 if (
                     sink_policy_asks()
                     and self._confirm_callback is not None
-                    and (not talk_scope.asker() or hit <= {TaintLabel.CHAT})
+                    and (not talk_scope.asker() or hit <= cardable)
                 ):
                     labels = ", ".join(
                         sorted(label.value for label in effective.labels)
