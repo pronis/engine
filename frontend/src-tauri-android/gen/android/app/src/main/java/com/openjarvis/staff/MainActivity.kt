@@ -96,19 +96,6 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  // How an update goes, as a `hai-update` event the page listens for (src/lib/androidUpdate.ts).
-  private fun tellPage(state: JSONObject) {
-    runOnUiThread { web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('hai-update', { detail: $state }))", null) }
-  }
-
-  // One tap downloads, checks and installs the door's newer APK (UpdateInstaller.kt).
-  inner class Update {
-    @JavascriptInterface
-    fun install(url: String, sha256: String, size: Double) {
-      runOnUiThread { UpdateInstaller(this@MainActivity) { tellPage(it) }.install(url, sha256, size.toLong()) }
-    }
-  }
-
   // The page saves a picture into the phone's gallery (Pictures/Pronis); a WebView ignores <a download>.
   inner class Gallery {
     @JavascriptInterface
