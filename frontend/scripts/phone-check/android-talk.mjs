@@ -122,14 +122,14 @@ const press = async (label) => {
   execFileSync('adb', ['shell', 'cmd', 'statusbar', 'collapse']);
   return true;
 };
-const answers = () => readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"type": "approval"') || l.includes('"type":"approval"'));
+const approvalFrames = () => readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"type": "approval"') || l.includes('"type":"approval"'));
 const pushedId = () => JSON.parse(readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"pushed"')).pop()).pushed;
 for (const decision of ['Deny', 'Approve']) {
   if (decision === 'Approve') { await fetch(`${fake}/push-approval`); await sleep(3000); }
   const id = pushedId();
-  const before = answers().length;
+  const before = approvalFrames().length;
   console.log(`${decision} button found`, await press(decision));
-  console.log(`${decision} sent`, answers().slice(before));
+  console.log(`${decision} sent`, approvalFrames().slice(before));
   const shade = execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString();
   console.log(`card ${id} gone after ${decision}`, !shade.includes(`tag=${id}`) && !shade.includes(`|${id}|`));
 }
