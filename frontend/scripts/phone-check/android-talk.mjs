@@ -83,8 +83,22 @@ await ev(`document.querySelector('button[aria-label="Talks"]').click()`);
 await sleep(500);
 console.log('drawer talks', await ev(`document.querySelectorAll('[data-talk-drawer] button').length`));
 await shot('android-talk-drawer');
-// In the background, a new approval: one system notification, posted by the background listener.
 const { execFileSync } = await import('node:child_process');
+const answers = () => (execFileSync('adb', ['shell', 'dumpsys', 'notification', '--noredact']).toString().match(/Answer ready/g) || []).length;
+// The reply above ended with Talk on screen: no "Answer ready". One asked just before Home ends in
+// the background: one, posted by the background listener (run the fake with SLOW of 3 s or more).
+console.log('answer notifications after a reply on screen', answers());
+await ev(`(async () => {
+  const ta = document.querySelector('textarea');
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'And tomorrow?');
+  ta.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 300));
+  document.querySelector('button[aria-label="Send"]').click();
+})()`);
+execFileSync('adb', ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
+for (let i = 0; i < 60 && answers() === 0; i++) await sleep(500);
+console.log('answer notifications after a reply in the background', answers());
+// In the background, a new approval: one system notification, posted by the background listener.
 execFileSync('adb', ['shell', 'input', 'keyevent', 'KEYCODE_HOME']);
 for (let i = 0; i < 40 && (await ev(`document.visibilityState`)) !== 'hidden'; i++) await sleep(250);
 console.log('page visibility in background', await ev(`document.visibilityState`));

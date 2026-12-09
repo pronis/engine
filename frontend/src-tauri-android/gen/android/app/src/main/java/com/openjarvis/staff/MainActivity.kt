@@ -2,6 +2,7 @@ package com.openjarvis.staff
 
 import android.Manifest
 import android.content.ContentValues
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -27,10 +28,22 @@ class MainActivity : TauriActivity() {
     }
   }
 
+  private var web: WebView? = null
+
   override fun onWebViewCreate(webView: WebView) {
+    web = webView
     webView.addJavascriptInterface(Gallery(), "HaiGallery")
     webView.addJavascriptInterface(Files(), "HaiFiles")
     webView.addJavascriptInterface(KeepAlive(), "HaiKeepAlive")
+  }
+
+  // A notification's tap on a running app: the page moves to the page it names (App.tsx). A cold
+  // start needs nothing, the owner build opens on Talk.
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    if (intent.getStringExtra(OPEN) == "/talk") {
+      web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('hai-open', { detail: '/talk' }))", null)
+    }
   }
 
   override fun onStart() {
@@ -58,6 +71,12 @@ class MainActivity : TauriActivity() {
           // Android refuses a foreground service started from the background; the page asks again on its next start.
         }
       }
+    }
+
+    // The page sent a question: the service tells its answer if it ends while the app is away.
+    @JavascriptInterface
+    fun asked() {
+      KeepAliveService.awaiting = true
     }
   }
 
@@ -123,6 +142,7 @@ class MainActivity : TauriActivity() {
   }
 
   companion object {
+    const val OPEN = "open"
     // What the engine's document route serves; the page saves nothing else here.
     private val FILE_TYPES = setOf(
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
