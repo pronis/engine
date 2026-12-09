@@ -20,7 +20,7 @@ from openjarvis.security.taint import (
     configure_detector,
     taint_from_metadata,
 )
-from openjarvis.tools._stubs import BaseTool, ToolExecutor, ToolSpec
+from openjarvis.tools._stubs import NOT_APPROVED, BaseTool, ToolExecutor, ToolSpec
 
 CHAT = TaintSet.from_labels(TaintLabel.CHAT)
 EXTERNAL = TaintSet.from_labels(TaintLabel.EXTERNAL)
@@ -127,6 +127,17 @@ def test_an_owner_run_is_asked(name: str, answer: bool) -> None:
     assert len(sink.calls) == (1 if answer else 0)
     if not answer:
         assert "Taint violation" in result.content
+        # The model says his card went unanswered, not that the call is forbidden.
+        assert NOT_APPROVED in result.content
+
+
+def test_a_refusal_with_no_card_does_not_claim_one_was_asked() -> None:
+    executor = ToolExecutor(
+        [_Tool("web_search")], interactive=True, confirm_callback=None
+    )
+    executor.reset_taint(TaintSet.from_labels(TaintLabel.CHAT, TaintLabel.PII))
+    result = executor.execute(_call("web_search"))
+    assert "Taint violation" in result.content and NOT_APPROVED not in result.content
 
 
 def test_a_chat_tool_output_taints_the_lane_for_the_next_call() -> None:

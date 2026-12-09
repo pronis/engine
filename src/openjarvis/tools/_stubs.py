@@ -38,6 +38,14 @@ from openjarvis.security.taint import (
 )
 from openjarvis.security.trust import UNTRUSTED_SINKS, TrustTier
 
+#: Added to a sink-policy refusal the owner was asked about: the call was allowed
+#: to wait on his card, so the answer must not read as a flat ban (2026-12-09).
+NOT_APPROVED = (
+    "The owner was asked on an approval card and did not approve it (denied, or"
+    " left unanswered until it expired). Tell him what you wanted to run, so he"
+    " can approve it if he asks again."
+)
+
 logger = logging.getLogger(__name__)
 
 _MAX_TOOL_WORKERS = 8
@@ -535,7 +543,7 @@ class ToolExecutor:
                 # refusing on their behalf. The suffix is what tells the approval
                 # gate this is a policy hit and not an ordinary confirmation, so
                 # an "always approve this tool" rule cannot silently cover it.
-                approved = False
+                approved = put = False
                 # A run for someone else (a room bot, a trusted caller) carrying the
                 # owner's secret or PII is refused outright (D.160); their own chat
                 # alone goes to the owner's card (D.171 amended, 2026-11-30).
@@ -554,11 +562,13 @@ class ToolExecutor:
                     )
                     approved = bool(self._confirm_callback(prompt))
                     asked = approved
+                    put = True
                 if not approved:
                     self._publish_taint_violation(tool_call.name, violation, effective)
                     return ToolResult(
                         tool_name=tool_call.name,
-                        content=f"Taint violation: {violation}",
+                        content=f"Taint violation: {violation}"
+                        + (f" {NOT_APPROVED}" if put else ""),
                         success=False,
                     )
                 confirmed = True
