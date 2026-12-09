@@ -96,7 +96,7 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  // The page saves a picture into the phone's gallery (Pictures/Pronis); a WebView ignores <a download>.
+  // The page saves a picture into the phone's gallery (Pictures/<app name>); a WebView ignores <a download>.
   inner class Gallery {
     @JavascriptInterface
     fun save(dataUrl: String, name: String): Boolean {
@@ -110,7 +110,7 @@ class MainActivity : TauriActivity() {
       val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, file)
         put(MediaStore.Images.Media.MIME_TYPE, mime)
-        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Pronis")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/${getString(R.string.app_name)}")
         put(MediaStore.Images.Media.IS_PENDING, 1)
       }
       val resolver = contentResolver
@@ -126,7 +126,7 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  // The page saves a document the assistant made (Word, PDF, Markdown) into Download/Pronis.
+  // The page saves a document the assistant made (Word, PDF, Markdown) into Download/<app name>.
   inner class Files {
     @JavascriptInterface
     fun save(dataUrl: String, name: String, mime: String): Boolean {
@@ -141,7 +141,7 @@ class MainActivity : TauriActivity() {
       val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, file)
         put(MediaStore.Downloads.MIME_TYPE, mime)
-        put(MediaStore.Downloads.RELATIVE_PATH, "Download/Pronis")
+        put(MediaStore.Downloads.RELATIVE_PATH, "Download/${getString(R.string.app_name)}")
         put(MediaStore.Downloads.IS_PENDING, 1)
       }
       val resolver = contentResolver
