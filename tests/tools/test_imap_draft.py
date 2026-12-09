@@ -12,7 +12,6 @@ from email.parser import BytesParser
 import pytest
 
 from openjarvis.connectors import imap as imap_mod
-from openjarvis.connectors.imap import IMAPConnector
 from openjarvis.connectors.oauth import save_tokens
 from openjarvis.tools import imap_draft
 from openjarvis.tools.imap_draft import ImapDraftTool
@@ -82,8 +81,11 @@ def wired(server, tmp_path, monkeypatch):
         },
     )
     monkeypatch.setattr(imap_mod, "_DEFAULT_CREDENTIALS_PATH", str(creds))
+    # The class on the module now, as the tool looks it up: the connectors router
+    # reloads connector modules, and a class imported at the top would then be a
+    # stale copy the tool never uses.
     monkeypatch.setattr(
-        IMAPConnector,
+        imap_mod.IMAPConnector,
         "_make_imap_client",
         lambda self, host, port, security: imaplib.IMAP4(
             "127.0.0.1", server.server_address[1]
