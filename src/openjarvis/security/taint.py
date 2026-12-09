@@ -52,13 +52,24 @@ class TaintSet:
 # Sink policy: which taint labels are forbidden for each tool
 # If a tool appears here, data with any of the listed labels MUST NOT
 # be passed to that tool.
+#: Said by every tool whose query leaves the box (web_search, research). A bare
+#: name matches no PII pattern, so a query naming a private person is never
+#: carded; the model is told to search by role instead (owner, 2026-12-09).
+QUERY_PRIVACY = (
+    "Never put a private person's name, contact details or other identifying"
+    " detail in the query (someone from the owner's chats, contacts or life):"
+    " search by their role, organisation, place or topic instead. Public figures"
+    " and companies may be named."
+)
+
 SINK_POLICY: Dict[str, Set[TaintLabel]] = {
     # CHAT (2026-11-29, owner): after a @jarvis turn reads the chat, outbound
     # tools are carded for the owner and refused for others. It is not EXTERNAL
     # because web results are EXTERNAL and a second web search must stay allowed.
     "web_search": {TaintLabel.PII, TaintLabel.SECRET, TaintLabel.CHAT},
-    # hai-research's `research` sends its question to the web.
-    "research": {TaintLabel.SECRET, TaintLabel.CHAT},
+    # hai-research's `research` sends its question to the web, so it guards what
+    # web_search guards (PII added 2026-12-09, after a run went around web_search).
+    "research": {TaintLabel.PII, TaintLabel.SECRET, TaintLabel.CHAT},
     "code": {TaintLabel.CHAT},
     # http_request is the primary outbound-exfiltration sink (is_local=False):
     # tainted data must never be POSTed/GET-appended to an arbitrary URL.
@@ -133,6 +144,9 @@ _generic_patterns: bool = True
 # ask and the wrong one for a lane with an owner watching it. False keeps the
 # refusal.
 _sink_policy_asks: bool = False
+# ``security.others_personal_data_asks``: a PII hit in a run for someone else
+# goes to the owner's card instead of a refusal.
+_others_pii_asks: bool = False
 
 _LABEL_PREFIXES = (("secret:", TaintLabel.SECRET), ("pii:", TaintLabel.PII))
 
@@ -144,11 +158,12 @@ def configure_detector(security: Any) -> None:
     carrying the fields) restores the upstream state, which is what tests and
     library callers that never load a config get.
     """
-    global _sensitive_path, _generic_patterns, _sink_policy_asks
+    global _sensitive_path, _generic_patterns, _sink_policy_asks, _others_pii_asks
     _sensitive_path = str(getattr(security, "sensitive_terms_file", "") or "")
     # Only a real ``True`` opens the ask, so a mock or a partial config cannot
     # turn a refusal into a prompt by accident.
     _sink_policy_asks = getattr(security, "sink_policy_asks", False) is True
+    _others_pii_asks = getattr(security, "others_personal_data_asks", False) is True
     # Anything but a real ``False`` keeps the generic patterns, so a mock or a
     # partial config cannot silently switch detection off.
     _generic_patterns = getattr(security, "taint_generic_patterns", True) is not False
@@ -204,6 +219,11 @@ def sensitive_rules() -> Tuple[Tuple[Any, TaintLabel], ...]:
 def sink_policy_asks() -> bool:
     """Whether a ``SINK_POLICY`` hit may be put to the owner instead of refused."""
     return _sink_policy_asks
+
+
+def others_pii_asks() -> bool:
+    """Whether a PII hit in a run for someone else goes to the owner's card."""
+    return _others_pii_asks
 
 
 def check_taint(tool_name: str, taint: TaintSet) -> Optional[str]:
@@ -374,6 +394,7 @@ __all__ = [
     "check_taint",
     "configure_detector",
     "sink_policy_asks",
+    "others_pii_asks",
     "declassify",
     "is_tracking",
     "propagate_taint",

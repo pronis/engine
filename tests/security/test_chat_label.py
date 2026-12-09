@@ -109,6 +109,51 @@ def test_a_run_for_someone_else_with_a_secret_too_is_refused_with_no_card() -> N
     assert sink.calls == []
 
 
+@pytest.mark.parametrize("name", ["web_search", "research"])
+def test_personal_data_stops_every_web_query_for_someone_else(name: str) -> None:
+    # 2026-12-09: a friend's turn found PII on a page; web_search was refused ten
+    # times, then `research`, which had no PII row, sent its question to the web.
+    asked: List[str] = []
+    sink = _Tool(name)
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or True
+    )
+    executor.reset_taint(TaintSet.from_labels(TaintLabel.PII))
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(_call(name))
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert "Taint violation" in result.content
+    assert sink.calls == []
+
+
+@pytest.mark.parametrize(
+    ("labels", "carded"),
+    [((TaintLabel.PII,), True), ((TaintLabel.PII, TaintLabel.CHAT), True),
+     ((TaintLabel.PII, TaintLabel.SECRET), False)],
+)
+def test_others_personal_data_asks_cards_pii_but_never_a_secret(labels, carded) -> None:
+    # The owner, 2026-12-09: refused or carded is a setting; a secret stays refused.
+    configure_detector(
+        SecurityConfig(sink_policy_asks=True, others_personal_data_asks=True)
+    )
+    asked: List[str] = []
+    sink = _Tool("web_search")
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or True
+    )
+    executor.reset_taint(TaintSet.from_labels(*labels))
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(_call("web_search"))
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert len(asked) == (1 if carded else 0)
+    assert result.success is carded
+    assert len(sink.calls) == (1 if carded else 0)
+
+
 @pytest.mark.parametrize("name", SINKS)
 @pytest.mark.parametrize("answer", [True, False])
 def test_an_owner_run_is_asked(name: str, answer: bool) -> None:

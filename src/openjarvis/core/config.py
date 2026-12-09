@@ -1633,6 +1633,11 @@ class SecurityConfig:
     # right trade only where an owner is actually reachable and the detections
     # are precise enough that most hits are worth a question.
     sink_policy_asks: bool = False
+    # A run for someone else (a trusted @jarvis caller, a room bot) whose query
+    # would carry personal data: off, it is refused and the model told why (D.160);
+    # on, it goes to the owner's approval card like his own turn. Secrets stay
+    # refused either way. Needs ``sink_policy_asks``.
+    others_personal_data_asks: bool = False
     # Off = upstream: the server exposes no policy endpoint. On, an external
     # agent (a coding agent's pre-tool hook) may POST /v1/policy/decide to have
     # one proposed tool call classified by the same rules `shell_exec` uses and

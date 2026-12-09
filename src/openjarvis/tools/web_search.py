@@ -37,6 +37,7 @@ from openjarvis import __version__
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.security.ssrf import check_ssrf
+from openjarvis.security.taint import QUERY_PRIVACY
 from openjarvis.tools._stubs import BaseTool, SinkContext, ToolSpec
 
 logger = logging.getLogger(__name__)
@@ -305,7 +306,7 @@ class WebSearchTool(BaseTool):
             name="web_search",
             description=(
                 "Search the web for current information."
-                " Returns relevant search results."
+                " Returns relevant search results. " + QUERY_PRIVACY
             ),
             parameters={
                 "type": "object",

@@ -33,6 +33,7 @@ from openjarvis.security.taint import (
     TaintSet,
     auto_detect_taint,
     check_taint,
+    others_pii_asks,
     sink_policy_asks,
     stamp_external,
 )
@@ -546,12 +547,16 @@ class ToolExecutor:
                 approved = put = False
                 # A run for someone else (a room bot, a trusted caller) carrying the
                 # owner's secret or PII is refused outright (D.160); their own chat
-                # alone goes to the owner's card (D.171 amended, 2026-11-30).
+                # alone goes to the owner's card (D.171 amended, 2026-11-30), and PII
+                # too where ``others_personal_data_asks`` is on (2026-12-09).
                 hit = effective.labels & SINK_POLICY.get(tool_call.name, set())
+                cardable = {TaintLabel.CHAT} | (
+                    {TaintLabel.PII} if others_pii_asks() else set()
+                )
                 if (
                     sink_policy_asks()
                     and self._confirm_callback is not None
-                    and (not talk_scope.asker() or hit <= {TaintLabel.CHAT})
+                    and (not talk_scope.asker() or hit <= cardable)
                 ):
                     labels = ", ".join(
                         sorted(label.value for label in effective.labels)
