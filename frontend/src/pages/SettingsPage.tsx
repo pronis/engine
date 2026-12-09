@@ -492,7 +492,8 @@ export function SettingsPage() {
       )).catch(() => {});
       return;
     }
-    if (!isTauri()) return;
+    // The phone app is not isTauri() (it runs a remote agent), so its check would never start.
+    if (!isTauri() && !isAndroidApp()) return;
     setUpdateCheckState('checking');
     try {
       if (isAndroidApp()) {

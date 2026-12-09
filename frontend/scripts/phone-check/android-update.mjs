@@ -1,8 +1,8 @@
 // The one-tap update on an emulator: the installed APK (version N) finds N+1 on a fake door,
 // downloads it, checks it and hands it to Android's installer; the check presses the installer's
 // own Update button and reads the version Android then has. With BAD=1 the manifest's checksum is
-// wrong and the app must refuse to install. The fake door is `python3 -m http.server <port>` in a
-// folder holding `updates/` as `guest-updates.py android N+1 http://127.0.0.1:<port> <apk> <out>
+// wrong and the app must refuse to install. The fake door is `fakeupdates.py <port> <dir>`, <dir>
+// holding `updates/` as `guest-updates.py android N+1 http://127.0.0.1:<port> <apk> <out>
 // owner` wrote it; the APK must be built with that door (OPENJARVIS_GUEST_DOOR) and
 // `adb reverse tcp:<port> tcp:<port>` run first. Unsandboxed.
 // Usage: node android-update.mjs <devtools port> <package>
@@ -18,7 +18,11 @@ await new Promise((r) => ws.addEventListener('open', r));
 let id = 0; const pending = new Map();
 const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
 ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); if (m.id) pending.get(m.id)?.(m); });
-const ev = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
+// Rejects after 5 s: once Android replaces the app, its page never answers.
+const ev = async (expression) => (await Promise.race([
+  send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }),
+  sleep(5000).then(() => { throw new Error('page gone'); }),
+])).result?.result?.value;
 // Taps a button on Android's own screens (settings, installer), found by its text.
 const tapText = (re) => {
   adb('shell', 'uiautomator', 'dump', '/sdcard/ui.xml');
@@ -32,6 +36,12 @@ const tapText = (re) => {
 const button = (re) => `[...document.querySelectorAll('button')].find((b) => ${re}.test(b.textContent))`;
 
 console.log('installed version', version());
+// The APK's CSP allows https: only and the fake door is plain http: lift it for the check, as
+// android-talk.mjs does, and reload so the page runs under it.
+await send('Page.enable');
+await send('Page.setBypassCSP', { enabled: true });
+await send('Page.reload');
+await sleep(5000);
 // The check is Settings' "Check now"; its button then offers the update.
 await ev(`history.pushState({}, '', '/settings'); dispatchEvent(new PopStateEvent('popstate'))`);
 await sleep(3000);
@@ -64,3 +74,4 @@ try { states.push(...JSON.parse(await ev(`JSON.stringify(window.__upd || [])`)))
 console.log('progress the page heard', JSON.stringify(states));
 console.log('version before', before, 'after', version());
 ws.close();
+process.exit(0);
