@@ -288,6 +288,9 @@ class KeepAliveService : Service() {
       .setPublicVersion(hidden)
       .setPriority(NotificationCompat.PRIORITY_HIGH)
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      // A group of its own: Android bundles an app's ungrouped notifications once there are four
+      // (connected, an answer, two cards) and a bundled card shows no Approve or Deny.
+      .setGroup("approval-$id")
       .addAction(NotificationCompat.Action.Builder(0, "Approve", decide(id, "approve"))
         .setAuthenticationRequired(true).build())
       .addAction(NotificationCompat.Action.Builder(0, "Deny", decide(id, "deny")).build())
