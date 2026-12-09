@@ -239,7 +239,7 @@ def test_chat_leaves_read_only_tools_open(name: str) -> None:
 def people(tmp_path):
     path = tmp_path / "people.txt"
     path.write_text(
-        "# generated\nAda Lovelace\nAnn\nBrebre\nJosé García\n", encoding="utf-8"
+        "# generated\nAda Lovelace\nAnn\nBobo\nJosé García\n", encoding="utf-8"
     )
     configure_detector(SecurityConfig(sink_policy_asks=True, people_file=str(path)))
     return path
@@ -251,7 +251,7 @@ def people(tmp_path):
         ("Ada Lovelace birthday", True),
         ("ada lovelace", True),
         ("where does Ann work", True),
-        ("brebre's school", True),
+        ("bobo's school", True),
         ("annual report", False),
         ("weather in Brussels", False),
         ("Jos\u00e9 Garc\u00eda", True),
@@ -290,7 +290,7 @@ def test_a_friends_query_naming_someone_is_refused(people) -> None:
     token = talk_scope.ASKER.set("Ada (matrix)")
     try:
         result = executor.execute(
-            ToolCall(id="1", name="research", arguments='{"question": "who is Brebre"}')
+            ToolCall(id="1", name="research", arguments='{"question": "who is Bobo"}')
         )
     finally:
         talk_scope.ASKER.reset(token)
