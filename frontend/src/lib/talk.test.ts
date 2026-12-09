@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT, approvalFrame, chatFrame, deleteFrame, initialTalk, partsOf, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
+import { MAX_CHAT, approvalFrame, chatFrame, deleteFrame, editFrame, lastAsked, initialTalk, partsOf, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
 
 const T = 'session-abc';
 let seq = 0;
@@ -192,6 +192,25 @@ describe('chatFrame', () => {
     expect(sent).toHaveLength(MAX_CHAT + 1);
     expect(sent[0]).toEqual({ role: 'user', content: 'line 60' });
     expect(sent.at(-1)).toEqual({ role: 'user', content: 'next' });
+  });
+});
+
+describe('editFrame', () => {
+  const thread = [
+    { id: 'u1', role: 'user', content: 'first' }, { id: 'a1', role: 'assistant', content: 'one' },
+    { id: 'u2', role: 'user', content: 'second' }, { id: 'a2', role: 'assistant', content: 'two' },
+    { id: 'n1', role: 'note', content: 'a note' },
+  ];
+
+  it('asks the edited last question again, in place of the old one and its answer', () => {
+    expect(editFrame(thread, 'second, edited')).toEqual({ type: 'chat.regenerate', messages: [
+      { role: 'user', content: 'first' }, { role: 'assistant', content: 'one' }, { role: 'user', content: 'second, edited' },
+    ] });
+  });
+
+  it('names only the last question as editable', () => {
+    expect(lastAsked(thread)).toBe(2);
+    expect(lastAsked([{ id: 'a', role: 'assistant', content: 'hi' }])).toBe(-1);
   });
 });
 
