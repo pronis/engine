@@ -167,6 +167,11 @@ const EN: GuideText = {
         ],
       },
       {
+        id: 'update',
+        title: 'Updating the app',
+        paragraphs: ['When a new version is ready, a banner says so, and Settings → Updates offers it. On a laptop the app installs it itself. On an Android phone one tap downloads it and checks that it is exactly the file the host published, then Android asks you to confirm the install. The first time, Android asks whether this app may install updates: allow it, come back, and tap Update again. A download that does not match is refused and nothing is installed.'],
+      },
+      {
         id: 'help',
         title: 'If something goes wrong',
         paragraphs: ['Open the Technical tab and read “Cannot reach the AI”. If that does not solve it, write down what you saw and the time, and send it to the host.'],
@@ -378,6 +383,11 @@ const FR: GuideText = {
         paragraphs: [
           'Slack, Notion, Outlook, Dropbox, WhatsApp, Granola et les applications Apple figurent sur la même page, mais elles ont été faites pour des personnes qui gèrent leur propre installation : elles demandent des clés ou des comptes de développeur que vous n’avez pas, ou ne marchent que sur un Mac. Laissez-les de côté. Si vous en avez besoin d’une, demandez à l’hôte.',
         ],
+      },
+      {
+        id: 'update',
+        title: 'Mettre l’application à jour',
+        paragraphs: ['Quand une nouvelle version est prête, un bandeau l’annonce et les réglages la proposent. Sur un ordinateur portable, l’application l’installe elle-même. Sur un téléphone Android, un toucher la télécharge et vérifie que c’est exactement le fichier publié par l’hôte, puis Android vous demande de confirmer l’installation. La première fois, Android demande si cette application peut installer des mises à jour : autorisez-la, revenez et touchez à nouveau le bouton de mise à jour. Un téléchargement qui ne correspond pas est refusé et rien n’est installé.'],
       },
       {
         id: 'help',
