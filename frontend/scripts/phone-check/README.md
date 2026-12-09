@@ -36,7 +36,7 @@ These drive the real apps, not a page in Chrome: Chrome and the Android WebView 
 `android-document.mjs` runs the `document` check in the APK installed on an emulator, with the real `HaiFiles` bridge. The door URL is baked into the APK, so the script intercepts every request to it through DevTools (`Fetch`) and answers from the fake door; no real door or login is touched. Unsandboxed:
 
 ```sh
-adb install -r OpenJarvis.apk && adb shell monkey -p com.openjarvis.staff -c android.intent.category.LAUNCHER 1
+adb install -r OpenJarvis.apk && adb shell am start -n com.openjarvis.staff/.MainActivity   # never monkey: it turns the phone's auto-rotate on
 adb forward tcp:9338 localabstract:$(adb shell cat /proc/net/unix | grep -o 'webview_devtools_remote_[0-9]*' | head -1)
 python3 scripts/phone-check/fakedoor.py 18799 /tmp/out/chat.log &
 node scripts/phone-check/android-document.mjs 9338 <door origin baked into the APK> http://127.0.0.1:18799 /tmp/out
