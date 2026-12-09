@@ -14,7 +14,8 @@
 
   guest-updates.py android VERSION DOOR APK OUT [owner]
       Copies the phone app's APK into OUT as HAI-OS_VERSION.apk and writes OUT/android.json
-      ({version, url}), which the phone app reads; with `owner` (the VITE_OWNER_TALK build) it is
+      ({version, url, size, sha256}), which the phone app reads: it downloads the APK
+      itself and installs it only when the size and the SHA-256 match; with `owner` (the VITE_OWNER_TALK build) it is
       HAI-OS-owner_VERSION.apk and OUT/android-owner.json, so a friend's release never replaces it (Tauri's updater has no Android support, so
       the APK is not signed with the updater key; Android checks its own signature on install).
 
@@ -80,7 +81,10 @@ def android(version: str, door: str, apk: str, out: str, channel: str = "") -> d
     suffix = f"-{channel}" if channel else ""
     name = f"HAI-OS{suffix}_{version}.apk"
     shutil.copyfile(apk, os.path.join(out, name))
-    entry = {"version": version, "url": f"{door}/updates/{name}"}
+    with open(os.path.join(out, name), "rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    entry = {"version": version, "url": f"{door}/updates/{name}",
+             "size": os.path.getsize(os.path.join(out, name)), "sha256": digest}
     with tempfile.NamedTemporaryFile("w", dir=out, delete=False, suffix=".tmp") as tmp:
         json.dump(entry, tmp, indent=2)
     # the APK is in place before it is named
@@ -170,14 +174,17 @@ def _selfcheck() -> None:
         with open(apk, "wb") as f:
             f.write(b"PK-apk")
         entry = android("1.0.9", "https://door:1", apk, out)
-        assert entry == {"version": "1.0.9", "url": "https://door:1/updates/HAI-OS_1.0.9.apk"}, entry
+        sha = hashlib.sha256(b"PK-apk").hexdigest()
+        assert entry == {"version": "1.0.9", "url": "https://door:1/updates/HAI-OS_1.0.9.apk",
+                         "size": 6, "sha256": sha}, entry
         with open(os.path.join(out, "android.json")) as f:
             assert json.load(f) == entry
         with open(os.path.join(out, "HAI-OS_1.0.9.apk"), "rb") as f:
             assert f.read() == b"PK-apk"
         assert os.path.exists(os.path.join(out, "latest.json")), "android must leave latest.json alone"
         owner = android("1.0.10", "https://door:1", apk, out, "owner")
-        assert owner == {"version": "1.0.10", "url": "https://door:1/updates/HAI-OS-owner_1.0.10.apk"}
+        assert owner == {"version": "1.0.10", "url": "https://door:1/updates/HAI-OS-owner_1.0.10.apk",
+                         "size": 6, "sha256": sha}, owner
         with open(os.path.join(out, "android.json")) as f:
             assert json.load(f) == entry, "the owner build must leave the friends' manifest alone"
         with open(os.path.join(out, "android-owner.json")) as f:
