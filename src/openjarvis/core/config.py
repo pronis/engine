@@ -1619,6 +1619,13 @@ class SecurityConfig:
     sensitive_terms_file: str = field(
         default_factory=lambda: str(get_config_dir() / "sensitive.txt")
     )
+    # The people the owner chats with, one display name per line, written by
+    # hai-texting from his chats. Matched as whole words against what a sink tool
+    # sends (a search query), never against pages or questions: a query naming
+    # one counts as PII. A missing file means no list.
+    people_file: str = field(
+        default_factory=lambda: str(get_config_dir() / "people.txt")
+    )
     # On = upstream: the built-in SSN/email/card/phone and generic-secret
     # regexes run as well. They are a floor for an install that has written no
     # list, and the reason a fetched page carrying any email address costs the
@@ -1633,6 +1640,11 @@ class SecurityConfig:
     # right trade only where an owner is actually reachable and the detections
     # are precise enough that most hits are worth a question.
     sink_policy_asks: bool = False
+    # A run for someone else (a trusted @jarvis caller, a room bot) whose query
+    # would carry personal data: off, it is refused and the model told why (D.160);
+    # on, it goes to the owner's approval card like his own turn. Secrets stay
+    # refused either way. Needs ``sink_policy_asks``.
+    others_personal_data_asks: bool = False
     # Off = upstream: the server exposes no policy endpoint. On, an external
     # agent (a coding agent's pre-tool hook) may POST /v1/policy/decide to have
     # one proposed tool call classified by the same rules `shell_exec` uses and
