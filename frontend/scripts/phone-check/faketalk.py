@@ -1,7 +1,7 @@
 """A stand-in for the door's /talk socket and its health and model routes, for talk.mjs.
 Sends hai-surface's frames: a snapshot with two messages and a pending approval, a talk list, a
 streamed reply (text, a tool call, more text) to a chat frame, a talk opened during it coming
-back as a view to read and the live thread resent right after (a resync), a talk deleted, the approval resolved once the page answers it, and a new
+back as a view to read and the live thread resent right after (a resync), a talk deleted, the last question edited (`chat.regenerate`: dropped with its answer, then asked again), the approval resolved once the page answers it, and a new
 approval to every open socket on a GET of /push-approval (the notification check). Every frame the page sends is appended to the log.
 Usage: faketalk.py <port> <log> [seconds before the tool call]   (EvolveJarvis/.venv has websockets)"""
 import asyncio, json, sys, time
@@ -93,6 +93,12 @@ async def talk(ws):
                 TALKS["talks"] = [t for t in TALKS["talks"] if t["id"] != frame.get("id")]
                 await ws.send(custom("talk.list", TALKS))
         elif frame.get("type") == "chat":
+            TURN.append(asyncio.ensure_future(reply(ws, frame)))
+        elif frame.get("type") == "chat.regenerate":
+            # hai-surface's on_chat_regenerate: back to before the last question, then ask again.
+            asked = [i for i, m in enumerate(LIVE) if m["role"] == "user"]
+            del LIVE[asked[-1]:]
+            await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))
             TURN.append(asyncio.ensure_future(reply(ws, frame)))
 
 async def reply(ws, frame):

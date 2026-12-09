@@ -4,7 +4,7 @@ import { ArmedDelete } from '../components/ArmedDelete';
 import { MessageBubble } from '../components/Chat/MessageBubble';
 import type { ChatMessage, ToolCallInfo } from '../types';
 import {
-  TALK_MARK, chatFrame, deleteFrame, partsOf,
+  TALK_MARK, chatFrame, deleteFrame, editFrame, lastAsked, partsOf,
   type LinkStatus, type TalkApproval, type TalkMessage, type TalkPart,
 } from '../lib/talk';
 import { answerApproval, sendTalk, startTalk, useTalkLive } from '../lib/talkLive';
@@ -87,6 +87,9 @@ export default function TalkPage() {
   };
   const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.current))?.title ?? 'New talk';
   const live = status.status === 'live';
+  // Only the last question, between answers, in the live talk: hai-surface's chat.regenerate.
+  const canEdit = live && !talk.view && !talk.replying;
+  const asked = lastAsked(shown);
   const submit = () => {
     if (talk.replying) { ask({ type: 'chat.stop' }); return; }
     const text = draft.trim();
@@ -147,7 +150,8 @@ export default function TalkPage() {
           const parts = partsOf(m);
           return parts.map((part, j) => (
             <MessageBubble key={`${m.id || i}:${j}`} message={toChatMessage(m, part, `${m.id || `m${i}`}:${j}`)}
-              isLive={!!m.open && !talk.view && j === parts.length - 1} />
+              isLive={!!m.open && !talk.view && j === parts.length - 1}
+              onEdit={canEdit && i === asked && j === 0 ? (text) => { if (text.trim()) ask(editFrame(talk.messages, text.trim())); } : undefined} />
           ));
         })}
       </div>

@@ -85,6 +85,19 @@ export function chatFrame(messages: readonly TalkMessage[], text: string): Frame
   return { type: 'chat', messages: [...prior, { role: 'user', content: text }] };
 }
 
+/** The last question's index: the only one the phone can edit, since hai-surface's
+ * `chat.regenerate` replaces the last question; editing an earlier one would drop every answer
+ * after it. -1 when nothing was asked. */
+export function lastAsked(messages: readonly TalkMessage[]): number {
+  for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === 'user') return i;
+  return -1;
+}
+
+/** The last question asked again as `text`: hai-surface drops it and its answer, then asks this. */
+export function editFrame(messages: readonly TalkMessage[], text: string): Frame {
+  return { ...chatFrame(messages.slice(0, Math.max(lastAsked(messages), 0)), text), type: 'chat.regenerate' };
+}
+
 const bare = (id: unknown) => String(id ?? '').replace(/^approval-/, '');
 
 const DETAIL_MAX = 400;
