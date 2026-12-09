@@ -33,6 +33,7 @@ from openjarvis.security.taint import (
     TaintSet,
     auto_detect_taint,
     check_taint,
+    names_someone,
     others_pii_asks,
     sink_policy_asks,
     stamp_external,
@@ -535,6 +536,12 @@ class ToolExecutor:
         with self._taint_lock:
             lane_taint = self._taint
         effective = lane_taint if taint is None else lane_taint.union(taint)
+        # A query naming someone from the owner's chats is personal data for this
+        # call only; the talk's taint is untouched (owner, 2026-12-09).
+        if tool_call.name in SINK_POLICY and names_someone(
+            json.dumps(params, ensure_ascii=False, default=str)
+        ):
+            effective = effective.union(TaintSet.from_labels(TaintLabel.PII))
         confirmed = False
         asked = False
         if effective:

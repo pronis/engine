@@ -7,6 +7,7 @@ refused with no card.
 
 from __future__ import annotations
 
+import json
 from typing import Any, List
 
 import pytest
@@ -130,8 +131,11 @@ def test_personal_data_stops_every_web_query_for_someone_else(name: str) -> None
 
 @pytest.mark.parametrize(
     ("labels", "carded"),
-    [((TaintLabel.PII,), True), ((TaintLabel.PII, TaintLabel.CHAT), True),
-     ((TaintLabel.PII, TaintLabel.SECRET), False)],
+    [
+        ((TaintLabel.PII,), True),
+        ((TaintLabel.PII, TaintLabel.CHAT), True),
+        ((TaintLabel.PII, TaintLabel.SECRET), False),
+    ],
 )
 def test_others_personal_data_asks_cards_pii_but_never_a_secret(labels, carded) -> None:
     # The owner, 2026-12-09: refused or carded is a setting; a secret stays refused.
@@ -229,3 +233,65 @@ def test_chat_leaves_read_only_tools_open(name: str) -> None:
     executor.reset_taint(CHAT)
     assert executor.execute(_call(name)).success is True
     assert asked == []
+
+
+@pytest.fixture
+def people(tmp_path):
+    path = tmp_path / "people.txt"
+    path.write_text(
+        "# generated\nAda Lovelace\nAnn\nBrebre\nJosé García\n", encoding="utf-8"
+    )
+    configure_detector(SecurityConfig(sink_policy_asks=True, people_file=str(path)))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("query", "named"),
+    [
+        ("Ada Lovelace birthday", True),
+        ("ada lovelace", True),
+        ("where does Ann work", True),
+        ("brebre's school", True),
+        ("annual report", False),
+        ("weather in Brussels", False),
+        ("Jos\u00e9 Garc\u00eda", True),
+    ],
+)
+def test_a_query_naming_someone_from_the_chats_is_asked(people, query, named) -> None:
+    # The owner, 2026-12-09: the people in his chats are known by display name, so a
+    # query naming one counts as personal data (a card for him), whole words only.
+    asked: List[str] = []
+    sink = _Tool("web_search")
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or True
+    )
+    result = executor.execute(
+        ToolCall(id="1", name="web_search", arguments=json.dumps({"query": query}))
+    )
+    assert len(asked) == (1 if named else 0)
+    assert result.success is True
+    if named:
+        assert "pii" in asked[0]
+
+
+def test_a_name_in_a_page_or_question_does_not_taint_the_talk(people) -> None:
+    # Only a call's own arguments are matched: a page naming "Ann" must not card every
+    # later search of the talk.
+    executor = ToolExecutor(
+        [_Tool("web_search")], interactive=True, confirm_callback=None
+    )
+    executor.begin_session(["What does Ada Lovelace do?"])
+    assert not executor.taint.labels
+
+
+def test_a_friends_query_naming_someone_is_refused(people) -> None:
+    sink = _Tool("research")
+    executor = ToolExecutor([sink], interactive=True, confirm_callback=lambda p: True)
+    token = talk_scope.ASKER.set("Ada (matrix)")
+    try:
+        result = executor.execute(
+            ToolCall(id="1", name="research", arguments='{"question": "who is Brebre"}')
+        )
+    finally:
+        talk_scope.ASKER.reset(token)
+    assert "Taint violation" in result.content and sink.calls == []

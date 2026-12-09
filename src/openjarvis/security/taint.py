@@ -138,6 +138,7 @@ _SECRET_PATTERNS = [
 # read once by ``configure_detector`` at config load. The defaults are the
 # upstream state: no configured list, generic patterns on.
 _sensitive_path: str = ""
+_people_path: str = ""
 _generic_patterns: bool = True
 # ``security.sink_policy_asks``. Upstream a SINK_POLICY hit is a hard refusal
 # with no approval offered, which is the right answer for a lane with nobody to
@@ -159,7 +160,9 @@ def configure_detector(security: Any) -> None:
     library callers that never load a config get.
     """
     global _sensitive_path, _generic_patterns, _sink_policy_asks, _others_pii_asks
+    global _people_path
     _sensitive_path = str(getattr(security, "sensitive_terms_file", "") or "")
+    _people_path = str(getattr(security, "people_file", "") or "")
     # Only a real ``True`` opens the ask, so a mock or a partial config cannot
     # turn a refusal into a prompt by accident.
     _sink_policy_asks = getattr(security, "sink_policy_asks", False) is True
@@ -202,6 +205,36 @@ def _compile_rules(path: str, stamp: float) -> Tuple[Tuple[Any, TaintLabel], ...
             pattern = re.compile(re.escape(entry), re.IGNORECASE)
         rules.append((pattern, label))
     return tuple(rules)
+
+
+@lru_cache(maxsize=2)
+def _compile_people(path: str, stamp: float) -> Optional[Any]:
+    """One whole-word, case-insensitive pattern over every name in the file."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            names = {
+                n.strip() for n in fh.read().splitlines()
+                if n.strip() and not n.lstrip().startswith("#")
+            }
+    except OSError:
+        return None
+    if not names:
+        return None
+    alternation = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    return re.compile(rf"(?<!\w)(?:{alternation})(?!\w)", re.IGNORECASE)
+
+
+def names_someone(text: str) -> bool:
+    """Whether *text* (a sink call's arguments) names a person from ``people_file``."""
+    if not _people_path:
+        return False
+    path = os.path.expanduser(_people_path)
+    try:
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return False
+    pattern = _compile_people(path, stamp)
+    return bool(pattern and pattern.search(text))
 
 
 def sensitive_rules() -> Tuple[Tuple[Any, TaintLabel], ...]:
@@ -395,6 +428,7 @@ __all__ = [
     "configure_detector",
     "sink_policy_asks",
     "others_pii_asks",
+    "names_someone",
     "declassify",
     "is_tracking",
     "propagate_taint",

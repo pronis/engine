@@ -1619,6 +1619,13 @@ class SecurityConfig:
     sensitive_terms_file: str = field(
         default_factory=lambda: str(get_config_dir() / "sensitive.txt")
     )
+    # The people the owner chats with, one display name per line, written by
+    # hai-texting from his chats. Matched as whole words against what a sink tool
+    # sends (a search query), never against pages or questions: a query naming
+    # one counts as PII. A missing file means no list.
+    people_file: str = field(
+        default_factory=lambda: str(get_config_dir() / "people.txt")
+    )
     # On = upstream: the built-in SSN/email/card/phone and generic-secret
     # regexes run as well. They are a floor for an install that has written no
     # list, and the reason a fetched page carrying any email address costs the
