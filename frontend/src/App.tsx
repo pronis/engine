@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState, useCallback, useRef } from 'react';
-import { Routes, Route, Navigate } from 'react-router';
+import { Routes, Route, Navigate, useNavigate } from 'react-router';
 import { Layout } from './components/Layout';
 import { ChatPage } from './pages/ChatPage';
 import { CockpitPage } from './pages/CockpitPage';
@@ -21,6 +21,7 @@ import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
+import { startPath } from './lib/start-route';
 
 // A constant branch on the build flag, so Vite drops the import (and the Talk code) from every other build.
 const TalkPage = import.meta.env.VITE_OWNER_TALK === '1' ? lazy(() => import('./pages/TalkPage')) : null;
@@ -30,6 +31,19 @@ export default function App() {
   // work from every page, not only while Talk is on screen.
   useEffect(() => {
     if (import.meta.env.VITE_OWNER_TALK === '1') void import('./lib/talkLive').then((m) => m.startTalk());
+  }, []);
+  const navigate = useNavigate();
+  useEffect(() => {
+    // Behind the build flag, so a friend's build carries none of it.
+    if (import.meta.env.VITE_OWNER_TALK !== '1') return;
+    const to = startPath(true, window.location.pathname);
+    if (to) navigate(to, { replace: true });
+    // An "Answer ready" notification tapped while the app runs (MainActivity.onNewIntent).
+    const open = (e: Event) => { if ((e as CustomEvent).detail === '/talk') navigate('/talk'); };
+    window.addEventListener('hai-open', open);
+    return () => window.removeEventListener('hai-open', open);
+    // Once, at start: run again on a later `/`, the sidebar's Chat would bounce back to Talk.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [setupDone, setSetupDone] = useState(!isTauri());
   const handleSetupReady = useCallback(() => {
