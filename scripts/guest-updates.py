@@ -13,10 +13,10 @@
       replaced, so OUT holds one version for every platform built for it.
 
   guest-updates.py android VERSION DOOR APK OUT [owner]
-      Copies the phone app's APK into OUT as HAI-OS_VERSION.apk and writes OUT/android.json
+      Copies the phone app's APK into OUT as Pronis_VERSION.apk and writes OUT/android.json
       ({version, url, size, sha256}), which the phone app reads: it downloads the APK
       itself and installs it only when the size and the SHA-256 match; with `owner` (the VITE_OWNER_TALK build) it is
-      HAI-OS-owner_VERSION.apk and OUT/android-owner.json, so a friend's release never replaces it (Tauri's updater has no Android support, so
+      Pronis-owner_VERSION.apk and OUT/android-owner.json, so a friend's release never replaces it (Tauri's updater has no Android support, so
       the APK is not signed with the updater key; Android checks its own signature on install).
 
   guest-updates.py verify PUB MANIFEST PLATFORM ARTIFACT
@@ -79,7 +79,7 @@ def android(version: str, door: str, apk: str, out: str, channel: str = "") -> d
         raise ValueError(f"unknown channel {channel!r}")
     os.makedirs(out, exist_ok=True)
     suffix = f"-{channel}" if channel else ""
-    name = f"HAI-OS{suffix}_{version}.apk"
+    name = f"Pronis{suffix}_{version}.apk"
     shutil.copyfile(apk, os.path.join(out, name))
     with open(os.path.join(out, name), "rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
@@ -175,15 +175,15 @@ def _selfcheck() -> None:
             f.write(b"PK-apk")
         entry = android("1.0.9", "https://door:1", apk, out)
         sha = hashlib.sha256(b"PK-apk").hexdigest()
-        assert entry == {"version": "1.0.9", "url": "https://door:1/updates/HAI-OS_1.0.9.apk",
+        assert entry == {"version": "1.0.9", "url": "https://door:1/updates/Pronis_1.0.9.apk",
                          "size": 6, "sha256": sha}, entry
         with open(os.path.join(out, "android.json")) as f:
             assert json.load(f) == entry
-        with open(os.path.join(out, "HAI-OS_1.0.9.apk"), "rb") as f:
+        with open(os.path.join(out, "Pronis_1.0.9.apk"), "rb") as f:
             assert f.read() == b"PK-apk"
         assert os.path.exists(os.path.join(out, "latest.json")), "android must leave latest.json alone"
         owner = android("1.0.10", "https://door:1", apk, out, "owner")
-        assert owner == {"version": "1.0.10", "url": "https://door:1/updates/HAI-OS-owner_1.0.10.apk",
+        assert owner == {"version": "1.0.10", "url": "https://door:1/updates/Pronis-owner_1.0.10.apk",
                          "size": 6, "sha256": sha}, owner
         with open(os.path.join(out, "android.json")) as f:
             assert json.load(f) == entry, "the owner build must leave the friends' manifest alone"

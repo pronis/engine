@@ -96,7 +96,20 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  // The page saves a picture into the phone's gallery (Pictures/HAI OS); a WebView ignores <a download>.
+  // How an update goes, as a `hai-update` event the page listens for (src/lib/androidUpdate.ts).
+  private fun tellPage(state: JSONObject) {
+    runOnUiThread { web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('hai-update', { detail: $state }))", null) }
+  }
+
+  // One tap downloads, checks and installs the door's newer APK (UpdateInstaller.kt).
+  inner class Update {
+    @JavascriptInterface
+    fun install(url: String, sha256: String, size: Double) {
+      runOnUiThread { UpdateInstaller(this@MainActivity) { tellPage(it) }.install(url, sha256, size.toLong()) }
+    }
+  }
+
+  // The page saves a picture into the phone's gallery (Pictures/Pronis); a WebView ignores <a download>.
   inner class Gallery {
     @JavascriptInterface
     fun save(dataUrl: String, name: String): Boolean {
@@ -110,7 +123,7 @@ class MainActivity : TauriActivity() {
       val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, file)
         put(MediaStore.Images.Media.MIME_TYPE, mime)
-        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/HAI OS")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Pronis")
         put(MediaStore.Images.Media.IS_PENDING, 1)
       }
       val resolver = contentResolver
@@ -126,7 +139,7 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  // The page saves a document the assistant made (Word, PDF, Markdown) into Download/HAI OS.
+  // The page saves a document the assistant made (Word, PDF, Markdown) into Download/Pronis.
   inner class Files {
     @JavascriptInterface
     fun save(dataUrl: String, name: String, mime: String): Boolean {
@@ -141,7 +154,7 @@ class MainActivity : TauriActivity() {
       val values = ContentValues().apply {
         put(MediaStore.Downloads.DISPLAY_NAME, file)
         put(MediaStore.Downloads.MIME_TYPE, mime)
-        put(MediaStore.Downloads.RELATIVE_PATH, "Download/HAI OS")
+        put(MediaStore.Downloads.RELATIVE_PATH, "Download/Pronis")
         put(MediaStore.Downloads.IS_PENDING, 1)
       }
       val resolver = contentResolver

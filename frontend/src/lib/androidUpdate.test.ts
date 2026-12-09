@@ -47,7 +47,7 @@ describe('isAndroidApp', () => {
 });
 
 describe('checkAndroidUpdate', () => {
-  const apk = `${DOOR}/updates/HAI-OS_1.0.9.apk`;
+  const apk = `${DOOR}/updates/Pronis_1.0.9.apk`;
   it('offers a newer APK, and the banner names it', () => {
     return checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9', url: apk })).then((found) => {
       expect(found).toEqual({ version: '1.0.9', url: apk });
@@ -84,7 +84,7 @@ describe('checkAndroidUpdate', () => {
 // The manifest's size and SHA-256 (guest-updates.py android) are what the shell checks the
 // download against before Android's installer sees it (UpdateInstaller.kt, ApkTest.kt).
 describe('one-tap Android update', () => {
-  const apk = `${DOOR}/updates/HAI-OS_1.0.9.apk`;
+  const apk = `${DOOR}/updates/Pronis_1.0.9.apk`;
   const sha256 = 'ab'.repeat(32);
 
   it('keeps the size and checksum of a manifest that has them, and drops malformed ones', async () => {

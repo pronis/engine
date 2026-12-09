@@ -138,7 +138,7 @@ describe('cockpit Approvals tab', () => {
 describe('ribbon approvals count', () => {
   it('ok: a count that opens the dock', () => {
     statuses.clear();
-    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    setSource('api', { state: 'ok', label: 'Pronis engine' });
     setSource('approvals', { state: 'ok', label: 'Approvals', data: [approval, { ...approval, id: 'act-2' }] });
     const html = render(<StatusRibbon />);
     expect(html).toContain('data-approvals-count');
@@ -148,7 +148,7 @@ describe('ribbon approvals count', () => {
 
   it('narrow screens: the menu button leads the ribbon and the dock toggle ends it', () => {
     statuses.clear();
-    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    setSource('api', { state: 'ok', label: 'Pronis engine' });
     const html = render(<StatusRibbon />);
     expect(html.indexOf('data-ribbon-menu')).toBeGreaterThan(-1);
     expect(html.indexOf('data-ribbon-menu')).toBeLessThan(html.indexOf('Idle'));
@@ -157,7 +157,7 @@ describe('ribbon approvals count', () => {
 
   it('wide screens show one avatar: the ribbon hides its own while the open dock shows the large one', () => {
     statuses.clear();
-    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    setSource('api', { state: 'ok', label: 'Pronis engine' });
     storeState.systemPanelOpen = true;
     expect(render(<StatusRibbon />)).toMatch(/data-ribbon-avatar="true" class="[^"]*md:hidden/);
     storeState.systemPanelOpen = false;
@@ -166,7 +166,7 @@ describe('ribbon approvals count', () => {
 
   it('offline: the chip replaces the count', () => {
     statuses.clear();
-    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    setSource('api', { state: 'ok', label: 'Pronis engine' });
     setSource('approvals', { state: 'offline', label: 'Approvals', detail: 'Failed: 503' });
     const html = render(<StatusRibbon />);
     expect(html).not.toContain('data-approvals-count');
@@ -180,7 +180,7 @@ const note = (id: string, read = false): Notification => ({ id, level: 'error', 
 describe('notifications', () => {
   it('ribbon: the unread badge count matches the store and is absent at zero', () => {
     statuses.clear();
-    setSource('api', { state: 'ok', label: 'OpenJarvis backend' });
+    setSource('api', { state: 'ok', label: 'Pronis engine' });
     storeState.unreadCount = 0;
     expect(render(<StatusRibbon />)).not.toContain('data-notifications-unread');
     storeState.unreadCount = 3;
