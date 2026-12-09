@@ -135,6 +135,15 @@ describe('reduce', () => {
     expect(run([custom('talk.list', { error: 'a reply is still coming' })]).error).toBe('a reply is still coming');
   });
 
+  // Every socket gets every thread's run frames: a background agent's failed tick (threadId = the
+  // agent) was drawn as the talk's error line, live and again in the feed a reconnect replays.
+  it('shows a failed run of the live talk only, never another thread\'s', () => {
+    const live = [f('MESSAGES_SNAPSHOT', { messages: [] })];
+    expect(run([...live, f('RUN_ERROR', { message: 'boom' })]).error).toBe('boom');
+    expect(run([...live, f('RUN_ERROR', { threadId: 'dreamer', message: 'tick failed' })]).error).toBeUndefined();
+    expect(run([...live, f('RUN_ERROR', { threadId: 'dreamer', message: 'tick failed', replay: true })]).error).toBeUndefined();
+  });
+
   it('counts approvals waiting from the snapshot, the activity rows and the custom events', () => {
     const s = run([f('STATE_SNAPSHOT', { snapshot: { activity: { 'approval-a1': { activityType: 'approval', status: 'pending' }, r: { activityType: 'run' } } } })]);
     expect(s.approvalsWaiting).toBe(1);
