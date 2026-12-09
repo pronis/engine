@@ -58,6 +58,8 @@ export interface TalkState {
   pending: TalkApproval[];
   /** highest seq handled per thread: a reconnect resends the feed with `replay`, and what was drawn is dropped */
   drawn: Record<string, number>;
+  /** the live talk's thread id, from its MESSAGES_SNAPSHOT: other threads are background agents */
+  thread?: string;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -240,7 +242,7 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
       // A note is for the owner's eyes in the cockpit; the phone keeps to the conversation.
       // A talk being read stays: a reconnect or a resync mid-answer resends the live thread, and the
       // switch that ends the reading is told by its own talk.list (current === view.id), as talk.js does.
-      return { ...s, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
+      return { ...s, thread: ev.threadId ?? s.thread, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
     case 'TEXT_MESSAGE_START':
       if (s.messages.some((m) => m.id === ev.messageId)) return s;
       return { ...s, messages: [...s.messages, { id: ev.messageId, role: ev.role ?? 'assistant', content: '', open: true }] };
@@ -260,6 +262,8 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
     case 'TOOL_CALL_RESULT':
       return ev.replay ? s : patchTool(s, ev.toolCallId, (t) => ({ ...t, result: ev.content ?? '' }));
     case 'RUN_ERROR':
+      // Every thread's run frames reach this socket; only the talk's own failed turn is its error.
+      if (s.thread && ev.threadId !== s.thread) return s;
       return { ...s, error: String(ev.message ?? 'The run failed') };
     case 'ACTIVITY_SNAPSHOT':
       return ev.activityType === 'approval'
@@ -289,6 +293,8 @@ const RETRY_MAX = 10000;
 // which the cockpit always answers; still quiet at SILENT_MS: give the socket up and reconnect.
 const PROBE_MS = 60_000;
 const SILENT_MS = 120_000;
+// Back on screen, the link gets this long to answer a talk.list before a fresh one replaces it.
+const RESUME_MS = 4_000;
 
 /** The socket with a backoff reconnect. 1008 (the door refused this phone) and 1011 (the door
  * could not reach the cockpit) stop it: retrying changes nothing, and the reason is worth reading. */
@@ -301,6 +307,10 @@ export function connectTalk(
   let backoff = 500;
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // Replaces the current socket at once, with no error: the silence was the frozen page's own.
+  let renew = () => {};
+  // Asks the current socket whether it still answers, and renews it if not.
+  let check = () => {};
 
   const connect = () => {
     onStatus('connecting', '');
@@ -308,6 +318,25 @@ export function connectTalk(
     socket = ws;
     let spoke = false;
     let heard = Date.now();
+    let ticked = Date.now();
+    renew = () => {
+      clearInterval(watch);
+      clearTimeout(timer);
+      ws.onclose = null;
+      ws.onmessage = null;
+      ws.onerror = null;
+      ws.close();
+      backoff = 500;
+      connect();
+    };
+    check = () => {
+      if (ws.readyState !== WebSocket.OPEN) return renew();
+      const asked = Date.now();
+      ws.send(JSON.stringify({ type: 'talk.list' }));
+      setTimeout(() => {
+        if (socket === ws && heard < asked) renew();
+      }, RESUME_MS);
+    };
     const lost = (reason: string) => {
       clearInterval(watch);
       onStatus('offline', reason);
@@ -316,7 +345,11 @@ export function connectTalk(
     };
     // Checked every half probe: hidden pages run timers late, so the times are read, not counted.
     const watch = setInterval(() => {
+      // A tick this late means the page was frozen (Android, a hidden tab): the quiet is ours.
+      const late = Date.now() - ticked > PROBE_MS;
+      ticked = Date.now();
       if (ws.readyState !== WebSocket.OPEN) return;
+      if (late) return check();
       const quiet = Date.now() - heard;
       if (quiet >= SILENT_MS) {
         ws.onclose = null;
@@ -355,6 +388,12 @@ export function connectTalk(
     ws.onerror = () => ws.close();
   };
   connect();
+  // Back on screen after Android froze the page: a link that died meanwhile (often with no close)
+  // is replaced now, not after the silence limit, and the reconnect's replay brings the answer.
+  const onShow = () => {
+    if (!document.hidden && !stopped) check();
+  };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onShow);
 
   return {
     send: (frame) => {
@@ -365,6 +404,7 @@ export function connectTalk(
     close: () => {
       stopped = true;
       clearTimeout(timer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onShow);
       socket?.close();
     },
   };
