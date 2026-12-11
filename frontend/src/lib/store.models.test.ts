@@ -33,16 +33,16 @@ afterEach(() => {
 });
 
 describe('setModels', () => {
-  // HAI OS opens this page on the cockpit's model (`?model=`, url-token.ts), which the engine's
+  // Pronis opens this page on the cockpit's model (`?model=`, url-token.ts), which the engine's
   // own list leaves out when it is another box's: dropping it left the page on no model at all.
   it('keeps the handed model selectable and selected when the list leaves it out', async () => {
-    localStorage.setItem('openjarvis-settings', JSON.stringify({ defaultModel: 'shared/hai/local', handedModel: 'shared/hai/local' }));
+    localStorage.setItem('openjarvis-settings', JSON.stringify({ defaultModel: 'shared/box/local', handedModel: 'shared/box/local' }));
     const { useAppStore } = await import('./store');
 
     useAppStore.getState().setModels([]);
 
-    expect(useAppStore.getState().models.map((m) => m.id)).toEqual(['shared/hai/local']);
-    expect(useAppStore.getState().selectedModel).toBe('shared/hai/local');
+    expect(useAppStore.getState().models.map((m) => m.id)).toEqual(['shared/box/local']);
+    expect(useAppStore.getState().selectedModel).toBe('shared/box/local');
   });
 
   it('never adds a saved default model that was not handed in', async () => {

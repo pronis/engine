@@ -128,7 +128,7 @@ interface Settings {
   apiKey: string;
   fontSize: 'small' | 'default' | 'large';
   defaultModel: string;
-  // The model HAI OS opened this page on (`?model=`, url-token.ts): kept in the list even when
+  // The model Pronis opened this page on (`?model=`, url-token.ts): kept in the list even when
   // the engine's own list leaves it out, as it does another box's model.
   handedModel?: string;
   defaultAgent: string;
@@ -647,7 +647,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const handed = state.settings.handedModel;
         const models =
           handed && !listed.some((m) => m.id === handed)
-            ? [...listed, { id: handed, object: 'model', created: 0, owned_by: 'hai-os' }]
+            ? [...listed, { id: handed, object: 'model', created: 0, owned_by: 'pronis' }]
             : listed;
         // Ollama returns embed-only models (e.g. nomic-embed-text) in the
         // same list as chat models. Auto-picking models[0] selected the

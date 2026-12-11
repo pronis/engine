@@ -18,7 +18,7 @@
 # No token is needed: the engine source rides in the installer as engine/ beside the exe
 # (git archive of the branch plus a .engine-bundle stamp holding its commit), and the app
 # copies it on first start instead of cloning, so staff need no git and no repo access.
-# Gmail sign-in: if ~/.config/hai/google-client.json (or $OPENJARVIS_GOOGLE_CLIENT_FILE)
+# Gmail sign-in: if ~/.config/pronis/google-client.json (or $OPENJARVIS_GOOGLE_CLIENT_FILE)
 # exists, build.rs embeds its client id and secret; without it Gmail stays unconfigured.
 #
 # Needs cargo-xwin, clang, lld, llvm, makensis and the rustup target (see build-wheel.sh).

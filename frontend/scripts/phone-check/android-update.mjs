@@ -49,7 +49,7 @@ await ev(`${button('/Check now/')}?.click()`);
 for (let i = 0; i < 20 && !(await ev(`!!${button('/Update to version/')}`)); i++) await sleep(500);
 console.log('offered', await ev(`${button('/Update to version/')}?.textContent ?? null`));
 const states = [];
-await ev(`addEventListener('hai-update', (e) => (window.__upd ||= []).push(e.detail.state + (e.detail.detail ? ': ' + e.detail.detail : '')))`);
+await ev(`addEventListener('pronis-update', (e) => (window.__upd ||= []).push(e.detail.state + (e.detail.detail ? ': ' + e.detail.detail : '')))`);
 // Android asks once whether this app may install apps; the app opens that settings screen and says
 // so (Android 15 shows it as Settings' SpaActivity, so any Settings screen in focus counts). The check reads what it said, grants it as the person would, comes back and taps again.
 await ev(`${button('/Update to version/')}.click()`);

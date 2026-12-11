@@ -17,12 +17,12 @@
 #
 # Without OPENJARVIS_GUEST_DOOR this is the plain (owner) build: no guest door compiled in
 # (the app keeps its stock model and tool defaults and attaches to a healthy `jarvis serve` on
-# 127.0.0.1:8000, as on a HAI OS box), the updater off with no endpoint at all (the stock one
+# 127.0.0.1:8000, as on a Pronis box), the updater off with no endpoint at all (the stock one
 # would replace this build with the upstream app), and neither the Gmail client nor an engine
 # read token embedded, since the AppImage is meant to be published. Engine, wheel and uv are
 # bundled as in the guest build, so it also runs on a box without a gateway. A set
 # OPENJARVIS_UPDATE_KEY is ignored there.
-# Gmail sign-in (guest build): see the Windows script (~/.config/hai/google-client.json is embedded by build.rs).
+# Gmail sign-in (guest build): see the Windows script (~/.config/pronis/google-client.json is embedded by build.rs).
 set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
 if [ -n "${OPENJARVIS_GUEST_DOOR:-}" ]; then

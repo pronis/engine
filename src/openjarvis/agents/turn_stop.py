@@ -1,6 +1,6 @@
 """Stopping a chat turn from outside it.
 
-The caller names its turn in the ``x-hai-turn`` header. The agent runs in a worker
+The caller names its turn in the ``x-pronis-turn`` header. The agent runs in a worker
 thread, so a hang-up does not reach it: it reads `stopped` between steps instead, and
 a tool that leaves work running registers how to cut it with `on_stop`.
 """
@@ -15,7 +15,7 @@ from typing import Callable
 
 logger = logging.getLogger(__name__)
 
-HEADER = "x-hai-turn"
+HEADER = "x-pronis-turn"
 #: A finished turn is only forgotten once newer ones push it out: its end is not seen
 #: on a request the caller hung up on.
 KEPT_TURNS = 16

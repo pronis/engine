@@ -254,7 +254,7 @@ class TestIncludeAllRoutesBusWiring:
 
 
 def test_websocket_forwards_sense_triage_decisions(app, event_bus):
-    """hai-senses publishes its triage decision under its own StrEnum, not
+    """senses publishes its triage decision under its own StrEnum, not
     EventType; the cockpit's Senses panel reads only this socket."""
     from enum import StrEnum
 

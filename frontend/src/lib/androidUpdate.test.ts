@@ -7,7 +7,7 @@ import { checkAndroidUpdate, doorOf, installAndroidUpdate, isAndroidApp, isNewer
 const openUrl = vi.fn(async () => {});
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl }));
 
-const DOOR = 'https://hai.example.ts.net:18710';
+const DOOR = 'https://pronis.example.ts.net:18710';
 const answer = (body: unknown, ok = true) => (async () => ({ ok, json: async () => body })) as unknown as typeof fetch;
 
 afterEach(() => {

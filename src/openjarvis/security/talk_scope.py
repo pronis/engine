@@ -1,6 +1,6 @@
 """The cockpit talk a chat request belongs to, and what the owner granted it.
 
-The cockpit names its talk in the ``x-hai-talk`` header; the chat route takes it only
+The cockpit names its talk in the ``x-pronis-talk`` header; the chat route takes it only
 from a principal that writes memory (the cockpit's own) and sets it here for the
 request, so the agent's thread, its tools and the approval gate read it. A talk is
 what keys the conversation's taint (``server/chat_taint.py``) and the owner's
@@ -15,42 +15,46 @@ import contextvars
 import threading
 from collections import OrderedDict
 
-HEADER = "x-hai-talk"
+HEADER = "x-pronis-talk"
 #: The cockpit's saved mark that this talk read the owner's notes before, so a talk
 #: whose taint this process no longer holds (a restart) still starts secret.
-SECRET_HEADER = "x-hai-talk-secret"
+SECRET_HEADER = "x-pronis-talk-secret"
+#: The same two limits as an older cockpit process spells them. They only ever narrow a
+#: turn, so missing one would lift a limit; the names that grant something have no twin.
+OLD_SECRET_HEADER = "x-hai-talk-secret"
+OLD_TOOLS_OFF_HEADER = "x-hai-tools-off"
 #: Tools one approval covers for the rest of the talk. Anything else asks every time.
 GRANTABLE: frozenset[str] = frozenset({"vault_read"})
 _MAX_TALKS = 256
 _ID_CHARS = 64
 
-TALK: contextvars.ContextVar[str] = contextvars.ContextVar("hai_talk", default="")
+TALK: contextvars.ContextVar[str] = contextvars.ContextVar("pronis_talk", default="")
 SECRET: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    "hai_talk_secret", default=False
+    "pronis_talk_secret", default=False
 )
 
 #: Tools the owner switched off for this turn in Talk's tools menu, comma-separated.
 #: Any caller may send it: it only ever narrows what the agent is offered.
-TOOLS_OFF_HEADER = "x-hai-tools-off"
+TOOLS_OFF_HEADER = "x-pronis-tools-off"
 _MAX_OFF = 256
 TOOLS_OFF: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(
-    "hai_tools_off", default=frozenset()
+    "pronis_tools_off", default=frozenset()
 )
 
 #: Who a private managed agent answers (someone other than the owner, such as a
 #: trusted ``@jarvis`` caller), or "" for the owner. While set, a tool whose output is
 #: secret asks the owner first, and every call the gate is asked about is answered by
 #: the owner alone, never by the bar or a remembered rule.
-ASKER: contextvars.ContextVar[str] = contextvars.ContextVar("hai_asker", default="")
+ASKER: contextvars.ContextVar[str] = contextvars.ContextVar("pronis_asker", default="")
 #: The vaults a managed agent is pinned to (its config's ``vaults``), or () for none.
 #: The vault tools refuse any other; it grants nothing by itself (see ``skips_card``
-#: in hai-research), since any engine token holder can create an agent.
+#: in research), since any engine token holder can create an agent.
 VAULTS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
-    "hai_vaults", default=()
+    "pronis_vaults", default=()
 )
 #: The chat room a managed agent's turn was started from (its config's ``room``), or "".
 #: ``chat_messages`` reads this room and no other: the model never names one.
-ROOM: contextvars.ContextVar[str] = contextvars.ContextVar("hai_room", default="")
+ROOM: contextvars.ContextVar[str] = contextvars.ContextVar("pronis_room", default="")
 #: The asker's label when a private agent's config names none.
 SOMEONE_ELSE = "someone else"
 _ASKER_CHARS = 80
@@ -62,7 +66,7 @@ _lock = threading.Lock()
 def begin(talk: str, secret: bool = False) -> None:
     """Name this request's talk; asyncio.to_thread and the tool runner carry it."""
     TALK.set(str(talk or "")[:_ID_CHARS])
-    SECRET.set(bool(secret) and bool(talk))
+    SECRET.set(bool(secret))
 
 
 def current() -> str:

@@ -45,7 +45,7 @@ class MainActivity : TauriActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     if (intent.getStringExtra(OPEN) == "/talk") {
-      web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('hai-open', { detail: '/talk' }))", null)
+      web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('pronis-open', { detail: '/talk' }))", null)
     }
   }
 
@@ -83,9 +83,9 @@ class MainActivity : TauriActivity() {
     }
   }
 
-  // How an update goes, as a `hai-update` event the page listens for (src/lib/androidUpdate.ts).
+  // How an update goes, as a `pronis-update` event the page listens for (src/lib/androidUpdate.ts).
   private fun tellPage(state: JSONObject) {
-    runOnUiThread { web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('hai-update', { detail: $state }))", null) }
+    runOnUiThread { web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('pronis-update', { detail: $state }))", null) }
   }
 
   // One tap downloads, checks and installs the door's newer APK (UpdateInstaller.kt).

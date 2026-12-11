@@ -87,7 +87,7 @@ export default function TalkPage() {
   };
   const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.current))?.title ?? 'New talk';
   const live = status.status === 'live';
-  // Only the last question, between answers, in the live talk: hai-surface's chat.regenerate.
+  // Only the last question, between answers, in the live talk: surface's chat.regenerate.
   const canEdit = live && !talk.view && !talk.replying;
   const asked = lastAsked(shown);
   const submit = () => {
@@ -134,7 +134,7 @@ export default function TalkPage() {
                 <span className="block truncate">{t.title}</span>
                 <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t.count} messages</span>
               </button>
-              {/* hai-surface replaces the live talk with a new one before deleting it; one being
+              {/* surface replaces the live talk with a new one before deleting it; one being
                   read during an answer, or a new talk with no file yet, has nothing to delete. */}
               <DeleteTalk disabled={t.id === talk.current ? !t.updated : t.id === talk.view?.id} onDelete={() => ask(deleteFrame(t.id))} />
             </div>

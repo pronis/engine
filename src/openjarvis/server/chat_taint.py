@@ -69,14 +69,14 @@ def conversation_taint(agent: Any, messages: Sequence[Any]) -> Iterator[None]:
         key = "talk:" + talk
         with _guard:
             seed = _taints.get(key)
-        if talk_scope.SECRET.get():
-            seed = (seed or TaintSet()).union(TaintSet.from_labels(TaintLabel.SECRET))
     else:
         first_user = next((m for m in turns if getattr(m, "role", "") == "user"), None)
         key = _key(getattr(first_user, "content", "") or "")
         # A single turn opens a conversation: it starts clean.
         with _guard:
             seed = _taints.get(key) if len(turns) > 1 else None
+    if talk_scope.SECRET.get():
+        seed = (seed or TaintSet()).union(TaintSet.from_labels(TaintLabel.SECRET))
     executor.reset_taint(seed)
     try:
         yield
