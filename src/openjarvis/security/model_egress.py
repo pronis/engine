@@ -2,8 +2,8 @@
 
 A turn that read the owner's notes, messages, mail or contacts, or surfaced
 what looks like PII or a secret, carries those labels on its executor. Every
-model call of the turn names them to hai-context in ``x-pronis-taint``.
-hai-context knows where a model runs (this box, another of the owner's, a
+model call of the turn names them to context in ``x-pronis-taint``.
+context knows where a model runs (this box, another of the owner's, a
 friend's, a cloud) and refuses to send such a conversation off the owner's
 computers with ``private_context``. The engine then asks on a card, and on a
 yes repeats the call with ``x-pronis-private-ok``; one yes covers that model
@@ -62,7 +62,7 @@ def bind(executor: Any) -> None:
 
 
 def headers(model: str) -> Dict[str, str]:
-    """What a model call of this turn tells hai-context; empty when nothing is."""
+    """What a model call of this turn tells context; empty when nothing is."""
     current = _turn.get()
     labels = current.labels() if current is not None else []
     if not labels:
@@ -91,7 +91,7 @@ def approve(model: str) -> bool:
 
 
 def refused(status: int, body: str) -> bool:
-    """True for hai-context's refusal to send a private conversation away."""
+    """True for context's refusal to send a private conversation away."""
     return status == 403 and f'"{REFUSAL}"' in body
 
 

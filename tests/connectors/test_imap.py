@@ -389,7 +389,7 @@ def test_sync_uses_uids_and_generic_document_identity(tmp_path: Path) -> None:
 
 
 def test_sync_keeps_the_headers_that_tell_a_sending_service(tmp_path: Path) -> None:
-    # hai-surface's mail rating reads them: a platform's mail is never a person's.
+    # surface's mail rating reads them: a platform's mail is never a person's.
     trace = b"Return-Path: <bounces+1@em.sendgrid.net>\r\nFeedback-ID: 1:x:esp\r\n"
     raw = trace + _message()
     conn = IMAPConnector(

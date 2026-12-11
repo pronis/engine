@@ -21,7 +21,7 @@ function telemetryString(data: unknown, key: string): string | undefined {
 
 export const engineFromCompletionChunk = (data: unknown) => telemetryString(data, 'engine');
 
-// The backend's display name for the model (the door's ``hai_own.name``).
+// The backend's display name for the model (the door's ``pronis_own.name``).
 export const modelNameFromCompletionChunk = (data: unknown) =>
   telemetryString(data, 'model_name');
 

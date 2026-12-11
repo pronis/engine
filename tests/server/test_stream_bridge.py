@@ -149,7 +149,7 @@ def test_tool_call_start_preserves_already_serialized_arguments():
 
 
 def test_an_upstream_refusal_reaches_the_app_with_its_code_before_the_text():
-    """A HAI door's 503 `owner_busy` used to arrive as answer text ("Sorry, an error
+    """A Pronis door's 503 `owner_busy` used to arrive as answer text ("Sorry, an error
     occurred: ... returned HTTP 503: {...}"), so the app could only show it raw."""
     from openjarvis.engine._base import EngineConnectionError, error_code
 

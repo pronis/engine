@@ -236,15 +236,17 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     config = getattr(request.app.state, "config", None)
     # Set for this request's task; asyncio.to_thread and the tool runner carry
     # it to the agent and its tools.
-    from openjarvis.core import pronis
     from openjarvis.memory.service import admit_memory_writes
 
     admit_memory_writes(request)
-    turn_id = pronis.header(request.headers, turn_stop.HEADER) or None
+    turn_id = request.headers.get(turn_stop.HEADER) or None
     if turn_id:
         turn_stop.begin(turn_id)
     talk_scope.begin_tools_off(
-        pronis.header(request.headers, talk_scope.TOOLS_OFF_HEADER)
+        ",".join(
+            request.headers.get(name, "")
+            for name in (talk_scope.TOOLS_OFF_HEADER, talk_scope.OLD_TOOLS_OFF_HEADER)
+        )
     )
     # A talk keys this conversation's taint and the owner's per-talk grant, so only
     # the cockpit's own principals may name one; anyone else is an unnamed conversation.
@@ -252,8 +254,11 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     writers = getattr(security, "memory_write_principals", None)
     if writers and getattr(request.state, "principal", None) in writers:
         talk_scope.begin(
-            pronis.header(request.headers, talk_scope.HEADER),
-            pronis.header(request.headers, talk_scope.SECRET_HEADER) == "1",
+            request.headers.get(talk_scope.HEADER, ""),
+            "1" in (
+                request.headers.get(talk_scope.SECRET_HEADER),
+                request.headers.get(talk_scope.OLD_SECRET_HEADER),
+            ),
         )
 
     # Inject memory context into messages before dispatching

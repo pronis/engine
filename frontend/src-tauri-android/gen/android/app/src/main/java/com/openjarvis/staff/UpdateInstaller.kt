@@ -20,7 +20,7 @@ import org.json.JSONObject
 // checked against the size and SHA-256 its manifest gives (guest-updates.py android), and handed to
 // Android's PackageInstaller in a session. Android then asks the person to confirm and checks the
 // APK is signed with this app's key, so only an update of this same app can be installed. The page
-// starts it (HaiUpdate.install, src/lib/androidUpdate.ts) and hears back through `hai-update`
+// starts it (HaiUpdate.install, src/lib/androidUpdate.ts) and hears back through `pronis-update`
 // events: permission, downloading, installing, failed.
 class UpdateInstaller(private val activity: Activity, private val tell: (JSONObject) -> Unit) {
   private val client = OkHttpClient()

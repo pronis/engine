@@ -1620,7 +1620,7 @@ class SecurityConfig:
         default_factory=lambda: str(get_config_dir() / "sensitive.txt")
     )
     # The people the owner chats with, one display name per line, written by
-    # hai-texting from his chats. Matched as whole words against what a sink tool
+    # texting from his chats. Matched as whole words against what a sink tool
     # sends (a search query), never against pages or questions: a query naming
     # one counts as PII. A missing file means no list.
     people_file: str = field(

@@ -155,7 +155,7 @@ class _InvalidDecision:
 
 
 class _BackgroundStub(BaseTool):
-    """A tool that only starts work elsewhere, as hai-research's `research` does."""
+    """A tool that only starts work elsewhere, as research's `research` does."""
 
     tool_id = "background"
 

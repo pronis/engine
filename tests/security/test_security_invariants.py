@@ -233,7 +233,7 @@ def tick(tmp_path):
     from tests.agents.fake_engine import FakeEngine
     from tests.agents.scenario_harness import FakeSystem
 
-    AgentRegistry.register_value("hai_invariant_probe", _LaneProbe)
+    AgentRegistry.register_value("pronis_invariant_probe", _LaneProbe)
     manager = AgentManager(db_path=str(tmp_path / "agents.db"))
 
     def _run(security: SecurityConfig, taint: list[str] | None) -> dict:
@@ -247,7 +247,7 @@ def tick(tmp_path):
         )
         agent = manager.create_agent(
             "probe",
-            agent_type="hai_invariant_probe",
+            agent_type="pronis_invariant_probe",
             config={"model": "test-model", "tools": ["think"]},
         )
         manager.send_message(agent["id"], "write it out", taint=taint)

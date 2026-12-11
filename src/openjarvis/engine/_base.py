@@ -14,7 +14,7 @@ class EngineConnectionError(Exception):
     """Raised when an engine is unreachable or answered an HTTP error.
 
     ``status`` is that HTTP status, and ``code`` the OpenAI-shaped body's
-    ``error.code`` (a HAI door names its refusal there, e.g. ``owner_busy``), or
+    ``error.code`` (a Pronis door names its refusal there, e.g. ``owner_busy``), or
     ``unreachable``; the chat stream hands both to the app, which words them in
     the user's language.
     """

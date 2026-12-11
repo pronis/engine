@@ -1,6 +1,6 @@
 """A @jarvis turn holding someone else's chat line asks the owner before a web search.
 
-The whole path in one turn, through the managed-agent stream route that hai-texting
+The whole path in one turn, through the managed-agent stream route that texting
 calls: a message stamped "chat" (or a `chat_messages` read) leaves the lane CHAT, the
 model then calls `web_search`, the executor puts it to the owner's confirm callback
 (the approval card), and a denied card means the search never runs. The pieces have
@@ -129,7 +129,7 @@ async def test_reading_the_chat_with_the_tool_gates_the_search_after_it(rig):
 
 @pytest.mark.asyncio
 async def test_a_trusted_callers_chat_turn_reaches_the_owners_card_too(rig):
-    await _turn(_Calls("web_search"), ["chat"], {"private": True, "asker": "Anton"})
+    await _turn(_Calls("web_search"), ["chat"], {"private": True, "asker": "Ada"})
     assert len(_web_asks(rig)) == 1 and RAN == []
 
 

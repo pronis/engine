@@ -348,6 +348,17 @@ class TestMemoryServiceWiring:
         assert new.status_code == 200
         assert seen == [("talk-b", True)]
 
+        # An older cockpit process: its limit still holds, its talk name opens nothing.
+        seen.clear()
+        assert chat({talk_scope.SECRET_HEADER: "", talk_scope.OLD_SECRET_HEADER: "1",
+                     "Authorization": "Bearer owner-secret"}) == 200
+        assert seen == [("talk-a", True)]
+        seen.clear()
+        assert chat({talk_scope.HEADER: "", "x-hai-talk": "talk-c",
+                     talk_scope.SECRET_HEADER: "", talk_scope.OLD_SECRET_HEADER: "1",
+                     "Authorization": "Bearer owner-secret"}) == 200
+        assert seen == [("", True)]
+
     def test_tools_off_header_reaches_the_turn_and_not_the_next(self):
         from openjarvis.security import talk_scope
 
@@ -358,13 +369,17 @@ class TestMemoryServiceWiring:
             {"content": "reply", "usage": {}},
         )[1]
         client = TestClient(create_app(engine, "test-model", config=_test_config()))
-        for headers in ({talk_scope.TOOLS_OFF_HEADER: "mail,docs"}, {}):
+        for headers in (
+            {talk_scope.TOOLS_OFF_HEADER: "mail,docs"},
+            {talk_scope.OLD_TOOLS_OFF_HEADER: "mail"},  # an older cockpit process
+            {},
+        ):
             assert client.post(
                 "/v1/chat/completions", headers=headers,
                 json={"model": "test-model",
                       "messages": [{"role": "user", "content": "q"}]},
             ).status_code == 200
-        assert seen == [frozenset({"mail", "docs"}), frozenset()]
+        assert seen == [frozenset({"mail", "docs"}), frozenset({"mail"}), frozenset()]
 
     def test_no_memory_service_is_noop(self):
         engine = _make_engine()

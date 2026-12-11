@@ -278,7 +278,7 @@ class AgentStreamBridge:
                     error_content = f"The model returned an error: {error_str}"
                 else:
                     error_content = f"Sorry, an error occurred: {error_str}"
-                # The upstream's reason (a HAI door's refusal, an unreachable door)
+                # The upstream's reason (a Pronis door's refusal, an unreachable door)
                 # goes first as its own frame, so the app can word it; other clients
                 # still read the text below.
                 if failed := _coded(exc):

@@ -631,7 +631,7 @@ class ToolExecutor:
             getattr(tool, "output_taint", None) or ()
         )
         # The tool may say this call needs no card: a vault read the owner listed as
-        # cardless, from an agent pinned to that vault (hai-research). Taint asks above
+        # cardless, from an agent pinned to that vault (research). Taint asks above
         # are never skipped this way.
         skips_card = getattr(tool, "skips_card", None)
         if not confirmed and callable(skips_card) and skips_card(params) is True:
