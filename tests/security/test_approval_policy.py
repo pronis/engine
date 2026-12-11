@@ -571,6 +571,12 @@ class TestNamesSecret:
         if not isinstance(arguments, str):
             arguments = ast.literal_eval(text)
         assert ap.names_secret(arguments) is True
+        # The folder's name since the rename, whichever of the two the box holds.
+        renamed = json.loads(
+            json.dumps(arguments).replace("/hai", "/pronis")
+        )
+        assert renamed != arguments
+        assert ap.names_secret(renamed) is True
 
     @pytest.mark.parametrize(
         "arguments",

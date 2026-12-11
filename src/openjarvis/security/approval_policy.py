@@ -12,7 +12,7 @@ gated call unchanged. On:
   highest class approved without asking; ``install`` always asks, whatever
   the bar, and a remembered "always allow" does not cover it either; so does
   every tool in :data:`ALWAYS_ASK`, whatever its class;
-- a call whose input names a path under a secret root (``~/.config/hai`` and
+- a call whose input names a path under a secret root (``~/.config/pronis`` and
   ``security.secret_paths``) asks in every context, ``sandboxed`` included, and
   no remembered "always allow" answers it either (:func:`names_secret`);
 - a typed yes / always / no on the channel a request came from answers it.
@@ -72,9 +72,11 @@ ALWAYS_ASK: FrozenSet[str] = frozenset(
     }
 )
 
-#: Always a secret root: it holds the owner's cockpit token, and whoever holds
-#: that approves their own cards. ``security.secret_paths`` adds to it.
-SECRET_ROOT = "~/.config/hai"
+#: Always secret roots: the box's config folder, under its name and its older one
+#: (a link to it once moved, the folder itself before). It holds the owner's cockpit
+#: token, and whoever holds that approves their own cards. ``security.secret_paths``
+#: adds to them.
+SECRET_ROOTS = ("~/.config/pronis", "~/.config/hai")
 #: Where every box keeps its keys and logins, whoever the owner is: a call naming
 #: one asks like one naming the cockpit token. An owner's
 #: own place, a private vault, still goes in ``security.secret_paths``.
@@ -488,7 +490,7 @@ def configure_secret_paths(security: Any) -> None:
 
 
 def secret_roots() -> tuple[str, ...]:
-    return (SECRET_ROOT, *CREDENTIAL_ROOTS, *_configured_secret_paths)
+    return (*SECRET_ROOTS, *CREDENTIAL_ROOTS, *_configured_secret_paths)
 
 
 def _expand(path: str) -> str:

@@ -1667,8 +1667,8 @@ class SecurityConfig:
     # deny. Empty = nobody, so the tool never runs.
     always_ask_approvers: list[str] = field(default_factory=list)
     # Paths whose mention in a tool call's input asks the owner in every
-    # context, on top of ~/.config/hai, which is always one: no bar and no
-    # remembered "always allow" answers it. Empty = only ~/.config/hai.
+    # context, on top of ~/.config/pronis, which is always one: no bar and no
+    # remembered "always allow" answers it. Empty = only ~/.config/pronis.
     secret_paths: list[str] = field(default_factory=list)
     # POST /v1/memory/wrap/{prepare,save,cancel} land an anneal wrap through the
     # anneal server this process already holds — the one way a scheduled job
