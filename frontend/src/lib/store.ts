@@ -128,6 +128,9 @@ interface Settings {
   apiKey: string;
   fontSize: 'small' | 'default' | 'large';
   defaultModel: string;
+  // The model HAI OS opened this page on (`?model=`, url-token.ts): kept in the list even when
+  // the engine's own list leaves it out, as it does another box's model.
+  handedModel?: string;
   defaultAgent: string;
   temperature: number;
   maxTokens: number;
@@ -639,8 +642,13 @@ export const useAppStore = create<AppState>((set, get) => {
 
     // ── Models & server ────────────────────────────────────────────
 
-    setModels: (models: ModelInfo[]) =>
+    setModels: (listed: ModelInfo[]) =>
       set((state) => {
+        const handed = state.settings.handedModel;
+        const models =
+          handed && !listed.some((m) => m.id === handed)
+            ? [...listed, { id: handed, object: 'model', created: 0, owned_by: 'hai-os' }]
+            : listed;
         // Ollama returns embed-only models (e.g. nomic-embed-text) in the
         // same list as chat models. Auto-picking models[0] selected the
         // embedder and every chat failed with HTTP 400 "does not support
