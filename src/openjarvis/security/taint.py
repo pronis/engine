@@ -67,7 +67,7 @@ SINK_POLICY: Dict[str, Set[TaintLabel]] = {
     # tools are carded for the owner and refused for others. It is not EXTERNAL
     # because web results are EXTERNAL and a second web search must stay allowed.
     "web_search": {TaintLabel.PII, TaintLabel.SECRET, TaintLabel.CHAT},
-    # hai-research's `research` sends its question to the web, so it guards what
+    # research's `research` sends its question to the web, so it guards what
     # web_search guards (PII added 2026-12-09, after a run went around web_search).
     "research": {TaintLabel.PII, TaintLabel.SECRET, TaintLabel.CHAT},
     "code": {TaintLabel.CHAT},

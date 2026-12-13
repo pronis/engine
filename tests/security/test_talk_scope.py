@@ -160,7 +160,7 @@ class _Note(BaseTool):
 
 
 class _Research(BaseTool):
-    """Stands in for hai-research's `research`, whose question goes to the web."""
+    """Stands in for research's `research`, whose question goes to the web."""
 
     tool_id = "research"
 

@@ -33,9 +33,9 @@ describe('a token handed in the page address', () => {
     const storage = new MemoryStorage();
     storage.setItem('openjarvis-settings', JSON.stringify({ theme: 'dark' }));
     const replaced: string[] = [];
-    adoptUrlToken('http://127.0.0.1:8000/?token=abc&model=shared%2Fhai%2Flocal', storage, (url) => replaced.push(url));
+    adoptUrlToken('http://127.0.0.1:8000/?token=abc&model=shared%2Fbox%2Flocal', storage, (url) => replaced.push(url));
     expect(JSON.parse(storage.getItem('openjarvis-settings')!)).toEqual({
-      theme: 'dark', apiKey: 'abc', defaultModel: 'shared/hai/local', handedModel: 'shared/hai/local',
+      theme: 'dark', apiKey: 'abc', defaultModel: 'shared/box/local', handedModel: 'shared/box/local',
     });
     expect(replaced).toEqual(['/']);
   });

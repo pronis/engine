@@ -314,7 +314,7 @@ class KeepAliveService : Service() {
   }
 
   // A button pressed: the same one-off frame the page's card sends. The notification stays until
-  // hai-surface says the card is resolved (resolved() cancels it), so a frame that got lost is seen.
+  // surface says the card is resolved (resolved() cancels it), so a frame that got lost is seen.
   private fun answer(id: String, decision: String) {
     if (id.isEmpty() || (decision != "approve" && decision != "deny")) return
     val row = cards[id] ?: JSONObject()

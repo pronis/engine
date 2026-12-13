@@ -13,7 +13,6 @@ from typing import Any, Dict, List
 
 import httpx
 
-from openjarvis.core import pronis
 from openjarvis.core.types import Message
 from openjarvis.engine._base import (
     EngineConnectionError,
@@ -130,7 +129,7 @@ async def _open_chat_stream(
 ) -> httpx.Response:
     """Open the streamed chat; again after the owner's yes to a private refusal.
 
-    hai-context keeps a conversation holding private material on the owner's
+    context keeps a conversation holding private material on the owner's
     computers until the owner approves it on a card (``model_egress``).
     """
     resp = await stack.enter_async_context(
@@ -262,7 +261,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         try:
             url = f"{self._api_prefix}/chat/completions"
             resp = post()
-            # hai-context keeps a private conversation on the owner's computers until he
+            # context keeps a private conversation on the owner's computers until he
             # says yes on a card; then the same call goes again (model_egress, G4).
             if (
                 isinstance(resp, httpx.Response)
@@ -508,12 +507,12 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             for m in rows
             if isinstance(m.get("context_length"), int) and m["context_length"] > 0
         }
-        # A row's own display name (the door's ``hai_own.name``), so a stable
+        # A row's own display name (the door's ``pronis_own.name``), so a stable
         # alias such as ``local`` can be shown as the model behind it.
         self._names = {
             m["id"]: own["name"]
             for m in rows
-            if isinstance(own := pronis.wire_field(m, "hai_own"), dict)
+            if isinstance(own := m.get("pronis_own"), dict)
             and isinstance(own.get("name"), str)
             and own["name"].strip()
         }

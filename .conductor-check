@@ -9,7 +9,7 @@ unset DISPLAY WAYLAND_DISPLAY
 cd "$(dirname "$0")"
 FLOOR=8803   # 2026-09-15: 8786 + 17 tests for the policy's owner routes; raise it when tests are added
 # This fork is the one repo that can leave the machine — its patches go
-# upstream — so no real name but the owner's own (hai-os D.177) may reach a tracked file — not in a
+# upstream — so no real name but the owner's own (pronis D.177) may reach a tracked file — not in a
 # fixture, a docstring, a test id or a guild name; the placeholders to use
 # instead are `alex`, `sam`, `Testing Guild`. The words themselves live in
 # .leak-words, which is gitignored: writing them here would publish the very
@@ -54,7 +54,7 @@ fi
 # A sidecar beside this checkout that locks openjarvis from ../EvolveJarvis goes
 # stale whenever this pyproject's dependencies change, and install.sh's
 # `uv sync --locked` then stops every box's setup. Skipped outside a composition.
-for py in ../hai-*/pyproject.toml; do
+for py in ../*/pyproject.toml; do
   [ -f "$py" ] && grep -q 'EvolveJarvis' "$py" || continue
   dir=${py%/pyproject.toml}
   # Only uv's own verdict fails the gate; a uv that cannot run here (a sandbox, no

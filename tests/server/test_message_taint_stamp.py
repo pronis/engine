@@ -1,6 +1,6 @@
 """A caller's taint stamp on a managed-agent message reaches the turn's executor.
 
-hai-texting's @jarvis inlines a room's earlier lines into the prompt and stamps the
+texting's @jarvis inlines a room's earlier lines into the prompt and stamps the
 message "chat" when any of them is someone else's. The stamp must gate the stream
 turn and every later turn of the same talk; an unknown label is refused, never dropped.
 """

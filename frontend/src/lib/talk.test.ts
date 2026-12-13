@@ -3,7 +3,7 @@ import { MAX_CHAT, approvalFrame, chatFrame, deleteFrame, editFrame, lastAsked, 
 
 const T = 'session-abc';
 let seq = 0;
-// Shapes from hai-surface state.py / translate.py / gateway.py.
+// Shapes from surface state.py / translate.py / gateway.py.
 const f = (type: string, rest: Frame = {}): Frame => ({ type, threadId: T, timestamp: 1, seq: ++seq, ...rest });
 const custom = (name: string, value: Frame, extra: Frame = {}) => f('CUSTOM', { name, value, ...extra });
 const run = (frames: Frame[], from: TalkState = initialTalk) => frames.reduce(reduce, from);

@@ -1,6 +1,6 @@
 """A conversation holding the owner's private material asks before it leaves.
 
-The engine names the turn's private labels to hai-context, which refuses to
+The engine names the turn's private labels to context, which refuses to
 send such a conversation off the owner's computers; the engine asks on a card,
 and only a yes repeats the call.
 """
@@ -29,7 +29,7 @@ MESSAGES = [Message(role=Role.USER, content="hi")]
 
 
 class _Context:
-    """hai-context: refuses a private conversation without the owner's yes."""
+    """context: refuses a private conversation without the owner's yes."""
 
     def __init__(self) -> None:
         self.seen: List[dict] = []

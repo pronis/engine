@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 /// Where the owner saves the download; `OPENJARVIS_GOOGLE_CLIENT_FILE` overrides it.
 pub fn default_path(home: Option<&str>) -> Option<PathBuf> {
-    Some(Path::new(home?).join(".config/hai/google-client.json"))
+    Some(Path::new(home?).join(".config/pronis/google-client.json"))
 }
 
 /// `{"installed":{"client_id":..,"client_secret":..}}` (a "web" block is accepted too).
@@ -52,6 +52,6 @@ mod tests {
     #[test]
     fn default_path_needs_home() {
         assert_eq!(default_path(None), None);
-        assert!(default_path(Some("/h")).unwrap().ends_with(".config/hai/google-client.json"));
+        assert!(default_path(Some("/h")).unwrap().ends_with(".config/pronis/google-client.json"));
     }
 }

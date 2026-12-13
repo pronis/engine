@@ -26,7 +26,7 @@ fn main() {
             .map(std::path::PathBuf::from)
             .or_else(|| {
                 let home = std::env::var("HOME").ok()?;
-                Some(std::path::Path::new(&home).join(".config/hai/engine-read-token"))
+                Some(std::path::Path::new(&home).join(".config/pronis/engine-read-token"))
             });
         if let Some(path) = path {
             println!("cargo:rerun-if-changed={}", path.display());

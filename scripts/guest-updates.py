@@ -22,7 +22,7 @@
   guest-updates.py verify PUB MANIFEST PLATFORM ARTIFACT
       Checks the signature MANIFEST holds for PLATFORM against ARTIFACT and the public key file
       PUB, as the installed app's updater will, before the files are published. Needs
-      `cryptography` (the hai-texting venv has it; the engine's has it with `security-signing`).
+      `cryptography` (the texting venv has it; the engine's has it with `security-signing`).
 """
 
 from __future__ import annotations

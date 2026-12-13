@@ -10,7 +10,7 @@ export interface AndroidUpdate {
   sha256?: string;
 }
 
-/** How a one-tap install goes, from the shell's `hai-update` events. */
+/** How a one-tap install goes, from the shell's `pronis-update` events. */
 export interface UpdateProgress {
   state: 'permission' | 'downloading' | 'installing' | 'failed';
   detail: string;
@@ -79,9 +79,9 @@ export async function installAndroidUpdate(update: AndroidUpdate, onProgress: (p
     const hear = (e: Event) => {
       const p = (e as CustomEvent<UpdateProgress>).detail;
       onProgress(p);
-      if (p.state === 'failed' || p.state === 'permission') window.removeEventListener('hai-update', hear);
+      if (p.state === 'failed' || p.state === 'permission') window.removeEventListener('pronis-update', hear);
     };
-    window.addEventListener('hai-update', hear);
+    window.addEventListener('pronis-update', hear);
     shell.install(update.url, update.sha256, update.size);
     return;
   }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
-// The spotter is hai-voice's `web/` copy in public/wake/, served as plain files:
+// The spotter is voice's `web/` copy in public/wake/, served as plain files:
 // it finds its own worker and wasm beside itself, so it is imported at runtime, never bundled.
 export type WakeState = 'off' | 'loading' | 'armed' | 'awake' | 'error';
 export interface WakeStatus { state: WakeState; detail: string }

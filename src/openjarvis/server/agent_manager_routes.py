@@ -118,7 +118,7 @@ class SendMessageRequest(BaseModel):
     content: str
     mode: str = "queued"
     stream: bool = False  # SSE streaming mode
-    # Taint labels the caller knows the content carries (hai-texting's @jarvis marks
+    # Taint labels the caller knows the content carries (texting's @jarvis marks
     # a turn that holds other people's chat lines "chat"). Labels only ever widen
     # what the turn is gated on, so a caller can restrict a turn, never free it.
     taint: List[str] = []

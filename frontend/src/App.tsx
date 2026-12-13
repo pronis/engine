@@ -40,8 +40,8 @@ export default function App() {
     if (to) navigate(to, { replace: true });
     // An "Answer ready" notification tapped while the app runs (MainActivity.onNewIntent).
     const open = (e: Event) => { if ((e as CustomEvent).detail === '/talk') navigate('/talk'); };
-    window.addEventListener('hai-open', open);
-    return () => window.removeEventListener('hai-open', open);
+    window.addEventListener('pronis-open', open);
+    return () => window.removeEventListener('pronis-open', open);
     // Once, at start: run again on a later `/`, the sidebar's Chat would bounce back to Talk.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

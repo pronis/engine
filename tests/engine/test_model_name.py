@@ -1,4 +1,4 @@
-"""A backend's display name for a model (``hai_own.name`` on ``/v1/models``)
+"""A backend's display name for a model (``pronis_own.name`` on ``/v1/models``)
 reaches the finish telemetry, so the footer shows the model behind ``local``."""
 
 from __future__ import annotations
@@ -27,9 +27,9 @@ MODELS = "http://testhost:13305/v1/models"
 NAME = "NVIDIA-Nemotron-3-Nano-4B-UD-Q4_K_XL"
 ROWS = {
     "data": [
-        {"id": "local", "hai_own": {"name": NAME}},
+        {"id": "local", "pronis_own": {"name": NAME}},
         {"id": "plain"},
-        {"id": "blank", "hai_own": {"name": "  "}},
+        {"id": "blank", "pronis_own": {"name": "  "}},
     ]
 }
 
@@ -62,8 +62,8 @@ def test_name_is_read_from_the_new_field_spelling():
 @respx.mock
 def test_a_model_missing_from_the_list_is_listed_again():
     # The box changed model since the first listing: the new id must be found.
-    first = {"data": [{"id": "old", "hai_own": {"name": "Old-Model"}}]}
-    second = {"data": [{"id": "local", "hai_own": {"name": NAME}}]}
+    first = {"data": [{"id": "old", "pronis_own": {"name": "Old-Model"}}]}
+    second = {"data": [{"id": "local", "pronis_own": {"name": NAME}}]}
     listing = respx.get(MODELS).mock(
         side_effect=[httpx.Response(200, json=first), httpx.Response(200, json=second)]
     )

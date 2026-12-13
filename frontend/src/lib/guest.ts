@@ -56,7 +56,7 @@ export function remoteGuestMode(env: BuildEnv): boolean {
 }
 
 /**
- * The web page HAI OS opens for its owner: the guest app's look and defaults, advanced pages on,
+ * The web page Pronis opens for its owner: the guest app's look and defaults, advanced pages on,
  * on the owner's own engine, so his own Google setup applies (no embedded Google app here).
  */
 export function ownerGuestView(env: BuildEnv): boolean {

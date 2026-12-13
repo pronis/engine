@@ -1,10 +1,10 @@
 """A stand-in for the door's /talk socket and its health and model routes, for talk.mjs.
-Sends hai-surface's frames: a snapshot with two messages and a pending approval, a talk list, a
+Sends surface's frames: a snapshot with two messages and a pending approval, a talk list, a
 streamed reply (text, a tool call, more text) to a chat frame, a talk opened during it coming
 back as a view to read and the live thread resent right after (a resync), a talk deleted, the last question edited (`chat.regenerate`: dropped with its answer, then asked again), the approval resolved once the page answers it, a new
 approval to every open socket on a GET of /push-approval (the notification check), and every open
 socket cut without a close on a GET of /drop (what a phone sees when Android or the network drops
-its link in the background; a reply in flight goes on, as hai-surface's does), or left open but silent both ways on a GET of /stall (a link that died with no reset: the phone changed network while it slept). Every frame the page sends is appended to the log.
+its link in the background; a reply in flight goes on, as surface's does), or left open but silent both ways on a GET of /stall (a link that died with no reset: the phone changed network while it slept). Every frame the page sends is appended to the log.
 Usage: faketalk.py <port> <log> [seconds before the tool call]   (EvolveJarvis/.venv has websockets)"""
 import asyncio, json, sys, time
 from websockets.asyncio.server import serve
@@ -84,13 +84,13 @@ async def talk(ws):
         elif frame.get("type") == "talk.list":
             await ws.send(custom("talk.list", TALKS))
         elif frame.get("type") == "talk.open":
-            # hai-surface's switch_talk: during an answer the talk comes back to read, not live.
+            # surface's switch_talk: during an answer the talk comes back to read, not live.
             opened = {"id": frame["id"], "messages": [
                 {"id": "o1", "role": "user", "content": "When does the train leave?"},
                 {"id": "o2", "role": "assistant", "content": "At 9:12 from platform 4."}]}
             if TURN:
                 await ws.send(custom("talk.list", {**TALKS, "view": opened}))
-                # What hai-surface sends a client that fell 256 frames behind, or one that reconnects.
+                # What surface sends a client that fell 256 frames behind, or one that reconnects.
                 await asyncio.sleep(0.3)
                 await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))
             else:
@@ -107,7 +107,7 @@ async def talk(ws):
         elif frame.get("type") == "chat":
             TURN.append(asyncio.ensure_future(reply(ws, frame)))
         elif frame.get("type") == "chat.regenerate":
-            # hai-surface's on_chat_regenerate: back to before the last question, then ask again.
+            # surface's on_chat_regenerate: back to before the last question, then ask again.
             asked = [i for i, m in enumerate(LIVE) if m["role"] == "user"]
             del LIVE[asked[-1]:]
             await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))
@@ -124,7 +124,7 @@ async def reply(ws, frame):
     LIVE.append(said)
 
     async def send(frame):
-        # To every open socket, as hai-surface broadcasts: a socket cut mid-answer does not stop
+        # To every open socket, as surface broadcasts: a socket cut mid-answer does not stop
         # the turn, and one opened since gets the rest live after LIVE's snapshot.
         for other in list(SOCKETS - STALLED):
             try:

@@ -149,7 +149,7 @@ class TestDetectAgentIntent:
 
 
 class _DeadBackend:
-    """A backend that is down: llama-server stopped behind hai-context."""
+    """A backend that is down: llama-server stopped behind context."""
 
     engine_id = "llamacpp"
 

@@ -1,9 +1,9 @@
 // The owner's phone build reads the cockpit's Talk thread over the door's /talk socket. The frames
-// are hai-surface's AG-UI frames, reduced the way cockpit/app.js reduces them; this module is
+// are surface's AG-UI frames, reduced the way cockpit/app.js reduces them; this module is
 // reached only from pages/TalkPage.tsx, which only the VITE_OWNER_TALK build imports.
 
 /** Unique to this module: the bundle check greps for it to prove a friend's build carries no Talk code. */
-export const TALK_MARK = 'hai-owner-talk';
+export const TALK_MARK = 'pronis-owner-talk';
 
 export interface TalkTool {
   id: string;
@@ -11,7 +11,7 @@ export interface TalkTool {
   args: string;
   /** null while the call runs */
   result: string | null;
-  /** how much of the reply was written when the call began (hai-surface state.py): the reply is cut there */
+  /** how much of the reply was written when the call began (surface state.py): the reply is cut there */
   at?: number;
 }
 
@@ -24,7 +24,7 @@ export interface TalkMessage {
   stopped?: boolean;
 }
 
-/** A pending approval as the cockpit's card shows it (hai-surface cockpit/approvals.js). */
+/** A pending approval as the cockpit's card shows it (surface cockpit/approvals.js). */
 export interface TalkApproval {
   id: string;
   what: string;
@@ -33,7 +33,7 @@ export interface TalkApproval {
   detail?: string;
   /** a chat send's text: what is approved, shown whole */
   preview?: string;
-  /** the engine's row as hai-surface relayed it, for the dock's approvals list */
+  /** the engine's row as surface relayed it, for the dock's approvals list */
   row?: Frame;
 }
 
@@ -76,7 +76,7 @@ export function talkSocketUrl(apiUrl: string): string {
   return `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}/talk`;
 }
 
-/** Messages a turn carries as context, as the cockpit's MAX_CHAT (hai-surface cockpit/model.js);
+/** Messages a turn carries as context, as the cockpit's MAX_CHAT (surface cockpit/model.js);
  * a long thread sent whole would also pass the door's 256 KiB frame cap and close the socket. */
 export const MAX_CHAT = 40;
 
@@ -87,7 +87,7 @@ export function chatFrame(messages: readonly TalkMessage[], text: string): Frame
   return { type: 'chat', messages: [...prior, { role: 'user', content: text }] };
 }
 
-/** The last question's index: the only one the phone can edit, since hai-surface's
+/** The last question's index: the only one the phone can edit, since surface's
  * `chat.regenerate` replaces the last question; editing an earlier one would drop every answer
  * after it. -1 when nothing was asked. */
 export function lastAsked(messages: readonly TalkMessage[]): number {
@@ -95,7 +95,7 @@ export function lastAsked(messages: readonly TalkMessage[]): number {
   return -1;
 }
 
-/** The last question asked again as `text`: hai-surface drops it and its answer, then asks this. */
+/** The last question asked again as `text`: surface drops it and its answer, then asks this. */
 export function editFrame(messages: readonly TalkMessage[], text: string): Frame {
   return { ...chatFrame(messages.slice(0, Math.max(lastAsked(messages), 0)), text), type: 'chat.regenerate' };
 }
@@ -121,7 +121,7 @@ export function approvalOf(id: string, value: Frame = {}): TalkApproval {
   };
 }
 
-/** The only frame that deletes a past talk: hai-surface refuses the one on screen and moves the file to the Trash. */
+/** The only frame that deletes a past talk: surface refuses the one on screen and moves the file to the Trash. */
 export function deleteFrame(id: string): Frame {
   return { type: 'talk.delete', id };
 }
@@ -152,7 +152,7 @@ export function partsOf(m: TalkMessage): TalkPart[] {
   return kept.length ? kept : [parts[0]];
 }
 
-/** The only frame that answers a card: the one the cockpit sends. Never `always`: hai-surface
+/** The only frame that answers a card: the one the cockpit sends. Never `always`: surface
  * keeps a phone's answer to this one call anyway. */
 export function approvalFrame(id: string, decision: 'approve' | 'deny'): Frame {
   return { type: 'approval', id, decision };

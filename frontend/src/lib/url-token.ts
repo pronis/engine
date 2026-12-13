@@ -1,5 +1,5 @@
 /**
- * A browser cannot be launched with a header, so HAI OS opens the engine's page as
+ * A browser cannot be launched with a header, so Pronis opens the engine's page as
  * `/?token=<secret>` once, with `&model=<id>` for the model its cockpit has picked. Imported first in main.tsx: the store reads the saved
  * settings at import, and must see the key or its next save would erase it.
  */

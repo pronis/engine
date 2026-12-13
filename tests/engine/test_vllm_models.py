@@ -214,7 +214,7 @@ class TestVLLMErrors:
         assert isinstance(exc_info.value.__cause__, httpx.HTTPStatusError)
 
     def test_http_error_carries_status_and_the_body_code(self, respx_mock) -> None:
-        """A HAI door names its refusal in ``error.code``; the chat stream relays it."""
+        """A Pronis door names its refusal in ``error.code``; the stream relays it."""
         engine = _make_engine()
         respx_mock.post(f"{VLLM_HOST}/v1/chat/completions").mock(
             return_value=httpx.Response(

@@ -40,7 +40,7 @@ def _create_backend(
             api_key = os.environ.get("OPENAI_API_KEY", "")
             base_url = config.speech.api_base
             if not api_key and not base_url:
-                # A HAI OS engine has no door: its proxy serves the same route
+                # A Pronis engine has no door: its proxy serves the same route
                 # behind the bearer the engine already holds, as image_generate does.
                 api_key = os.environ.get("LLAMACPP_API_KEY", "")
                 if not api_key:
