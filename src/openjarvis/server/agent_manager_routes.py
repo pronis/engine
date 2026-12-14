@@ -9,6 +9,7 @@ import re as _re
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from openjarvis.agents import turn_stop
 from openjarvis.agents.manager import AgentManager
 from openjarvis.agents.tool_resolver import (
     BROWSER_SUB_TOOLS as _BROWSER_SUB_TOOLS,
@@ -929,6 +930,7 @@ async def _stream_managed_agent(
     bus: Any,
     app_state: Any = None,
     on_complete: Optional[Callable[[], None]] = None,
+    turn_id: str = "",
 ) -> StreamingResponse:
     """Run a managed agent with real LLM token streaming via SSE.
 
@@ -1501,6 +1503,10 @@ async def _stream_managed_agent(
         """Async generator yielding SSE-formatted chunks with real token streaming."""
         # This request's task is the turn: its private labels ride each model call.
         model_egress.bind(stream_tool_executor)
+        # Named here, in the task the tools' threads copy their context from: a
+        # `/v1/chat/stop` for this id then reaches `turn_stop.stopped()` below.
+        if turn_id:
+            turn_stop.begin(turn_id)
 
         collected_content = ""
         answered = False
@@ -1533,7 +1539,7 @@ async def _stream_managed_agent(
             logger.warning("Log query_start failed: %s", _qs_exc)
 
         current_finish_reason = None
-        while turns < max_turns:
+        while turns < max_turns and not turn_stop.stopped():
             turns += 1
             turn_content = ""
             tool_call_fragments: Dict[int, Dict[str, Any]] = {}
@@ -1547,6 +1553,8 @@ async def _stream_managed_agent(
                     max_tokens=max_tokens,
                     **stream_kwargs,
                 ):
+                    if turn_stop.stopped():
+                        break  # what was said stays; the rest is never asked for
                     # Stream content tokens immediately to the client
                     if chunk.content:
                         turn_content += chunk.content
@@ -1566,6 +1574,8 @@ async def _stream_managed_agent(
                         current_finish_reason = chunk.finish_reason
 
             except Exception as exc:
+                if turn_stop.stopped():
+                    break  # the stop cut the model call: that is no error to report
                 logger.error("Managed agent stream error: %s", exc, exc_info=True)
                 error_data = {
                     "id": chunk_id,
@@ -1583,6 +1593,8 @@ async def _stream_managed_agent(
                 yield "data: [DONE]\n\n"
                 return
 
+            if turn_stop.stopped():
+                break
             # Handle tool calls: execute tools and loop for next turn
             if tool_call_fragments and current_finish_reason == "tool_calls":
                 # Build the assistant message with tool_calls
@@ -1614,6 +1626,8 @@ async def _stream_managed_agent(
                 import time as _time
 
                 for tc in sorted_tcs:
+                    if turn_stop.stopped():
+                        break
                     tool_name = tc["function"]["name"]
                     tool_args = tc["function"]["arguments"]
                     tool_result_content = f"Tool '{tool_name}' not available"
@@ -1734,7 +1748,7 @@ async def _stream_managed_agent(
             answered = bool(turn_content.strip())
             break
 
-        if not answered:
+        if not answered and not turn_stop.stopped():
             # The turns ran out, or the last one said nothing: one call with no
             # tools, so the owner reads an answer from what the tools returned,
             # never a silent end (an @jarvis turn ended on 10 tool calls and 0
@@ -2411,6 +2425,7 @@ def create_agent_manager_router(
                 bus=bus,
                 app_state=request.app.state,
                 on_complete=lambda: manager.end_tick(agent_id),
+                turn_id=request.headers.get(turn_stop.HEADER) or "",
             )
         except Exception:
             if stream_tick_acquired:
