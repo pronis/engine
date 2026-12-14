@@ -344,6 +344,8 @@ class ToolExecutor:
         self._taint_lock = threading.Lock()
         # Set once a card is denied or expires; ``begin_session`` clears it.
         self._refused = False
+        # One card at a time: parallel calls of one round queue behind the first.
+        self._card_lock = threading.Lock()
         # ``channel.identity``: tier of whoever opened this lane, as resolved
         # at ingest. "unknown" widens the approval-gated sink set; "" is the
         # upstream state where no tier was resolved.
@@ -394,12 +396,19 @@ class ToolExecutor:
         """Whether the owner denied (or let expire) a card in this turn."""
         return self._refused
 
-    def _ask(self, prompt: str) -> bool:
-        """Raise one card; a refusal is remembered so no other is raised this turn."""
-        approved = bool(self._confirm_callback(prompt))
-        if not approved:
-            self._refused = True
-        return approved
+    def _ask(self, prompt: str) -> bool | None:
+        """Raise one card; a refusal is remembered so no other is raised this turn.
+
+        Cards are serialised: a call that waited behind a refused card gets ``None``
+        and raises none of its own.
+        """
+        with self._card_lock:
+            if self._refused:
+                return None
+            approved = bool(self._confirm_callback(prompt))
+            if not approved:
+                self._refused = True
+            return approved
 
     def _already_refused(self, name: str) -> ToolResult:
         return ToolResult(tool_name=name, content=ALREADY_REFUSED, success=False)
@@ -600,8 +609,6 @@ class ToolExecutor:
                     and self._confirm_callback is not None
                     and (not talk_scope.asker() or hit <= cardable)
                 ):
-                    if self._refused:
-                        return self._already_refused(tool_call.name)
                     labels = ", ".join(
                         sorted(label.value for label in effective.labels)
                     )
@@ -610,6 +617,8 @@ class ToolExecutor:
                         f" {params}? [taint: {labels}]"
                     )
                     approved = self._ask(prompt)
+                    if approved is None:
+                        return self._already_refused(tool_call.name)
                     asked = approved
                     put = True
                 if not approved:
@@ -637,23 +646,18 @@ class ToolExecutor:
                 # The sink-policy ask's shape, labels last, so the ApprovalGate
                 # parses the tool name and treats it as a taint ask: no bar and
                 # no ordinary "always approve" answers it.
-                if (
-                    self._refused
-                    and self._interactive
-                    and self._confirm_callback is not None
-                ):
-                    return self._already_refused(tool_call.name)
                 labels = ", ".join(sorted(label.value for label in effective.labels))
                 where = f" [target: {target}]" if target else ""
                 prompt = (
                     f"Allow execution of tool '{tool_call.name}' with args"
                     f" {params}{where}? [taint: {labels}]"
                 )
-                confirmed = bool(
-                    self._interactive
-                    and self._confirm_callback is not None
-                    and self._ask(prompt)
-                )
+                confirmed = False
+                if self._interactive and self._confirm_callback is not None:
+                    answer = self._ask(prompt)
+                    if answer is None:
+                        return self._already_refused(tool_call.name)
+                    confirmed = answer
                 asked = confirmed
                 if not confirmed:
                     violation = (
@@ -699,10 +703,11 @@ class ToolExecutor:
                     ),
                     success=False,
                 )
-            if self._refused:
-                return self._already_refused(tool_call.name)
             prompt = f"Allow execution of tool '{tool_call.name}' with args {params}?"
-            if not self._ask(prompt):
+            answer = self._ask(prompt)
+            if answer is None:
+                return self._already_refused(tool_call.name)
+            if not answer:
                 return ToolResult(
                     tool_name=tool_call.name,
                     # A small model reads a bare "denied" as "try other arguments"
