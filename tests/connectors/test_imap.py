@@ -38,6 +38,16 @@ def _message(
 _HEADER_ONLY = "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"
 
 
+@pytest.fixture(autouse=True)
+def _forget_read_messages():
+    # The text a store-less read keeps lives for the process; tests share UIDs.
+    from openjarvis.connectors import gmail_imap
+
+    gmail_imap._READ.clear()
+    yield
+    gmail_imap._READ.clear()
+
+
 def _authenticated_client(uidvalidity: int = 777) -> MagicMock:
     client = MagicMock()
     client.login.return_value = ("OK", [])
@@ -54,6 +64,9 @@ def _sync_client(raw_email: bytes | None = None, flags: bytes = b"") -> MagicMoc
     def uid(command: str, *args):
         if command == "SEARCH":
             return "OK", [b"41"]
+        if command == "FETCH" and args[1] == "(FLAGS)":
+            assert args[0] == b"41"
+            return "OK", [b"1 (UID 41 FLAGS (" + flags + b"))"]
         if command == "FETCH" and args[1] == _HEADER_ONLY:
             assert args[0] == b"41"
             head = raw_email.split(b"\r\n\r\n", 1)[0]
@@ -759,18 +772,31 @@ def test_a_message_the_store_lacks_is_downloaded_again(tmp_path: Path) -> None:
         assert _fetches(client) == [b"41"]
 
 
-def test_without_a_store_nothing_is_skipped(tmp_path: Path) -> None:
-    # A mail page or digest calls sync() itself and needs fresh bodies and flags.
+def test_without_a_store_a_repeat_read_asks_only_for_flags(tmp_path: Path) -> None:
+    # The mail page and the mail watch call sync() every few minutes for the same
+    # newest messages: a message never changes under its UID, its flags do.
     conn = IMAPConnector(
         email_address="user@example.org",
         app_password="secret",
         credentials_path=str(tmp_path / "imap.json"),
     )
-    for _ in range(2):
-        client = _sync_client()
-        with patch.object(conn, "_make_imap_client", return_value=client):
-            assert len(list(conn.sync())) == 1
-        assert _fetches(client) == [b"41"]
+    first = _sync_client()
+    with patch.object(conn, "_make_imap_client", return_value=first):
+        (before,) = list(conn.sync())
+    assert _fetches(first) == [b"41"]
+    assert before.metadata["seen"] is False
+
+    again = _sync_client(flags=b"\\Seen")
+    with patch.object(conn, "_make_imap_client", return_value=again):
+        (after,) = list(conn.sync())
+    assert _fetches(again) == []
+    assert after.metadata["seen"] is True
+    assert after.content == before.content == "Hello from IMAP test"
+    assert (after.doc_id, after.title, after.metadata["headers"]) == (
+        before.doc_id,
+        before.title,
+        before.metadata["headers"],
+    )
 
 
 def test_a_new_mailbox_generation_forgets_the_cache(tmp_path: Path) -> None:

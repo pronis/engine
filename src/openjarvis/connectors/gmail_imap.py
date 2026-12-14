@@ -15,6 +15,8 @@ import logging
 import os
 import re
 import ssl
+import threading
+from collections import OrderedDict
 from datetime import datetime
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
@@ -42,6 +44,12 @@ _ID_BATCH = 500
 # A cached UID whose message had no body text: nothing reaches the store, so
 # the store can never vouch for it and only the cache remembers it.
 _EMPTY = "empty:"
+# What a store-less read (the mail page, the mail watch, every few minutes) already
+# downloaded, by (account, UIDVALIDITY, UID): header bytes and body text. A message
+# never changes under its UID, so a repeat read asks only for its flags.
+_READ: "OrderedDict[tuple[str, str, str], tuple[bytes, str]]" = OrderedDict()
+_READ_MAX = 500
+_READ_LOCK = threading.Lock()
 #: Headers kept verbatim on each message: enough for a reader to tell a person
 #: from a list or a robot, and an urgent message from the rest, without the body.
 _KEPT_HEADERS = (
@@ -636,28 +644,49 @@ class GmailIMAPConnector(BaseConnector):
                     skipped += 1
                     index += 1
                     continue
+                uid_text = message_uid.decode("ascii", errors="replace")
+                read_key = (em, uidvalidity, uid_text)
+                with _READ_LOCK:
+                    known = _READ.get(read_key) if self.in_store is None else None
+                body = None
                 try:
-                    status, msg_data = imap.uid("FETCH", message_uid, "(FLAGS RFC822)")
-                    message_record = next(
-                        (
-                            item
-                            for item in msg_data or []
-                            if isinstance(item, tuple)
-                            and len(item) > 1
-                            and isinstance(item[1], bytes)
-                        ),
-                        None,
-                    )
-                    if status != "OK" or message_record is None:
-                        index += 1
-                        continue
-                    raw = message_record[1]
-                    # INBOX is selected read-only, so this FETCH never sets \Seen.
-                    flags = imaplib.ParseFlags(message_record[0])
-                    seen = b"\\Seen" in flags
-                    # A star: the owner keeping a mail on purpose.
-                    flagged = b"\\Flagged" in flags
-                    msg = email_lib.message_from_bytes(raw)
+                    if known is not None:
+                        status, msg_data = imap.uid("FETCH", message_uid, "(FLAGS)")
+                        line = next(
+                            (i for i in msg_data or [] if isinstance(i, bytes)), None
+                        )
+                        if status != "OK" or line is None:
+                            index += 1
+                            continue
+                        flags = imaplib.ParseFlags(line)
+                        seen = b"\\Seen" in flags
+                        flagged = b"\\Flagged" in flags
+                        msg = email_lib.message_from_bytes(known[0])
+                        body = known[1]
+                    else:
+                        status, msg_data = imap.uid(
+                            "FETCH", message_uid, "(FLAGS RFC822)"
+                        )
+                        message_record = next(
+                            (
+                                item
+                                for item in msg_data or []
+                                if isinstance(item, tuple)
+                                and len(item) > 1
+                                and isinstance(item[1], bytes)
+                            ),
+                            None,
+                        )
+                        if status != "OK" or message_record is None:
+                            index += 1
+                            continue
+                        raw = message_record[1]
+                        # INBOX is selected read-only, so this FETCH never sets \Seen.
+                        flags = imaplib.ParseFlags(message_record[0])
+                        seen = b"\\Seen" in flags
+                        # A star: the owner keeping a mail on purpose.
+                        flagged = b"\\Flagged" in flags
+                        msg = email_lib.message_from_bytes(raw)
                 except (IMAP4.abort, OSError) as exc:
                     if consecutive_reconnects >= max_reconnects:
                         logger.error(
@@ -697,9 +726,15 @@ class GmailIMAPConnector(BaseConnector):
                 subject = _decode_header(msg.get("Subject", ""))
                 sender = _decode_header(msg.get("From", ""))
                 to = _decode_header(msg.get("To", ""))
-                body = _extract_text_body(msg)
+                if body is None:
+                    body = _extract_text_body(msg)
+                    if self.in_store is None:
+                        head = re.split(rb"\r?\n\r?\n", raw, maxsplit=1)[0]
+                        with _READ_LOCK:
+                            _READ[read_key] = (head + b"\r\n\r\n", body)
+                            while len(_READ) > _READ_MAX:
+                                _READ.popitem(last=False)
                 timestamp = _parse_date(msg)
-                uid_text = message_uid.decode("ascii", errors="replace")
                 message_id = self._message_id(msg, em, uidvalidity, uid_text)
 
                 synced += 1
