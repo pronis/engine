@@ -201,3 +201,29 @@ describe('one copy per box', () => {
     expect(loadCopy(b, copyKey('https://one.example/agent', 'b'))).toBeNull();
   });
 });
+
+// Surface sends the talk.list reply straight to the socket but the snapshot through a queue
+// (gateway.py `private_async` / `emit`), so a reply can pass the snapshot it belongs with.
+describe('the copy files a thread only under the talk it belongs to', () => {
+  const rows = [row('A'), row('B'), row('C')];
+  const texts = (c: Copy) => Object.fromEntries(Object.entries(c.threads).map(([id, t]) => [id, t.messages[0].content]));
+
+  it('a list that passes its snapshot files each thread under its own talk, never the previous one under the new id', () => {
+    const { c } = session([
+      thread('text of A'), list(rows, 'A'),
+      list(rows, 'B'), thread('text of B'),
+      list(rows, 'C'), thread('text of C'),
+    ]);
+    expect(texts(c!)).toEqual({ A: 'text of A', B: 'text of B' });
+  });
+
+  it('a thread that arrives before its list is filed under that list\'s talk', () => {
+    const { c } = session([thread('text of A'), list(rows, 'A'), thread('text of B'), list(rows, 'B')]);
+    expect(texts(c!)).toEqual({ A: 'text of A', B: 'text of B' });
+  });
+
+  it('a repeated list (the probe, one per @jarvis step) keeps the owner', () => {
+    const { s } = session([thread('text of A'), list(rows, 'A'), list(rows, 'A')]);
+    expect(s.owner).toBe('A');
+  });
+});
