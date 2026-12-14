@@ -216,7 +216,13 @@ describe('the copy files a thread only under the talk it belongs to', () => {
       list(rows, 'B'), thread('text of B'),
       list(rows, 'C'), thread('text of C'),
     ]);
-    expect(texts(c!)).toEqual({ A: 'text of A', B: 'text of B' });
+    expect(texts(c!)).toEqual({ A: 'text of A', B: 'text of B', C: 'text of C' });
+  });
+
+  it('on connect the list comes before the live thread, and the thread is saved when it lands', () => {
+    // surface sends the list straight to the socket and the snapshot through its queue.
+    const { c } = session([list(rows, 'A'), thread('text of A')]);
+    expect(texts(c!)).toEqual({ A: 'text of A' });
   });
 
   it('a thread that arrives before its list is filed under that list\'s talk', () => {

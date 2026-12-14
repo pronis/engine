@@ -141,12 +141,14 @@ function settledThread(s: TalkState): TalkMessage[] | null {
   return s.messages.slice(-MAX_MESSAGES).map(clipped);
 }
 
-/** The copy after a frame, or null when nothing is worth writing: only a talk list and a turn's end
- * are, never a streamed token. `prev` and `next` are the state around the frame. */
+/** The copy after a frame, or null when nothing is worth writing: only a talk list, the thread a
+ * list was waiting for and a turn's end are, never a streamed token. `prev` and `next` are the state around the frame. */
 export function nextCopy(copy: Copy | null, prev: TalkState, next: TalkState, ev: Frame, now: number): Copy | null {
   const listed = ev?.type === 'CUSTOM' && ev.name === 'talk.list' && !ev.value?.error;
   const ended = prev.replying && !next.replying;
-  if (!listed && !ended) return null;
+  // A thread the last list was waiting for: the list passed it, so this snapshot is that talk's.
+  const paired = ev?.type === 'MESSAGES_SNAPSHOT' && prev.next !== null && next.owner === prev.next;
+  if (!listed && !ended && !paired) return null;
   const messages = settledThread(next);
   if (!listed && !messages) return null;
   const talks = listed ? keptTalks(next.talks, next.current) : copy?.talks ?? keptTalks(next.talks, next.current);
