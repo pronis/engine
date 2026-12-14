@@ -120,6 +120,12 @@ class SyncEngine:
         items_ingested = 0
         current_cursor: Optional[str] = prior_cursor
 
+        # A connector that can skip what is already stored (IMAP, whose fetch is
+        # the whole message) asks the store; the pipeline's own dedup comes only
+        # after the bytes have been downloaded.
+        if hasattr(connector, "in_store"):
+            connector.in_store = self._is_stored
+
         try:
             doc_iter = connector.sync(since=since, cursor=prior_cursor)
 
@@ -180,6 +186,15 @@ class SyncEngine:
             last_sync=sync_started_at,
         )
         return items_ingested
+
+    def _is_stored(self, doc_id: str) -> bool:
+        """True when the knowledge store holds the body of *doc_id* (``source:native``)."""
+        try:
+            return bool(
+                self._pipeline._store.chunk_hashes(doc_id, doc_id.partition(":")[2])
+            )
+        except Exception:
+            return False
 
     def close(self) -> None:
         """Close the checkpoint database connection."""

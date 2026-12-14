@@ -308,6 +308,9 @@ class IMAPConnector(GmailIMAPConnector):
             raise last_error
         raise OSError(f"Unable to connect to IMAP host '{normalized_host}'")
 
+    def _stored_id(self, doc_id: str) -> str:
+        return doc_id.replace("gmail:", f"{self.connector_id}:", 1)
+
     def sync(
         self,
         *,

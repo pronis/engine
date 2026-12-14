@@ -693,3 +693,96 @@ def test_mark_seen_refuses_a_new_mailbox_generation_a_set_or_a_stranger(
         with pytest.raises(ValueError):
             conn.mark_seen("user@example.org", "1:*", "777")
     client.uid.assert_not_called()
+
+
+def _fetches(client: MagicMock) -> list[bytes]:
+    return [c.args[1] for c in client.uid.call_args_list if c.args[0] == "FETCH"]
+
+
+def test_a_message_already_stored_is_not_downloaded_again(tmp_path: Path) -> None:
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    stored: set[str] = set()
+    conn.in_store = lambda doc_id: doc_id in stored
+
+    first = _sync_client()
+    with patch.object(conn, "_make_imap_client", return_value=first):
+        docs = list(conn.sync())
+    assert _fetches(first) == [b"41"]
+    stored.update(d.doc_id for d in docs)
+
+    again = _sync_client()
+    with patch.object(conn, "_make_imap_client", return_value=again):
+        assert list(conn.sync()) == []
+    assert _fetches(again) == []  # no RFC822 for what the store already holds
+
+
+def test_a_message_the_store_lacks_is_downloaded_again(tmp_path: Path) -> None:
+    # The cache only remembers; the store decides. A sync cut short or an ingest
+    # that failed leaves the message out of the store, so it must come back.
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    conn.in_store = lambda doc_id: False
+    for _ in range(2):
+        client = _sync_client()
+        with patch.object(conn, "_make_imap_client", return_value=client):
+            assert len(list(conn.sync())) == 1
+        assert _fetches(client) == [b"41"]
+
+
+def test_without_a_store_nothing_is_skipped(tmp_path: Path) -> None:
+    # A mail page or digest calls sync() itself and needs fresh bodies and flags.
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    for _ in range(2):
+        client = _sync_client()
+        with patch.object(conn, "_make_imap_client", return_value=client):
+            assert len(list(conn.sync())) == 1
+        assert _fetches(client) == [b"41"]
+
+
+def test_a_new_mailbox_generation_forgets_the_cache(tmp_path: Path) -> None:
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    conn.in_store = lambda doc_id: True
+    with patch.object(conn, "_make_imap_client", return_value=_sync_client()):
+        list(conn.sync())  # UIDVALIDITY 777: the first run has no cache, so it fetches
+    other = _sync_client()
+    other.response.return_value = ("UIDVALIDITY", [b"888"])
+    with patch.object(conn, "_make_imap_client", return_value=other):
+        assert len(list(conn.sync())) == 1
+    assert _fetches(other) == [b"41"]
+
+
+def test_the_sync_engine_gives_the_connector_the_store(tmp_path: Path) -> None:
+    from openjarvis.connectors.pipeline import IngestionPipeline
+    from openjarvis.connectors.store import KnowledgeStore
+    from openjarvis.connectors.sync_engine import SyncEngine
+
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    store = KnowledgeStore(db_path=str(tmp_path / "k.db"))
+    with SyncEngine(IngestionPipeline(store), state_db=str(tmp_path / "s.db")) as eng:
+        first = _sync_client()
+        with patch.object(conn, "_make_imap_client", return_value=first):
+            assert eng.sync(conn) == 1
+        assert _fetches(first) == [b"41"]
+        again = _sync_client()
+        with patch.object(conn, "_make_imap_client", return_value=again):
+            assert eng.sync(conn) == 0
+        assert _fetches(again) == []

@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import email as email_lib
 import imaplib
+import json
 import logging
+import os
 import ssl
 from datetime import datetime
 from email.header import decode_header
 from email.utils import parsedate_to_datetime
 from imaplib import IMAP4
-from typing import Iterator, List, Optional
+from pathlib import Path
+from typing import Callable, Dict, Iterator, List, Optional
 
 from openjarvis.connectors._stubs import BaseConnector, Document, SyncStatus
 from openjarvis.connectors.oauth import delete_tokens, load_tokens, save_tokens
@@ -201,6 +204,37 @@ class GmailIMAPConnector(BaseConnector):
         # Set on the per-account connectors `accounts()` builds, so one of them
         # never reads the `others` list again.
         self._account_only = False
+        # Asked "is this document already stored?" with its stored id. Set by
+        # the sync engine, which owns the knowledge store; None (a mail page, a
+        # digest) means nothing is skipped. A message is only ever skipped when
+        # this says yes, so a sync cut short or an ingest that failed re-fetches.
+        self.in_store: Optional[Callable[[str], bool]] = None
+
+    def _stored_id(self, doc_id: str) -> str:
+        """The id a document is stored under, from the id `_sync_account` builds."""
+        return doc_id
+
+    def _uid_cache_path(self) -> Path:
+        """Beside the credentials: which UID of which mailbox became which doc_id."""
+        creds = Path(self._credentials_path)
+        return creds.with_name(f"{creds.stem}.uids.json")
+
+    def _load_uid_cache(self) -> Dict[str, Dict[str, str]]:
+        try:
+            data = json.loads(self._uid_cache_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _save_uid_cache(self, cache: Dict[str, Dict[str, str]]) -> None:
+        path = self._uid_cache_path()
+        tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp.write_text(json.dumps(cache), encoding="utf-8")
+            os.replace(tmp, path)
+        except OSError as exc:
+            logger.warning("IMAP UID cache not saved: %s", exc)
 
     def _resolve_credentials(self) -> tuple[str, str]:
         """Return (email, password) — direct args take priority."""
@@ -420,6 +454,7 @@ class GmailIMAPConnector(BaseConnector):
             )
             account._account_only = True
             account._credentials_validated = True
+            account.in_store = self.in_store
             found.append(account)
         return found
 
@@ -490,6 +525,9 @@ class GmailIMAPConnector(BaseConnector):
             return
 
         synced = 0
+        unsaved = 0
+        skipped = 0
+        cache: Dict[str, Dict[str, str]] = {}
         try:
             uidvalidity = str(getattr(imap, _UIDVALIDITY_ATTRIBUTE))
             # SEARCH ALL is deliberate: pipeline dedup makes a complete scan
@@ -501,6 +539,14 @@ class GmailIMAPConnector(BaseConnector):
                 return
             message_uids = data[0].split() if data[0] else []
             self._items_total = len(message_uids)
+            # What an earlier sync already turned into stored documents is not
+            # downloaded again: RFC822 is the whole message with attachments.
+            # The cache keys on the mailbox generation, so a new one starts over.
+            cache_key = f"{em}|{uidvalidity}"
+            cache = self._load_uid_cache()
+            for stale in [k for k in cache if k.startswith(f"{em}|") and k != cache_key]:
+                del cache[stale]
+            fetched = cache.setdefault(cache_key, {})
             ordered = list(reversed(message_uids))
             if self._max_messages is not None and self._max_messages > 0:
                 ordered = ordered[: self._max_messages]
@@ -510,6 +556,11 @@ class GmailIMAPConnector(BaseConnector):
             index = 0
             while index < len(ordered):
                 message_uid = ordered[index]
+                kept = fetched.get(message_uid.decode("ascii", errors="replace"))
+                if kept and self.in_store is not None and self.in_store(self._stored_id(kept)):
+                    skipped += 1
+                    index += 1
+                    continue
                 try:
                     status, msg_data = imap.uid("FETCH", message_uid, "(FLAGS RFC822)")
                     message_record = next(
@@ -585,6 +636,11 @@ class GmailIMAPConnector(BaseConnector):
                 synced += 1
                 index += 1
                 consecutive_reconnects = 0
+                fetched[uid_text] = f"gmail:{message_id}"
+                unsaved += 1
+                if unsaved >= 100:
+                    self._save_uid_cache(cache)
+                    unsaved = 0
                 yield Document(
                     doc_id=f"gmail:{message_id}",
                     source="gmail",
@@ -617,6 +673,10 @@ class GmailIMAPConnector(BaseConnector):
         finally:
             self._close_imap(imap)
             self._items_synced = synced
+            if unsaved:
+                self._save_uid_cache(cache)
+            if skipped:
+                logger.info("IMAP %s: %d messages already stored, not downloaded", em, skipped)
 
     def sync_status(self) -> SyncStatus:
         return SyncStatus(
