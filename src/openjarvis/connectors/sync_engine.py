@@ -188,7 +188,7 @@ class SyncEngine:
         return items_ingested
 
     def _is_stored(self, doc_id: str) -> bool:
-        """True when the knowledge store holds the body of *doc_id* (``source:native``)."""
+        """Whether the store holds the body of *doc_id* (``source:native``)."""
         try:
             return bool(
                 self._pipeline._store.chunk_hashes(doc_id, doc_id.partition(":")[2])

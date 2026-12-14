@@ -35,6 +35,9 @@ def _message(
     )
 
 
+_HEADER_ONLY = "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"
+
+
 def _authenticated_client(uidvalidity: int = 777) -> MagicMock:
     client = MagicMock()
     client.login.return_value = ("OK", [])
@@ -51,6 +54,21 @@ def _sync_client(raw_email: bytes | None = None, flags: bytes = b"") -> MagicMoc
     def uid(command: str, *args):
         if command == "SEARCH":
             return "OK", [b"41"]
+        if command == "FETCH" and args[1] == _HEADER_ONLY:
+            assert args[0] == b"41"
+            head = raw_email.split(b"\r\n\r\n", 1)[0]
+            ids = [
+                line
+                for line in head.split(b"\r\n")
+                if line.lower().startswith(b"message-id:")
+            ]
+            return "OK", [
+                (
+                    b"1 (UID 41 BODY[HEADER.FIELDS (MESSAGE-ID)] {1})",
+                    b"\r\n".join(ids) + b"\r\n\r\n",
+                ),
+                b")",
+            ]
         if command == "FETCH":
             assert args == (b"41", "(FLAGS RFC822)")
             return "OK", [(b"41 (FLAGS (" + flags + b") RFC822 {1})", raw_email)]
@@ -696,7 +714,12 @@ def test_mark_seen_refuses_a_new_mailbox_generation_a_set_or_a_stranger(
 
 
 def _fetches(client: MagicMock) -> list[bytes]:
-    return [c.args[1] for c in client.uid.call_args_list if c.args[0] == "FETCH"]
+    """The UIDs whose whole message (RFC822) was downloaded."""
+    return [
+        c.args[1]
+        for c in client.uid.call_args_list
+        if c.args[0] == "FETCH" and "RFC822" in c.args[2]
+    ]
 
 
 def test_a_message_already_stored_is_not_downloaded_again(tmp_path: Path) -> None:
@@ -762,8 +785,13 @@ def test_a_new_mailbox_generation_forgets_the_cache(tmp_path: Path) -> None:
     other = _sync_client()
     other.response.return_value = ("UIDVALIDITY", [b"888"])
     with patch.object(conn, "_make_imap_client", return_value=other):
-        assert len(list(conn.sync())) == 1
-    assert _fetches(other) == [b"41"]
+        list(conn.sync())
+    # The old generation's UIDs are gone; UID 41 is known again only because
+    # the store vouched for its Message-ID under the new one.
+    assert set(json.loads(conn._uid_cache_path().read_text())) == {
+        "user@example.org|888"
+    }
+    assert _fetches(other) == []
 
 
 def test_the_sync_engine_gives_the_connector_the_store(tmp_path: Path) -> None:
@@ -786,3 +814,67 @@ def test_the_sync_engine_gives_the_connector_the_store(tmp_path: Path) -> None:
         with patch.object(conn, "_make_imap_client", return_value=again):
             assert eng.sync(conn) == 0
         assert _fetches(again) == []
+
+
+def test_a_stored_message_is_known_by_its_header_alone(tmp_path: Path) -> None:
+    # The first sync after this fix, or a lost cache: the cache is empty, but the
+    # store already holds the mailbox. Only the Message-ID crosses the wire.
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    stored: set[str] = set()
+    conn.in_store = lambda doc_id: doc_id in stored
+    with patch.object(conn, "_make_imap_client", return_value=_sync_client()):
+        stored.update(d.doc_id for d in conn.sync())
+    assert stored == {"imap:<test123@test.com>"}
+    conn._uid_cache_path().unlink()
+
+    again = _sync_client()
+    with patch.object(conn, "_make_imap_client", return_value=again):
+        assert list(conn.sync()) == []
+    assert _fetches(again) == []
+    assert json.loads(conn._uid_cache_path().read_text())  # learned, kept for next time
+
+
+def test_a_message_without_a_body_is_downloaded_once(tmp_path: Path) -> None:
+    # No body text means no stored chunk, so the store never says "held": the
+    # cache alone must remember it, or it comes down on every round.
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    conn.in_store = lambda doc_id: False
+    bodiless = _message().rsplit(b"\r\n\r\n", 1)[0] + b"\r\n\r\n"
+    first = _sync_client(bodiless)
+    with patch.object(conn, "_make_imap_client", return_value=first):
+        assert len(list(conn.sync())) == 1
+    assert _fetches(first) == [b"41"]
+    again = _sync_client(bodiless)
+    with patch.object(conn, "_make_imap_client", return_value=again):
+        assert list(conn.sync()) == []
+    assert _fetches(again) == []
+
+
+def test_the_uid_after_the_header_literal_is_read_too(tmp_path: Path) -> None:
+    # Gmail-style servers answer "(BODY[...] {n}" <literal> " UID 41)".
+    conn = IMAPConnector(
+        email_address="user@example.org",
+        app_password="secret",
+        credentials_path=str(tmp_path / "imap.json"),
+    )
+    conn.in_store = lambda doc_id: doc_id == "imap:<test123@test.com>"
+    client = _authenticated_client()
+
+    def uid(command: str, *args):
+        if command == "SEARCH":
+            return "OK", [b"41"]
+        assert args[1] == _HEADER_ONLY, "the whole message was asked for"
+        head = b"Message-ID: <test123@test.com>\r\n\r\n"
+        return "OK", [(b"1 (BODY[HEADER.FIELDS (MESSAGE-ID)] {1}", head), b" UID 41)"]
+
+    client.uid.side_effect = uid
+    with patch.object(conn, "_make_imap_client", return_value=client):
+        assert list(conn.sync()) == []

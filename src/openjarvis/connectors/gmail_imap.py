@@ -13,6 +13,7 @@ import imaplib
 import json
 import logging
 import os
+import re
 import ssl
 from datetime import datetime
 from email.header import decode_header
@@ -34,6 +35,13 @@ _IMAP_TIMEOUT_SECONDS = 30
 _SECURITY_TLS = "tls"
 _SECURITY_STARTTLS = "starttls"
 _UIDVALIDITY_ATTRIBUTE = "_openjarvis_uidvalidity"
+# Only the header that names a message: what a sync asks of a UID it has no
+# record of before deciding to download the whole message.
+_ID_ONLY = "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"
+_ID_BATCH = 500
+# A cached UID whose message had no body text: nothing reaches the store, so
+# the store can never vouch for it and only the cache remembers it.
+_EMPTY = "empty:"
 #: Headers kept verbatim on each message: enough for a reader to tell a person
 #: from a list or a robot, and an urgent message from the rest, without the body.
 _KEPT_HEADERS = (
@@ -225,6 +233,63 @@ class GmailIMAPConnector(BaseConnector):
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
+
+    def _message_id(self, msg, em: str, uidvalidity: str, uid_text: str) -> str:
+        # A further account's UIDs can repeat the first one's; its address
+        # keeps the fallback id apart, the first's stays as it always was.
+        return _decode_header(msg.get("Message-ID", "")) or (
+            f"{em}:{uidvalidity}:{uid_text}"
+            if self._account_only
+            else f"{uidvalidity}:{uid_text}"
+        )
+
+    def _learn_stored(
+        self,
+        imap,
+        uids: List[bytes],
+        fetched: Dict[str, str],
+        em: str,
+        uidvalidity: str,
+    ) -> int:
+        """Record each uncached UID whose message the store already holds, from its
+        Message-ID alone; returns how many were learned. A cache that is new (the
+        first sync after an upgrade) or lost would otherwise download the mailbox."""
+        unknown = [
+            u for u in uids if u.decode("ascii", errors="replace") not in fetched
+        ]
+        learned = 0
+        for start in range(0, len(unknown), _ID_BATCH):
+            try:
+                status, data = imap.uid(
+                    "FETCH", b",".join(unknown[start : start + _ID_BATCH]), _ID_ONLY
+                )
+            except (IMAP4.error, OSError) as exc:
+                # The full fetch below reconnects; at worst these download as before.
+                logger.warning("IMAP %s: Message-ID lookup failed: %s", em, exc)
+                return learned
+            if status != "OK":
+                return learned
+            data = data or []
+            for at, item in enumerate(data):
+                if not (
+                    isinstance(item, tuple)
+                    and len(item) > 1
+                    and isinstance(item[1], bytes)
+                ):
+                    continue
+                # Servers put the UID before the literal or after it.
+                after = data[at + 1] if at + 1 < len(data) else b""
+                around = (item[0] or b"") + (after if isinstance(after, bytes) else b"")
+                match = re.search(rb"\bUID (\d+)", around)
+                if not match:
+                    continue
+                uid_text = match.group(1).decode("ascii")
+                msg = email_lib.message_from_bytes(item[1])
+                doc_id = f"gmail:{self._message_id(msg, em, uidvalidity, uid_text)}"
+                if self.in_store(self._stored_id(doc_id)):
+                    fetched[uid_text] = doc_id
+                    learned += 1
+        return learned
 
     def _save_uid_cache(self, cache: Dict[str, Dict[str, str]]) -> None:
         path = self._uid_cache_path()
@@ -544,12 +609,16 @@ class GmailIMAPConnector(BaseConnector):
             # The cache keys on the mailbox generation, so a new one starts over.
             cache_key = f"{em}|{uidvalidity}"
             cache = self._load_uid_cache()
-            for stale in [k for k in cache if k.startswith(f"{em}|") and k != cache_key]:
+            for stale in [
+                k for k in cache if k.startswith(f"{em}|") and k != cache_key
+            ]:
                 del cache[stale]
             fetched = cache.setdefault(cache_key, {})
             ordered = list(reversed(message_uids))
             if self._max_messages is not None and self._max_messages > 0:
                 ordered = ordered[: self._max_messages]
+            if self.in_store is not None:
+                unsaved += self._learn_stored(imap, ordered, fetched, em, uidvalidity)
 
             max_reconnects = 5
             consecutive_reconnects = 0
@@ -557,7 +626,13 @@ class GmailIMAPConnector(BaseConnector):
             while index < len(ordered):
                 message_uid = ordered[index]
                 kept = fetched.get(message_uid.decode("ascii", errors="replace"))
-                if kept and self.in_store is not None and self.in_store(self._stored_id(kept)):
+                if (
+                    kept
+                    and self.in_store is not None
+                    and (
+                        kept.startswith(_EMPTY) or self.in_store(self._stored_id(kept))
+                    )
+                ):
                     skipped += 1
                     index += 1
                     continue
@@ -625,18 +700,14 @@ class GmailIMAPConnector(BaseConnector):
                 body = _extract_text_body(msg)
                 timestamp = _parse_date(msg)
                 uid_text = message_uid.decode("ascii", errors="replace")
-                # A further account's UIDs can repeat the first one's; its address
-                # keeps the fallback id apart, the first's stays as it always was.
-                message_id = _decode_header(msg.get("Message-ID", "")) or (
-                    f"{em}:{uidvalidity}:{uid_text}"
-                    if self._account_only
-                    else f"{uidvalidity}:{uid_text}"
-                )
+                message_id = self._message_id(msg, em, uidvalidity, uid_text)
 
                 synced += 1
                 index += 1
                 consecutive_reconnects = 0
-                fetched[uid_text] = f"gmail:{message_id}"
+                fetched[uid_text] = (
+                    "" if body.strip() else _EMPTY
+                ) + f"gmail:{message_id}"
                 unsaved += 1
                 if unsaved >= 100:
                     self._save_uid_cache(cache)
@@ -676,7 +747,9 @@ class GmailIMAPConnector(BaseConnector):
             if unsaved:
                 self._save_uid_cache(cache)
             if skipped:
-                logger.info("IMAP %s: %d messages already stored, not downloaded", em, skipped)
+                logger.info(
+                    "IMAP %s: %d messages already stored, not downloaded", em, skipped
+                )
 
     def sync_status(self) -> SyncStatus:
         return SyncStatus(
