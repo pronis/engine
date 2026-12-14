@@ -144,13 +144,13 @@ async def talk(ws):
                 TALKS["current"] = frame["id"]
                 LIVE[:] = opened["messages"]
                 await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))
-                await ws.send(custom("talk.list", TALKS))
+                await ws.send(custom("talk.list", listing()))
         elif frame.get("type") == "talk.delete":
             if frame.get("id") == TALKS["current"]:
                 await ws.send(custom("talk.list", {"error": "the talk on screen cannot be deleted; open another one first"}))
             else:
                 TALKS["talks"] = [t for t in TALKS["talks"] if t["id"] != frame.get("id")]
-                await ws.send(custom("talk.list", TALKS))
+                await ws.send(custom("talk.list", listing()))
         elif frame.get("type") == "chat":
             TURN.append(asyncio.ensure_future(reply(ws, frame)))
         elif frame.get("type") == "chat.regenerate":
