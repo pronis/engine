@@ -15,7 +15,7 @@ from typing import Any, Dict, List, Optional
 
 from openjarvis.core.config import load_config
 from openjarvis.core.events import EventBus, EventType
-from openjarvis.core.types import Conversation, Message, Role, ToolResult
+from openjarvis.core.types import Conversation, Message, Role, ToolCall, ToolResult
 from openjarvis.engine._stubs import InferenceEngine
 from openjarvis.security import model_egress
 
@@ -534,6 +534,19 @@ class ToolUsingAgent(BaseAgent):
         if self._loop_guard is not None:
             self._loop_guard.reset()
         super()._emit_turn_start(input)
+
+    def _execute_guarded(self, tool_call: ToolCall) -> ToolResult:
+        """Run one call through the loop guard (search budget, repeats), then the
+        executor; a blocked call does not run and its result says why."""
+        if self._loop_guard is not None:
+            verdict = self._loop_guard.check_call(tool_call.name, tool_call.arguments)
+            if verdict.blocked:
+                return ToolResult(
+                    tool_name=tool_call.name,
+                    content=f"Loop guard: {verdict.reason}",
+                    success=False,
+                )
+        return self._executor.execute(tool_call)
 
     def _build_messages(
         self,
