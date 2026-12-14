@@ -1514,6 +1514,17 @@ async def _stream_managed_agent(
         collected_tool_calls: List[Dict[str, Any]] = []
         messages_for_llm = list(llm_messages)
         turns = 0
+        # This loop is not a ToolUsingAgent, so it carried no guard and a reply made
+        # 30 web_search calls against a budget of 3 (2026-12-14). One per request.
+        from openjarvis.agents.loop_guard import LoopGuard, LoopGuardConfig
+
+        # The box's budget from the config this route already holds: load_config
+        # would re-configure the taint detector on every request.
+        guard_config = LoopGuardConfig()
+        box_budget = getattr(getattr(app_config, "agent", None), "search_budget", None)
+        if isinstance(box_budget, int):
+            guard_config.search_budget = box_budget
+        loop_guard = LoopGuard(guard_config, bus=bus) if guard_config.enabled else None
 
         import time as _lgtime
 
@@ -1631,7 +1642,14 @@ async def _stream_managed_agent(
                     tool_start_ms = _time.monotonic() * 1000
 
                     try:
-                        if tool_name in resolved_by_name:
+                        verdict = (
+                            loop_guard.check_call(tool_name, tool_args or "")
+                            if loop_guard is not None
+                            else None
+                        )
+                        if verdict is not None and verdict.blocked:
+                            tool_result_content = f"Loop guard: {verdict.reason}"
+                        elif tool_name in resolved_by_name:
                             # Off the loop: a gated tool blocks until
                             # /v1/approvals answers, which this loop serves.
                             result = await asyncio.to_thread(

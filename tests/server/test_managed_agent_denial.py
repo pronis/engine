@@ -64,7 +64,8 @@ class _Keeps:
         yield StreamChunk(finish_reason="stop")
 
 
-async def _run(engine, monkeypatch, answer: bool, taint: bool, max_turns: int = 12):
+async def _run(engine, monkeypatch, answer: bool, taint: bool, max_turns: int = 12,
+               budget: int | None = None):
     RUNS.clear()
     asked: list[str] = []
     monkeypatch.setattr(
@@ -83,6 +84,8 @@ async def _run(engine, monkeypatch, answer: bool, taint: bool, max_turns: int = 
     manager = MagicMock()
     manager.list_messages.return_value = []
     box = SimpleNamespace(memory_files=None, system_prompt=None)
+    if budget is not None:
+        box.agent = SimpleNamespace(max_turns=max_turns, search_budget=budget)
     app_state = SimpleNamespace(
         config=box, memory_backend=None, channel_backend=None,
         channel_bridge=None, _mcp_clients=[], _mcp_tools_cache=([], {}),
@@ -122,3 +125,18 @@ async def test_a_denial_ends_the_tool_calls_and_the_model_answers(monkeypatch):
     assert text.endswith("why did you refuse?")
     assert "do not retry" in engine.last_user.lower()
 
+
+@pytest.mark.asyncio
+async def test_the_fourth_web_search_does_not_run(monkeypatch):
+    engine = _Keeps()
+    text, asked = await _run(engine, monkeypatch, answer=True, taint=False)
+    assert asked == []
+    assert len(RUNS) == 3
+    assert engine.offered[-1] is False
+    assert text
+
+
+@pytest.mark.asyncio
+async def test_the_boxes_search_budget_applies(monkeypatch):
+    await _run(_Keeps(), monkeypatch, answer=True, taint=False, budget=1)
+    assert len(RUNS) == 1
