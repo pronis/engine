@@ -76,13 +76,8 @@ export default function TalkPage() {
   const shown = shownMessages(talk);
   useEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [shown]);
 
-  // A talk read while an answer was coming becomes the live one when it ends, so Send lands in it.
-  // An @jarvis turn's talk is not taken over while it answers: its own end opens it.
-  const viewId = talk.view?.id;
-  const goLive = !!viewId && !talk.replying && !stoppable;
-  useEffect(() => {
-    if (goLive) sendTalk({ type: 'talk.open', id: viewId });
-  }, [goLive, viewId]);
+  // A talk read while an answer was coming stays read: talk.open would make it the box's live talk,
+  // the cockpit's too, and the phone never moves that on its own. Tapping it in the list does.
 
   const ask = sendTalk;
   // A failed answer comes back as an error: the card is answerable again.
@@ -191,7 +186,7 @@ export default function TalkPage() {
         <p className="px-4 py-1 text-xs shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
           {stoppable
             ? 'Still answering this chat message: its tool calls show here as it makes them, its reply when it ends.'
-            : 'Reading. The answer goes on; this talk takes over when it ends.'}
+            : 'Reading. When the answer ends, tap this talk in the list to open it and see the final reply.'}
         </p>
       )}
 
