@@ -5,8 +5,9 @@ back as a view to read and the live thread resent right after (a resync), a talk
 approval to every open socket on a GET of /push-approval (the notification check), and every open
 socket cut without a close on a GET of /drop (what a phone sees when Android or the network drops
 its link in the background; a reply in flight goes on, as surface's does), or left open but silent both ways on a GET of /stall (a link that died with no reset: the phone changed network while it slept). Every frame the page sends is appended to the log.
+With JARVIS=<seconds per step> in the environment, a talk in a chat room is written by an @jarvis turn: its row is `answering` with `steps` rising (a talk.list to every socket on each), a talk.open of it comes back as a view with the tool calls made so far, and `chat.stop` naming it ends the turn.
 Usage: faketalk.py <port> <log> [seconds before the tool call]   (EvolveJarvis/.venv has websockets)"""
-import asyncio, json, sys, time
+import asyncio, json, os, sys, time
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
@@ -36,6 +37,44 @@ TALKS = {"current": "t-now", "talks": [
     {"id": "t-now", "title": "Plan the week", "updated": "", "count": 2},
     {"id": "t-old", "title": "Old talk about trains", "updated": "2026-11-01T10:00:00", "count": 6}]}
 
+JARVIS = float(os.environ.get("JARVIS", 0))
+J = {"steps": 0, "running": False, "stopped": False, "started": False}
+JID = "j-room"
+JSTEPS = 6
+
+def jmessages():
+    done = not J["running"]
+    tools = [{"id": f"jc{i}", "name": "web_search", "args": '{"query": "lunch places near the office"}',
+              "result": "3 results" if done or i < J["steps"] else None, "at": 0} for i in range(max(1, (J["steps"] + 1) // 2))] if J["steps"] else []
+    reply = {"id": "j2", "role": "assistant", "content": "" if J["running"] else ("Stopped." if J["stopped"] else "Two places are open."), "tools": tools}
+    return [{"id": "j1", "role": "user", "content": "@jarvis where can we have lunch?"}, *([reply] if tools or not J["running"] else [])]
+
+def listing():
+    rows = list(TALKS["talks"])
+    if JARVIS:
+        rows.insert(0, {"id": JID, "title": "Lunch with the team", "updated": "2026-12-14T12:00:00", "count": 1 if J["running"] else 2,
+                        **({"answering": True, "steps": J["steps"]} if J["running"] else {}), "source": {"kind": "jarvis"}})
+    return {**TALKS, "talks": rows}
+
+async def broadcast(frame):
+    for other in list(SOCKETS - STALLED):
+        try:
+            await other.send(frame)
+        except ConnectionClosed:
+            pass
+
+async def jarvis_turn():
+    J["running"] = True
+    await broadcast(custom("talk.list", listing()))
+    for i in range(1, JSTEPS + 1):
+        await asyncio.sleep(JARVIS)
+        if not J["running"]:
+            return
+        J["steps"] = i
+        await broadcast(custom("talk.list", listing()))
+    J["running"] = False
+    await broadcast(custom("talk.list", listing()))
+
 def http(connection, request):
     if request.path == "/talk":
         return None
@@ -59,6 +98,9 @@ def http(connection, request):
 
 async def handler(ws):
     SOCKETS.add(ws)
+    if JARVIS and not J["started"]:
+        J["started"] = True
+        asyncio.ensure_future(jarvis_turn())
     try:
         await talk(ws)
     finally:
@@ -82,14 +124,19 @@ async def talk(ws):
             await ws.send(ev("ACTIVITY_SNAPSHOT", messageId=f"approval-{frame['id']}",
                              activityType="approval", content={"status": frame["decision"], **done}))
         elif frame.get("type") == "talk.list":
-            await ws.send(custom("talk.list", TALKS))
+            await ws.send(custom("talk.list", listing()))
+        elif frame.get("type") == "chat.stop" and frame.get("talk") == JID:
+            J["running"], J["stopped"] = False, True
+            await broadcast(custom("talk.list", listing()))
         elif frame.get("type") == "talk.open":
             # surface's switch_talk: during an answer the talk comes back to read, not live.
             opened = {"id": frame["id"], "messages": [
                 {"id": "o1", "role": "user", "content": "When does the train leave?"},
                 {"id": "o2", "role": "assistant", "content": "At 9:12 from platform 4."}]}
-            if TURN:
-                await ws.send(custom("talk.list", {**TALKS, "view": opened}))
+            if frame["id"] == JID:
+                opened = {"id": JID, "messages": jmessages()}
+            if TURN or J["running"]:
+                await ws.send(custom("talk.list", {**listing(), "view": opened}))
                 # What surface sends a client that fell 256 frames behind, or one that reconnects.
                 await asyncio.sleep(0.3)
                 await ws.send(ev("MESSAGES_SNAPSHOT", messages=LIVE))

@@ -8,7 +8,7 @@ import type { PendingApproval } from './api';
 import { ANSWER_READY_TITLE, notifyWhenAway } from './answer-notify';
 import { registry } from './sources';
 import {
-  approvalFrame, connectTalk, initialTalk, reduce, talkSocketUrl, untold,
+  approvalFrame, closeView, connectTalk, initialTalk, reduce, reopen, talkSocketUrl, untold,
   type Frame, type LinkStatus, type TalkLink, type TalkState,
 } from './talk';
 
@@ -30,6 +30,8 @@ const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: stri
 // A question asked from this app and not yet answered: only its answer is told, never the turns
 // the owner runs at his desk in the cockpit.
 let asked = false;
+// How far the @jarvis turn on screen was when its talk was last drawn (talk.ts `reopen`).
+let viewedSteps: number | null = null;
 
 /** Where an answer to a question asked here is told once it ends: nowhere while Talk is on screen;
  * by the Android listener while the app is in the background (the page may be frozen); by a
@@ -88,7 +90,13 @@ export function startTalk(): void {
   }
   link = connectTalk(
     url,
-    (frame) => set({ ...live, talk: reduce(live.talk, frame) }),
+    (frame) => {
+      const talk = reduce(live.talk, frame);
+      const again = reopen(talk, frame, viewedSteps);
+      viewedSteps = again.viewed;
+      set({ ...live, talk });
+      if (again.open) sendTalk({ type: 'talk.open', id: again.open });
+    },
     (status, reason) => set({ ...live, status, reason }),
   );
 }
@@ -104,6 +112,11 @@ export function sendTalk(frame: Frame): boolean {
     }
   }
   return sent;
+}
+
+/** Back to the live talk from one being read: nothing to ask the box, the live thread was never left. */
+export function leaveView(): void {
+  set({ ...live, talk: closeView(live.talk) });
 }
 
 export function answerApproval(id: string, decision: 'approve' | 'deny'): boolean {

@@ -42,6 +42,10 @@ export interface TalkEntry {
   title: string;
   updated: string;
   count: number;
+  /** an @jarvis turn in a chat is still writing this talk (surface gateway.talk_listing) */
+  answering?: boolean;
+  /** how far that turn is: its tool calls started and answered */
+  steps?: number;
 }
 
 export interface TalkState {
@@ -119,6 +123,49 @@ export function approvalOf(id: string, value: Frame = {}): TalkApproval {
     ...(payload.preview ? { preview: String(payload.preview) } : {}),
     ...(Object.keys(value).length ? { row: value } : {}),
   };
+}
+
+/** The only frame that stops an @jarvis turn: the id names the talk it is writing; without one
+ * the frame stops the cockpit's own live turn. */
+export function stopFrame(talk?: string | null): Frame {
+  return talk ? { type: 'chat.stop', talk } : { type: 'chat.stop' };
+}
+
+/** The talk on screen, when an @jarvis turn is still writing it: it stays read-only, shows its
+ * steps, and the Send button is Stop. null otherwise. */
+export function answeringView(s: TalkState): string | null {
+  const id = s.view?.id;
+  return id && s.talks.find((t) => t.id === id)?.answering ? id : null;
+}
+
+/** The button reads Stop while the cockpit's own turn or an @jarvis turn on screen is answering. */
+export const stopping = (s: TalkState): boolean => s.replying || answeringView(s) !== null;
+
+/** What the Send/Stop button sends: Stop names the @jarvis talk on screen, or none for the live turn;
+ * Send only in the live talk, never into one being read. null: nothing to send. */
+export function submitFrame(s: TalkState, draft: string, live: boolean): Frame | null {
+  if (stopping(s)) return stopFrame(answeringView(s));
+  const text = draft.trim();
+  if (!text || !live || s.view) return null;
+  return chatFrame(s.messages, text);
+}
+
+/** The talk being read stops being read: the live thread is on screen again. */
+export function closeView(s: TalkState): TalkState {
+  return s.view ? { ...s, view: null } : s;
+}
+
+/** Read as cockpit/talk.js reads: a `view` fixes how far the turn was when the talk was drawn;
+ * a later list with more steps asks to open the same talk again, once per change, so each tool call
+ * shows as it is made. `viewed` is the steps count last drawn. */
+export function reopen(s: TalkState, ev: Frame, viewed: number | null): { viewed: number | null; open: string | null } {
+  if (ev?.type !== 'CUSTOM' || ev.name !== 'talk.list' || ev.value?.error) return { viewed, open: null };
+  const id = s.view?.id;
+  if (!id) return { viewed: null, open: null };
+  const steps = s.talks.find((t) => t.id === id)?.steps ?? null;
+  if (ev.value?.view) return { viewed: steps, open: null };
+  if (answeringView(s) && steps !== viewed) return { viewed: steps, open: id };
+  return { viewed, open: null };
 }
 
 /** The only frame that deletes a past talk: surface refuses the one on screen and moves the file to the Trash. */

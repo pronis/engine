@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const notifyWhenAway = vi.fn(async () => {});
 let onFrame: (f: object) => void = () => {};
+const sent: object[] = [];
 vi.mock('./answer-notify', () => ({ notifyWhenAway, ANSWER_READY_TITLE: 'Answer ready' }));
 vi.mock('./api', () => ({ getBase: () => 'https://door.example:18710' }));
 vi.mock('./sources', () => ({ registry: { refresh: async () => {} } }));
@@ -14,7 +15,7 @@ vi.mock('./talk', async (orig) => ({
   ...(await orig<typeof import('./talk')>()),
   connectTalk: (_url: string, frame: (f: object) => void) => {
     onFrame = frame;
-    return { send: () => true, close: () => {} };
+    return { send: (f: object) => { sent.push(f); return true; }, close: () => {} };
   },
 }));
 
@@ -105,5 +106,28 @@ describe('an answer told when it arrives unseen', () => {
     await ask({ hidden: true, path: '/talk' }, false);
     expect(notifyWhenAway).not.toHaveBeenCalled();
     expect(pushNotification).not.toHaveBeenCalled();
+  });
+});
+
+// The page reading a talk an @jarvis turn writes asks the box for it again on each new step.
+describe('the socket reopens a talk @jarvis is writing', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); sent.length = 0; });
+  const row = (steps: number) => ({ id: 'A', title: 'A', updated: 'x', count: 4, answering: true, steps });
+  const list = (steps: number, view = false) => ({
+    type: 'CUSTOM', name: 'talk.list',
+    value: { current: 'live', talks: [row(steps)], ...(view ? { view: { id: 'A', messages: [] } } : {}) },
+  });
+
+  it('sends talk.open once per change of steps and none when the list repeats', async () => {
+    sent.length = 0;
+    vi.stubGlobal('window', {});
+    const { startTalk } = await import('./talkLive');
+    startTalk();
+    onFrame(list(1, true));
+    onFrame(list(1));
+    onFrame(list(2));
+    onFrame(list(2));
+    onFrame(list(3));
+    expect(sent).toEqual([{ type: 'talk.open', id: 'A' }, { type: 'talk.open', id: 'A' }]);
   });
 });
