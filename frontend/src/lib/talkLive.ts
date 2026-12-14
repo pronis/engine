@@ -8,7 +8,7 @@ import type { PendingApproval } from './api';
 import { ANSWER_READY_TITLE, notifyWhenAway } from './answer-notify';
 import { registry } from './sources';
 import {
-  approvalFrame, closeView, connectTalk, initialTalk, reduce, reopen, talkSocketUrl, untold,
+  approvalFrame, closeView, connectTalk, initialTalk, reduce, reopen, talkSocketUrl, untold, untoldQuestions,
   type Frame, type LinkStatus, type TalkLink, type TalkState,
 } from './talk';
 import { copyKey, dropOtherCopies, loadCopy, nextCopy, openSaved, saveCopy, seedTalk, type Copy } from './talkCopy';
@@ -24,6 +24,7 @@ let link: TalkLink | null = null;
 const listeners = new Set<() => void>();
 // Approval ids already told about: one notification per id for the life of the app.
 const told = new Set<string>();
+const toldQuestions = new Set<string>();
 
 // The Android shell's background listener (MainActivity.KeepAlive); absent elsewhere. Where it
 // exists it tells approvals itself, so the page stays quiet and nothing rings twice.
@@ -63,6 +64,7 @@ function tellAnswer(talk: TalkState): void {
 
 function set(next: TalkLive): void {
   const before = live.talk.pending;
+  const questions = live.talk.questions;
   const answering = live.talk.replying;
   live = next;
   if (asked && answering && !next.talk.replying) {
@@ -73,6 +75,11 @@ function set(next: TalkLive): void {
     if (!keepAlive()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
     // The bell and the dock read the approvals source; it re-reads from here at once.
     void registry.refresh('approvals');
+  }
+  if (next.talk.questions !== questions && !keepAlive()) {
+    // A session's question id is the same every time it asks: an answered one must ring again.
+    for (const id of toldQuestions) if (!next.talk.questions.some((q) => q.id === id)) toldQuestions.delete(id);
+    for (const n of untoldQuestions(next.talk.questions, toldQuestions)) void notifyWhenAway(n.title, n.body);
   }
   for (const l of listeners) l();
 }
@@ -103,6 +110,8 @@ export function startTalk(): void {
   link = connectTalk(
     url,
     (frame) => {
+      // A live open is a new ask, even under an id still listed (the last one was cancelled with Esc).
+      if (frame?.name === 'question.open') toldQuestions.delete(String(frame.value?.id));
       const prev = live.talk;
       const talk = reduce(prev, frame);
       const kept = store && copyAt ? nextCopy(copy, prev, talk, frame, Date.now()) : null;

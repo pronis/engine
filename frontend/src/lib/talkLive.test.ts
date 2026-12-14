@@ -41,6 +41,32 @@ describe('startTalk and the Android background listener', () => {
     expect(notifyWhenAway).not.toHaveBeenCalled();
   });
 
+  it('tells a Claude Code question by its label once, and leaves it to HaiKeepAlive where that exists', async () => {
+    const ask = { type: 'CUSTOM', name: 'question.open', value: { id: 'question-s1', label: 'claude-9 asks you a question' } };
+    vi.stubGlobal('window', {});
+    const { startTalk } = await import('./talkLive');
+    startTalk();
+    onFrame(ask);
+    expect(notifyWhenAway.mock.calls).toEqual([['Question waiting', 'claude-9 asks you a question']]);
+    // A snapshot listing what is already told does not ring it again.
+    onFrame({ type: 'CUSTOM', name: 'question.snapshot', value: { questions: [ask.value] } });
+    expect(notifyWhenAway).toHaveBeenCalledTimes(1);
+    // The same session asks again after answering: its id is the same, and it rings again.
+    onFrame({ type: 'CUSTOM', name: 'question.closed', value: { id: 'question-s1' } });
+    onFrame(ask);
+    expect(notifyWhenAway).toHaveBeenCalledTimes(2);
+    // Or asks again with no close in between (the last one was cancelled with Esc): it rings again too.
+    onFrame(ask);
+    expect(notifyWhenAway).toHaveBeenCalledTimes(3);
+    vi.resetModules();
+    notifyWhenAway.mockClear();
+    vi.stubGlobal('window', { HaiKeepAlive: { start: vi.fn() } });
+    const again = await import('./talkLive');
+    again.startTalk();
+    onFrame(ask);
+    expect(notifyWhenAway).not.toHaveBeenCalled();
+  });
+
   it('notifies from the page where no shell listener exists', async () => {
     vi.stubGlobal('window', {});
     const { startTalk } = await import('./talkLive');

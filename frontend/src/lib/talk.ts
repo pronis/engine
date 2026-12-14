@@ -48,6 +48,11 @@ export interface TalkEntry {
   steps?: number;
 }
 
+export interface TalkQuestion {
+  id: string;
+  label: string;
+}
+
 export interface TalkState {
   /** the live thread, shared with the cockpit */
   messages: TalkMessage[];
@@ -60,6 +65,8 @@ export interface TalkState {
   error?: string;
   /** approvals still pending, by their bare id, oldest first */
   pending: TalkApproval[];
+  /** Claude Code questions waiting in a cockpit terminal: a label only, never the question (the lock screen shows it) */
+  questions: TalkQuestion[];
   /** highest seq handled per thread: a reconnect resends the feed with `replay`, and what was drawn is dropped */
   drawn: Record<string, number>;
   /** the live talk's thread id, from its MESSAGES_SNAPSHOT: other threads are background agents */
@@ -80,7 +87,7 @@ export type Frame = Record<string, any>;
 
 export const initialTalk: TalkState = {
   messages: [], view: null, replying: false, talks: [], current: null,
-  approvalsWaiting: 0, pending: [], drawn: {}, saved: null, owner: null,
+  approvalsWaiting: 0, pending: [], questions: [], drawn: {}, saved: null, owner: null,
   snaps: 0, next: null,
 };
 
@@ -226,6 +233,16 @@ export function untold(pending: readonly TalkApproval[], told: Set<string>): { t
   return fresh.map((a) => ({ title: 'Approval waiting', body: a.who ? `${a.what} · ${a.who}` : a.what }));
 }
 
+/** Questions not told about yet, as notification lines; their ids join `told`, once per id. */
+export function untoldQuestions(questions: readonly TalkQuestion[], told: Set<string>): { title: string; body: string }[] {
+  const fresh = questions.filter((q) => !told.has(q.id));
+  for (const q of fresh) told.add(q.id);
+  return fresh.map((q) => ({ title: 'Question waiting', body: q.label }));
+}
+
+const questionOf = (v: Frame): TalkQuestion | null =>
+  v.id ? { id: String(v.id), label: String(v.label ?? '') } : null;
+
 function withPending(s: TalkState, pending: TalkApproval[]): TalkState {
   return { ...s, pending, approvalsWaiting: pending.length };
 }
@@ -293,6 +310,17 @@ function custom(s: TalkState, ev: Frame): TalkState {
       return setApproval(s, bare(value.approval_id ?? value.id ?? value.action_id), true, value);
     case 'approval.resolved':
       return setApproval(s, bare(value.approval_id ?? value.id ?? value.action_id), false);
+    case 'question.open': {
+      const q = questionOf(value);
+      // A repeated open for an id (the same session asks again) replaces its entry: one per id.
+      if (!q) return s;
+      return { ...s, questions: s.questions.some((o) => o.id === q.id) ? s.questions.map((o) => (o.id === q.id ? q : o)) : [...s.questions, q] };
+    }
+    case 'question.closed':
+      return s.questions.some((q) => q.id === value.id) ? { ...s, questions: s.questions.filter((q) => q.id !== value.id) } : s;
+    // Sent on every connect and resync: what is not listed was answered while the phone was away.
+    case 'question.snapshot':
+      return { ...s, questions: (Array.isArray(value.questions) ? value.questions : []).map(questionOf).filter((q: TalkQuestion | null): q is TalkQuestion => !!q) };
     case 'approval.failed':
       return { ...s, error: `The answer did not reach the engine: ${String(value.reason ?? 'unknown')}` };
     default:
