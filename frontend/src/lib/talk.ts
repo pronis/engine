@@ -64,6 +64,11 @@ export interface TalkState {
   drawn: Record<string, number>;
   /** the live talk's thread id, from its MESSAGES_SNAPSHOT: other threads are background agents */
   thread?: string;
+  /** the phone's own saved copy of a talk, shown until the box answers (talkCopy.ts); null once it has */
+  saved: { id: string; at: number; messages: TalkMessage[] } | null;
+  /** the talk `messages` belong to, once a list has said so; null after a snapshot, until the next list.
+   * A thread is saved only under the talk it is known to belong to. */
+  owner: string | null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -71,8 +76,11 @@ export type Frame = Record<string, any>;
 
 export const initialTalk: TalkState = {
   messages: [], view: null, replying: false, talks: [], current: null,
-  approvalsWaiting: 0, pending: [], drawn: {},
+  approvalsWaiting: 0, pending: [], drawn: {}, saved: null, owner: null,
 };
+
+/** What the page draws: the talk being read, else a saved copy until the box answers, else the live thread. */
+export const shownMessages = (s: TalkState): TalkMessage[] => s.view?.messages ?? s.saved?.messages ?? s.messages;
 
 /** `wss://host:port/talk` for the build's engine URL (`https://host:port/agent`): same origin, path `/talk`. */
 export function talkSocketUrl(apiUrl: string): string {
@@ -146,7 +154,7 @@ export const stopping = (s: TalkState): boolean => s.replying || answeringView(s
 export function submitFrame(s: TalkState, draft: string, live: boolean): Frame | null {
   if (stopping(s)) return stopFrame(answeringView(s));
   const text = draft.trim();
-  if (!text || !live || s.view) return null;
+  if (!text || !live || s.view || s.saved) return null;
   return chatFrame(s.messages, text);
 }
 
@@ -250,15 +258,19 @@ function custom(s: TalkState, ev: Frame): TalkState {
   switch (ev.name) {
     case 'refused':
     case 'error':
-      return { ...s, error: String(value.error ?? ev.name) };
+      return { ...s, saved: null, error: String(value.error ?? ev.name) };
     case 'talk.list': {
-      if (value.error) return { ...s, error: String(value.error) };
+      if (value.error) return { ...s, saved: null, error: String(value.error) };
       const talks: TalkEntry[] = Array.isArray(value.talks) ? value.talks : s.talks;
       let view = s.view;
       if (value.view) view = { id: String(value.view.id), messages: value.view.messages ?? [] };
       // The answer ended and the talk read meanwhile became the live one.
       else if (view && value.current === view.id) view = null;
-      return { ...s, talks, current: value.current ?? s.current, view, error: undefined };
+      const current = value.current ?? s.current;
+      // The box's list is the truth: a copy of a talk it no longer lists, or a talk it is answering, goes.
+      const saved = !value.view && s.saved && talks.some((t) => t.id === s.saved?.id) ? s.saved : null;
+      const owner = s.owner === null || s.owner === current ? current : null;
+      return { ...s, talks, current, view, saved, owner, error: undefined };
     }
     case 'talk.stopped':
       return {
@@ -302,7 +314,7 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
       // A note is for the owner's eyes in the cockpit; the phone keeps to the conversation.
       // A talk being read stays: a reconnect or a resync mid-answer resends the live thread, and the
       // switch that ends the reading is told by its own talk.list (current === view.id), as talk.js does.
-      return { ...s, thread: ev.threadId ?? s.thread, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
+      return { ...s, saved: null, owner: null, thread: ev.threadId ?? s.thread, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
     case 'TEXT_MESSAGE_START':
       if (s.messages.some((m) => m.id === ev.messageId)) return s;
       return { ...s, messages: [...s.messages, { id: ev.messageId, role: ev.role ?? 'assistant', content: '', open: true }] };

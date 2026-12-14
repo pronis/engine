@@ -4,7 +4,7 @@ import { ArmedDelete } from '../components/ArmedDelete';
 import { MessageBubble } from '../components/Chat/MessageBubble';
 import type { ChatMessage, ToolCallInfo } from '../types';
 import {
-  TALK_MARK, answeringView, deleteFrame, editFrame, lastAsked, partsOf, stopping, submitFrame,
+  TALK_MARK, answeringView, deleteFrame, editFrame, lastAsked, partsOf, shownMessages, stopping, submitFrame,
   type LinkStatus, type TalkApproval, type TalkMessage, type TalkPart,
 } from '../lib/talk';
 import { answerApproval, leaveView, sendTalk, startTalk, useTalkLive } from '../lib/talkLive';
@@ -73,7 +73,7 @@ export default function TalkPage() {
 
   // A talk an @jarvis turn is writing: read-only, its steps arrive as it makes them (talkLive reopens it).
   const stoppable = answeringView(talk);
-  const shown = talk.view?.messages ?? talk.messages;
+  const shown = shownMessages(talk);
   useEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [shown]);
 
   // A talk read while an answer was coming becomes the live one when it ends, so Send lands in it.
@@ -90,10 +90,10 @@ export default function TalkPage() {
   const answer = (id: string, decision: 'approve' | 'deny') => {
     if (answerApproval(id, decision)) setAnswering((prev) => new Set(prev).add(id));
   };
-  const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.current))?.title ?? 'New talk';
+  const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.saved?.id ?? talk.current))?.title ?? 'New talk';
   const live = status.status === 'live';
   // Only the last question, between answers, in the live talk: surface's chat.regenerate.
-  const canEdit = live && !talk.view && !talk.replying;
+  const canEdit = live && !talk.view && !talk.saved && !talk.replying;
   const asked = lastAsked(shown);
   const halt = stopping(talk);
   const submit = () => {
@@ -136,7 +136,7 @@ export default function TalkPage() {
                   else leaveView();
                   setDrawer(false);
                 }}
-                aria-current={t.id === (talk.view?.id ?? talk.current)}
+                aria-current={t.id === (talk.view?.id ?? talk.saved?.id ?? talk.current)}
                 className="min-w-0 flex-1 text-left px-3 py-2 text-sm cursor-pointer"
                 style={{ background: 'transparent', border: 'none', color: 'var(--color-text)' }}
               >
@@ -164,7 +164,7 @@ export default function TalkPage() {
           const parts = partsOf(m);
           return parts.map((part, j) => (
             <MessageBubble key={`${m.id || i}:${j}`} message={toChatMessage(m, part, `${m.id || `m${i}`}:${j}`)}
-              isLive={!!m.open && !talk.view && j === parts.length - 1}
+              isLive={!!m.open && !talk.view && !talk.saved && j === parts.length - 1}
               onEdit={canEdit && i === asked && j === 0 ? (text) => { if (text.trim()) ask(editFrame(talk.messages, text.trim())); } : undefined} />
           ));
         })}
@@ -181,6 +181,11 @@ export default function TalkPage() {
             <ApprovalCard key={a.id} a={a} answering={answering.has(a.id)} onAnswer={(d) => answer(a.id, d)} />
           ))}
         </div>
+      )}
+      {talk.saved && !live && (
+        <p className="px-4 py-1 text-xs shrink-0" data-talk-saved style={{ color: 'var(--color-text-secondary)' }}>
+          Saved copy from {new Date(talk.saved.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. It is replaced when the box answers.
+        </p>
       )}
       {talk.view && (
         <p className="px-4 py-1 text-xs shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
@@ -212,7 +217,7 @@ export default function TalkPage() {
           type="submit"
           title={halt ? 'Stop' : 'Send'}
           aria-label={halt ? 'Stop' : 'Send'}
-          disabled={!halt && (!draft.trim() || !live || !!talk.view)}
+          disabled={!halt && (!draft.trim() || !live || !!talk.view || !!talk.saved)}
           className="p-2.5 rounded-lg cursor-pointer disabled:opacity-40"
           style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none' }}
         >

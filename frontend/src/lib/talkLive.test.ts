@@ -7,7 +7,7 @@ const notifyWhenAway = vi.fn(async () => {});
 let onFrame: (f: object) => void = () => {};
 const sent: object[] = [];
 vi.mock('./answer-notify', () => ({ notifyWhenAway, ANSWER_READY_TITLE: 'Answer ready' }));
-vi.mock('./api', () => ({ getBase: () => 'https://door.example:18710' }));
+vi.mock('./api', () => ({ getBase: () => 'https://door.example:18710', getApiKey: () => 'token-one' }));
 vi.mock('./sources', () => ({ registry: { refresh: async () => {} } }));
 const pushNotification = vi.fn();
 vi.mock('./store', () => ({ useAppStore: { getState: () => ({ pushNotification }) } }));
@@ -129,5 +129,100 @@ describe('the socket reopens a talk @jarvis is writing', () => {
     onFrame(list(2));
     onFrame(list(3));
     expect(sent).toEqual([{ type: 'talk.open', id: 'A' }, { type: 'talk.open', id: 'A' }]);
+  });
+});
+
+// The phone keeps a copy of the talks (talkCopy.ts): shown at once on open and on a switch, written
+// when a list arrives or a turn ends, replaced by what the box says.
+describe('the phone\'s saved copy of the talks', () => {
+  const store: Record<string, string> = {};
+  const fakeStorage = {
+    getItem: (k: string) => (k in store ? store[k] : null),
+    setItem: vi.fn((k: string, v: string) => { store[k] = v; }),
+    removeItem: (k: string) => { delete store[k]; },
+  };
+  const row = (id: string) => ({ id, title: id, updated: '2026-12-14', count: 2 });
+  const list = (current: string, talks = [row('t1'), row('t2')]) => ({ type: 'CUSTOM', name: 'talk.list', value: { current, talks } });
+  const thread = (...texts: string[]) => ({ type: 'MESSAGES_SNAPSHOT', threadId: 's', messages: texts.map((content, i) => ({ id: `m${i}`, role: i % 2 ? 'assistant' : 'user', content })) });
+
+  async function boot() {
+    vi.stubGlobal('window', { location: { pathname: '/talk' } });
+    vi.stubGlobal('document', { visibilityState: 'visible' });
+    vi.stubGlobal('localStorage', fakeStorage);
+    const mod = await import('./talkLive');
+    mod.startTalk();
+    return mod;
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+    for (const k of Object.keys(store)) delete store[k];
+    fakeStorage.setItem.mockClear();
+    sent.length = 0;
+  });
+
+  it('writes on a list and at a turn end, never per streamed token', async () => {
+    await boot();
+    onFrame(thread('hello', 'hi there'));
+    onFrame(list('t1'));
+    expect(fakeStorage.setItem).toHaveBeenCalledTimes(1);
+    onFrame({ type: 'STATE_DELTA', delta: [{ op: 'add', path: '/chat_turn', value: true }] });
+    onFrame({ type: 'TEXT_MESSAGE_START', messageId: 'a9', role: 'assistant' });
+    for (let i = 0; i < 30; i++) onFrame({ type: 'TEXT_MESSAGE_CONTENT', messageId: 'a9', delta: 'w ' });
+    onFrame({ type: 'TEXT_MESSAGE_END', messageId: 'a9' });
+    expect(fakeStorage.setItem).toHaveBeenCalledTimes(1);
+    onFrame({ type: 'STATE_DELTA', delta: [{ op: 'add', path: '/chat_turn', value: false }] });
+    expect(fakeStorage.setItem).toHaveBeenCalledTimes(2);
+    const key = Object.keys(store)[0];
+    expect(key).not.toContain('token-one');
+    const saved = JSON.parse(store[key]).threads.t1.messages;
+    expect(saved[saved.length - 1].content).toMatch(/^w w w/);
+  });
+
+  it('a second box (another token) starts with nothing of the first box\'s talks', async () => {
+    await boot();
+    onFrame(thread('hello', 'hi there'));
+    onFrame(list('t1'));
+    const key = Object.keys(store)[0];
+    expect(key).toBeDefined();
+    vi.resetModules();
+    vi.doMock('./api', () => ({ getBase: () => 'https://door.example:18710', getApiKey: () => 'token-two' }));
+    const other = await boot();
+    expect(other.currentTalk().talk.talks).toEqual([]);
+    expect(other.currentTalk().talk.saved).toBeNull();
+    vi.doMock('./api', () => ({ getBase: () => 'https://door.example:18710', getApiKey: () => 'token-one' }));
+  });
+
+  it('starts from the saved copy and the box replaces it', async () => {
+    await boot();
+    onFrame(thread('hello', 'hi there'));
+    onFrame(list('t1'));
+    vi.resetModules();
+    const m = await boot();
+    expect(m.currentTalk().talk.talks.map((t) => t.id)).toEqual(['t1', 't2']);
+    expect(m.currentTalk().talk.saved?.messages.map((x) => x.content)).toEqual(['hello', 'hi there']);
+    onFrame(thread('hello', 'hi there', 'and more'));
+    expect(m.currentTalk().talk.saved).toBeNull();
+    expect(m.currentTalk().talk.messages).toHaveLength(3);
+  });
+
+  it('shows a saved talk the moment it is opened, even with the box away', async () => {
+    const m = await boot();
+    onFrame(thread('one'));
+    onFrame(list('t1'));
+    onFrame(thread('two'));
+    onFrame(list('t2'));
+    m.sendTalk({ type: 'talk.open', id: 't1' });
+    expect(sent[sent.length - 1]).toEqual({ type: 'talk.open', id: 't1' });
+    expect(m.currentTalk().talk.saved?.messages.map((x) => x.content)).toEqual(['one']);
+  });
+
+  it('a corrupt stored copy is dropped and the app starts empty', async () => {
+    const b = await import('./talkCopy');
+    store[b.copyKey('https://door.example:18710', 'token-one')] = '{"v":1,"talks":"nope"}';
+    const m = await boot();
+    expect(m.currentTalk().talk.talks).toEqual([]);
+    expect(Object.keys(store)).toEqual([]);
   });
 });
