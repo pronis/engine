@@ -55,8 +55,9 @@ VAULTS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
 #: The chat room a managed agent's turn was started from (its config's ``room``), or "".
 #: ``chat_messages`` reads this room and no other: the model never names one.
 ROOM: contextvars.ContextVar[str] = contextvars.ContextVar("pronis_room", default="")
-#: Tools whose current output a guest's `@claude` run is shown (its config's ``context_tools``),
-#: or () for none; the code tool runs only those that opt in with ``guest_context``.
+#: Tools whose current output a guest's `@claude` run is shown (its config's
+#: ``context_tools``), or () for none; the code tool runs only those that opt in
+#: with ``guest_context``.
 CONTEXT_TOOLS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "pronis_context_tools", default=()
 )
@@ -108,7 +109,9 @@ def begin_agent(config: object) -> None:
     ctx = cfg.get("context_tools")
     if not isinstance(ctx, list):
         ctx = []
-    CONTEXT_TOOLS.set(tuple(str(t)[:_ID_CHARS] for t in ctx[:_MAX_OFF] if isinstance(t, str) and t))
+    CONTEXT_TOOLS.set(
+        tuple(str(t)[:_ID_CHARS] for t in ctx[:_MAX_OFF] if isinstance(t, str) and t)
+    )
     room = cfg.get("room")
     room = room.strip() if isinstance(room, str) else ""
     # Never cut short: a truncated id would name another room, or none.
