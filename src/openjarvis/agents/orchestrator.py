@@ -25,7 +25,7 @@ from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
 from openjarvis.engine._stubs import InferenceEngine
-from openjarvis.tools._stubs import BaseTool
+from openjarvis.tools._stubs import REFUSED_ASK, BaseTool
 
 logger = logging.getLogger(__name__)
 
@@ -707,6 +707,11 @@ class OrchestratorAgent(ToolUsingAgent):
             if turn_stop.stopped():
                 return self._stopped_result(turns, all_tool_results)
 
+            # The owner refused a card: no tool runs any more this turn, so the
+            # model answers now instead of spending the turns on refused calls.
+            if getattr(self._executor, "refused", False):
+                break
+
             # A tool that only starts background work (research) has nothing more
             # for the model to say; given another turn, a small model narrated
             # findings the run had not produced yet (2026-10-23). Its own words end
@@ -730,21 +735,22 @@ class OrchestratorAgent(ToolUsingAgent):
         # best answer from what the tools returned instead of a bare notice.
         if turn_stop.stopped():
             return self._stopped_result(turns, all_tool_results)
+        refused = bool(getattr(self._executor, "refused", False))
         final_content = self._strip_think_tags(content) if content else ""
-        wrap_up = self._wrap_up_answer(messages)
+        wrap_up = self._wrap_up_answer(messages, refused=refused)
         if turn_stop.stopped():
             return self._stopped_result(turns, all_tool_results)
         if wrap_up is not None:
             final_content, extra = wrap_up
             total_prompt_tokens += extra.get("prompt_tokens", 0)
             total_completion_tokens += extra.get("completion_tokens", 0)
-        self._emit_turn_end(turns=turns, max_turns_exceeded=True)
+        self._emit_turn_end(turns=turns, max_turns_exceeded=not refused)
         return AgentResult(
             content=final_content or "Maximum turns reached without a final answer.",
             tool_results=all_tool_results,
             turns=turns,
             metadata={
-                "max_turns_exceeded": True,
+                "max_turns_exceeded": not refused,
                 "prompt_tokens": total_prompt_tokens,
                 "completion_tokens": total_completion_tokens,
                 "total_tokens": total_prompt_tokens + total_completion_tokens,
@@ -752,7 +758,7 @@ class OrchestratorAgent(ToolUsingAgent):
         )
 
     def _wrap_up_answer(
-        self, messages: list[Message]
+        self, messages: list[Message], refused: bool = False
     ) -> Optional[tuple[str, dict]]:
         """Ask once, offering no tools, for the best answer so far.
 
@@ -762,7 +768,9 @@ class OrchestratorAgent(ToolUsingAgent):
         """
         ask = Message(
             role=Role.USER,
-            content=(
+            content=REFUSED_ASK
+            if refused
+            else (
                 "No more tools are available. Answer the request now with the "
                 "facts the tools returned above. If something is missing, name "
                 "it after the answer."

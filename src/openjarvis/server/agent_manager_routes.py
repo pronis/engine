@@ -912,13 +912,6 @@ _WRAP_UP_ASK = (
     "No more tools are available. Answer the request now with the facts the tools "
     "returned above. If something is missing, name it after the answer."
 )
-#: Asked instead, with no tools offered, when the owner refused an approval card: the
-#: turn stops there and the model says what it wanted and asks why (2026-12-14).
-_REFUSED_ASK = (
-    "The owner refused an approval request in this turn, so no tool will run any"
-    " more. Do not retry it, reworded or not. Say plainly what you wanted to do and"
-    " why, then ask him why he refused and what to change."
-)
 #: Shown when even that call gives nothing, so the owner never reads an empty reply.
 _NO_ANSWER = (
     "I ran out of steps before I could write an answer, and the model gave none "
@@ -1405,7 +1398,7 @@ async def _stream_managed_agent(
     if resolved_toolkit.openai_specs:
         stream_kwargs["tools"] = resolved_toolkit.openai_specs
 
-    from openjarvis.tools._stubs import ToolExecutor
+    from openjarvis.tools._stubs import REFUSED_ASK, ToolExecutor
 
     resolved_by_name = resolved_toolkit.by_name
     # Previously constructed with no capability_policy/rate_limiter/agent_id
@@ -1750,7 +1743,7 @@ async def _stream_managed_agent(
                 Message(
                     role=Role.USER,
                     content=(
-                        _REFUSED_ASK if stream_tool_executor.refused else _WRAP_UP_ASK
+                        REFUSED_ASK if stream_tool_executor.refused else _WRAP_UP_ASK
                     ),
                 )
             )

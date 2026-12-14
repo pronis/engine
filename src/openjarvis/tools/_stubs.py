@@ -53,6 +53,13 @@ ALREADY_REFUSED = (
     " will be raised and this call did not run. Nothing more will be asked until"
     " he answers: say what you wanted to do and ask him what to change."
 )
+#: Asked with no tools offered once the owner refused a card: the turn stops there and
+#: the model says what it wanted and asks why (2026-12-14).
+REFUSED_ASK = (
+    "The owner refused an approval request in this turn, so no tool will run any"
+    " more. Do not retry it, reworded or not. Say plainly what you wanted to do and"
+    " why, then ask him why he refused and what to change."
+)
 
 logger = logging.getLogger(__name__)
 

@@ -1381,3 +1381,32 @@ class TestOrchestratorLoopGuardPerRun:
             result = agent.run("What is 2+2?")
             assert result.tool_results[0].success is True
             assert result.tool_results[0].content == "4"
+
+
+class _GatedCalculator(_CalculatorStub):
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="calculator", description="Math calculator.",
+            parameters={"type": "object", "properties": {}},
+            requires_confirmation=True,
+        )
+
+
+def test_a_refused_card_ends_the_talk_turn_with_an_answer():
+    """Talk's agent stops at the owner's refusal and asks why (2026-12-14)."""
+    from openjarvis.tools._stubs import REFUSED_ASK
+
+    asked: list[str] = []
+    engine = _LoopingEngine(wrap_up="I wanted to add 1. Why did you refuse?")
+    agent = OrchestratorAgent(
+        engine, "m", tools=[_GatedCalculator()], max_turns=10,
+        interactive=True, confirm_callback=lambda p: asked.append(p) or False,
+    )
+    result = agent.run("add one")
+    assert len(asked) == 1
+    assert len(engine.calls) == 2  # one tool round, then the no-tools answer
+    assert not engine.calls[-1]["tools"]
+    assert engine.calls[-1]["messages"][-1].content == REFUSED_ASK
+    assert result.content == "I wanted to add 1. Why did you refuse?"
+    assert result.metadata["max_turns_exceeded"] is False
