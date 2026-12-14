@@ -11,7 +11,7 @@ import {
   approvalFrame, closeView, connectTalk, initialTalk, reduce, reopen, talkSocketUrl, untold,
   type Frame, type LinkStatus, type TalkLink, type TalkState,
 } from './talk';
-import { copyKey, loadCopy, nextCopy, openSaved, saveCopy, seedTalk, type Copy } from './talkCopy';
+import { copyKey, dropOtherCopies, loadCopy, nextCopy, openSaved, saveCopy, seedTalk, type Copy } from './talkCopy';
 
 export interface TalkLive {
   talk: TalkState;
@@ -97,6 +97,7 @@ export function startTalk(): void {
   if (store) {
     copyAt = copyKey(getBase(), getApiKey());
     copy = loadCopy(store, copyAt);
+    dropOtherCopies(store, copyAt);
     set({ ...live, talk: seedTalk(copy) });
   }
   link = connectTalk(

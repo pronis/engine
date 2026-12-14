@@ -232,6 +232,14 @@ describe('the phone\'s saved copy of the talks', () => {
     expect(talk.saved?.messages.map((x) => x.content)).toEqual(['two']);
   });
 
+  it('a start removes the copy an old token left, and nothing else', async () => {
+    store['oj-talk-copy-v1:deadbeef'] = '{}';
+    store['oj-settings'] = '{}';
+    Object.assign(fakeStorage, { get length() { return Object.keys(store).length; }, key: (i: number) => Object.keys(store)[i] ?? null });
+    await boot();
+    expect(Object.keys(store)).toEqual(['oj-settings']);
+  });
+
   it('a corrupt stored copy is dropped and the app starts empty', async () => {
     const b = await import('./talkCopy');
     store[b.copyKey('https://door.example:18710', 'token-one')] = '{"v":1,"talks":"nope"}';

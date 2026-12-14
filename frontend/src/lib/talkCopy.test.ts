@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { initialTalk, reduce, shownMessages, submitFrame, type Frame, type TalkState } from './talk';
 import {
-  COPY_VERSION, MAX_MESSAGES, MAX_THREADS, MAX_TALKS, copyKey, loadCopy, nextCopy, openSaved, parseCopy, saveCopy, seedTalk,
+  COPY_PREFIX, COPY_VERSION, MAX_COPY_BYTES, MAX_MESSAGE_CHARS, MAX_MESSAGES, dropOtherCopies, MAX_THREADS, MAX_TALKS, copyKey, loadCopy, nextCopy, openSaved, parseCopy, saveCopy, seedTalk,
   type Copy,
 } from './talkCopy';
 
@@ -32,6 +32,8 @@ function session(frames: Frame[], from: TalkState = initialTalk, copy: Copy | nu
 
 const stored = (c: Copy) => JSON.parse(JSON.stringify(c)) as Copy;
 const box = (store: Record<string, string> = {}) => ({
+  get length() { return Object.keys(store).length; },
+  key: (i: number) => Object.keys(store)[i] ?? null,
   getItem: (k: string) => (k in store ? store[k] : null),
   setItem: (k: string, v: string) => { store[k] = v; },
   removeItem: (k: string) => { delete store[k]; },
@@ -225,5 +227,56 @@ describe('the copy files a thread only under the talk it belongs to', () => {
   it('a repeated list (the probe, one per @jarvis step) keeps the owner', () => {
     const { s } = session([thread('text of A'), list(rows, 'A'), list(rows, 'A')]);
     expect(s.owner).toBe('A');
+  });
+});
+
+describe('the copy is bounded by bytes', () => {
+  const bytes = (c: Copy) => new TextEncoder().encode(JSON.stringify(c)).length;
+  const rows = Array.from({ length: 12 }, (_, i) => row(`t${i}`));
+  const big = 'x'.repeat(MAX_MESSAGE_CHARS * 3);
+
+  it('clips one huge message, and says it was clipped', () => {
+    const { c } = session([thread('hello', big), list(rows, 't0')]);
+    const kept = c!.threads.t0.messages[1].content;
+    expect(kept.length).toBeLessThan(MAX_MESSAGE_CHARS + 10);
+    expect(kept.endsWith('…')).toBe(true);
+    expect(c!.threads.t0.messages[0].content).toBe('hello');
+  });
+
+  it('clips a huge tool result in a message', () => {
+    const msg = { id: 'a', role: 'assistant', content: 'ok', tools: [{ id: 'x', name: 'shell', args: '{}', result: big }] };
+    const { c } = session([f('MESSAGES_SNAPSHOT', { messages: [msg] }), list(rows, 't0')]);
+    expect(c!.threads.t0.messages[0].tools![0].result!.length).toBeLessThan(MAX_MESSAGE_CHARS + 10);
+  });
+
+  it('drops the oldest threads until the whole copy is under the cap, keeping the newest', () => {
+    let s = initialTalk;
+    let c: Copy | null = null;
+    rows.forEach((r, i) => {
+      for (const ev of [thread(...Array(20).fill('x'.repeat(MAX_MESSAGE_CHARS - 1))), list(rows, r.id)]) {
+        const prev = s;
+        s = reduce(s, ev);
+        c = nextCopy(c, prev, s, ev, 1000 + i) ?? c;
+      }
+    });
+    expect(bytes(c!)).toBeLessThanOrEqual(MAX_COPY_BYTES);
+    expect(Object.keys(c!.threads).length).toBeGreaterThan(0);
+    expect(Object.keys(c!.threads)).toContain('t11');
+    expect(Object.keys(c!.threads)).not.toContain('t0');
+  });
+
+  it('writes nothing when a list repeats and the copy would read the same', () => {
+    const { s, c, writes } = session([thread('hello', 'hi'), list(rows, 't0')], initialTalk, null, 1000);
+    expect(writes).toBe(1);
+    const ev = list(rows, 't0');
+    expect(nextCopy(c, s, reduce(s, ev), ev, 2000)).toBeNull();
+  });
+
+  it('removes copies left under an old token or address, and only keys with our prefix', () => {
+    const b = box({
+      [`${COPY_PREFIX}old1`]: '{}', [`${COPY_PREFIX}mine`]: '{}', 'oj-talk-copy-v0:x': '{}', 'oj-settings': '{}',
+    });
+    dropOtherCopies(b, `${COPY_PREFIX}mine`);
+    expect(Object.keys(b.store).sort()).toEqual([`${COPY_PREFIX}mine`, 'oj-settings', 'oj-talk-copy-v0:x'].sort());
   });
 });

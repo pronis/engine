@@ -12,6 +12,13 @@ export const MAX_THREADS = 12;
 /** Messages per thread: the last ones, which is what a talk is reopened for. */
 export const MAX_MESSAGES = 60;
 
+/** One message's text, or one tool result: past this a message is clipped, so a single huge tool output cannot fill the quota. */
+export const MAX_MESSAGE_CHARS = 20_000;
+/** The whole serialized copy: well under localStorage's ~5 MB, which the app's settings share. */
+export const MAX_COPY_BYTES = 1_000_000;
+/** Every copy's key starts here; the rest is the hash of one door address and token. */
+export const COPY_PREFIX = `oj-talk-copy-v${COPY_VERSION}:`;
+
 export interface SavedThread {
   at: number;
   messages: TalkMessage[];
@@ -26,12 +33,13 @@ export interface Copy {
 }
 
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type KeyedStore = Store & Pick<Storage, 'length' | 'key'>;
 
 /** One copy per box: the door's address and the token, hashed so the token is never in a key. */
 export function copyKey(base: string, token: string): string {
   let h = 0x811c9dc5;
   for (const ch of `${base}\n${token}`) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
-  return `oj-talk-copy-v${COPY_VERSION}:${h.toString(16)}`;
+  return `${COPY_PREFIX}${h.toString(16)}`;
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -75,6 +83,18 @@ export function saveCopy(store: Store, key: string, copy: Copy): void {
   }
 }
 
+/** The copies an old token or address left behind: only keys with our own prefix, never the live one. */
+export function dropOtherCopies(store: KeyedStore, keep: string): void {
+  try {
+    const stale: string[] = [];
+    for (let i = 0; i < store.length; i++) {
+      const k = store.key(i);
+      if (k && k !== keep && k.startsWith(COPY_PREFIX)) stale.push(k);
+    }
+    for (const k of stale) store.removeItem(k);
+  } catch { /* best effort, like the copy itself */ }
+}
+
 /** The state a start begins from: the saved list, and the thread the phone last had open, as a shown copy. */
 export function seedTalk(copy: Copy | null): TalkState {
   if (!copy) return initialTalk;
@@ -105,12 +125,20 @@ function keptTalks(talks: TalkEntry[], current: string | null): TalkEntry[] {
   return talks.filter((t) => keep.has(t.id)).map(atRest);
 }
 
+const clip = (text: string) => (text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS - 1)}…` : text);
+const clipped = (m: TalkMessage): TalkMessage => ({
+  ...m, content: clip(m.content),
+  ...(m.tools ? { tools: m.tools.map((t) => ({ ...t, args: clip(t.args), result: t.result === null ? null : clip(t.result) })) } : {}),
+});
+const byteLength = (c: Copy) => new TextEncoder().encode(JSON.stringify(c)).length;
+const sameCopy = (a: Copy, b: Copy) => JSON.stringify({ ...a, at: 0 }) === JSON.stringify({ ...b, at: 0 });
+
 /** The live thread, when it is known to belong to the live talk and is settled: no reply still being
  * written, and not a talk an @jarvis turn is answering (its reply lands in the file later). */
 function settledThread(s: TalkState): TalkMessage[] | null {
   if (!s.owner || s.replying || !s.messages.length || s.messages.some((m) => m.open)) return null;
   if (s.talks.find((t) => t.id === s.owner)?.answering) return null;
-  return s.messages.slice(-MAX_MESSAGES);
+  return s.messages.slice(-MAX_MESSAGES).map(clipped);
 }
 
 /** The copy after a frame, or null when nothing is worth writing: only a talk list and a turn's end
@@ -125,10 +153,17 @@ export function nextCopy(copy: Copy | null, prev: TalkState, next: TalkState, ev
   const ids = new Set(talks.map((t) => t.id));
   const threads: Record<string, SavedThread> = {};
   for (const [id, t] of Object.entries(copy?.threads ?? {})) if (ids.has(id)) threads[id] = t;
-  if (messages && next.owner && ids.has(next.owner)) threads[next.owner] = { at: now, messages };
-  const newest = Object.entries(threads).sort((a, b) => b[1].at - a[1].at).slice(0, MAX_THREADS);
-  return {
+  const was = copy?.threads[next.owner ?? ''];
+  // A thread that reads the same keeps its time, so a list per @jarvis step writes nothing new.
+  if (messages && next.owner && ids.has(next.owner)) {
+    threads[next.owner] = was && JSON.stringify(was.messages) === JSON.stringify(messages) ? was : { at: now, messages };
+  }
+  const kept = Object.entries(threads).sort((a, b) => b[1].at - a[1].at).slice(0, MAX_THREADS);
+  const out: Copy = {
     v: COPY_VERSION, at: now, current: listed ? next.current : copy?.current ?? next.current,
-    talks, threads: Object.fromEntries(newest),
+    talks, threads: Object.fromEntries(kept),
   };
+  // Oldest threads go first until the copy fits; the list itself always stays.
+  while (byteLength(out) > MAX_COPY_BYTES && kept.length) delete out.threads[kept.pop()![0]];
+  return copy && sameCopy(copy, out) ? null : out;
 }
