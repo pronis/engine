@@ -135,3 +135,86 @@ def test_a_call_needing_no_card_is_untouched_after_a_denial():
 
 def test_the_refusal_does_not_invite_a_re_ask():
     assert "asks again" not in NOT_APPROVED
+
+
+def _two_calls_in_one_round(ex, calls, answer, wait=0.3):
+    """Run `calls` on parallel threads as the orchestrator does; the first card blocks
+    until released. Returns (cards asked while it was open, results in call order)."""
+    import threading
+    import time
+
+    asked: List[str] = ex._asked
+    first_open, release = threading.Event(), threading.Event()
+
+    def confirm(prompt: str) -> bool:
+        asked.append(prompt)
+        if len(asked) == 1:
+            first_open.set()
+            assert release.wait(5)
+            return answer
+        return answer
+
+    ex._confirm_callback = confirm
+    results: dict = {}
+    threads = [
+        threading.Thread(target=lambda i=i, c=c: results.__setitem__(i, ex.execute(c)))
+        for i, c in enumerate(calls)
+    ]
+    threads[0].start()
+    assert first_open.wait(5)
+    threads[1].start()
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline and len(asked) < 2:
+        time.sleep(0.01)
+    during = len(asked)
+    release.set()
+    for t in threads:
+        t.join(5)
+    return during, [results[i] for i in range(len(calls))]
+
+
+def _round_executor(tools, **kw):
+    ex = ToolExecutor(tools, interactive=True, confirm_callback=lambda p: False, **kw)
+    ex._asked = []
+    return ex
+
+
+def test_two_parallel_sink_cards_raise_one_and_the_second_is_refused():
+    tool = _Tool("web_search")
+    ex = _round_executor([tool])
+    ex.reset_taint(CHAT)
+    during, (first, second) = _two_calls_in_one_round(
+        ex, [_call("web_search", "a"), _call("web_search", "b")], answer=False
+    )
+    assert during == 1 and len(ex._asked) == 1
+    assert "already refused" in second.content
+    assert tool.calls == [] and not first.success
+
+
+def test_two_parallel_ordinary_cards_raise_one_and_the_second_is_refused():
+    tool = _Tool("shell_x", confirm=True)
+    ex = _round_executor([tool])
+    during, (first, second) = _two_calls_in_one_round(
+        ex, [_call("shell_x", "a"), _call("shell_x", "b")], answer=False
+    )
+    assert during == 1 and len(ex._asked) == 1
+    assert "already refused" in second.content and not first.success
+
+
+def test_a_sink_card_and_an_ordinary_card_in_one_round_share_the_queue():
+    ex = _round_executor([_Tool("web_search"), _Tool("shell_x", confirm=True)])
+    ex.reset_taint(CHAT)
+    during, (_, second) = _two_calls_in_one_round(
+        ex, [_call("web_search"), _call("shell_x")], answer=False
+    )
+    assert during == 1 and "already refused" in second.content
+
+
+def test_an_approved_first_card_lets_the_second_ask_its_own():
+    a, b = _Tool("shell_x", confirm=True), _Tool("shell_y", confirm=True)
+    ex = _round_executor([a, b])
+    during, (first, second) = _two_calls_in_one_round(
+        ex, [_call("shell_x"), _call("shell_y")], answer=True
+    )
+    assert during == 1  # queued behind the open card, not raised beside it
+    assert len(ex._asked) == 2 and first.success and second.success

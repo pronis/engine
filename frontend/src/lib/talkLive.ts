@@ -3,14 +3,15 @@
 // then work from every page. Reached only through dynamic imports behind VITE_OWNER_TALK, so a
 // friend's build carries none of it.
 import { useSyncExternalStore } from 'react';
-import { getBase } from './api';
+import { getApiKey, getBase } from './api';
 import type { PendingApproval } from './api';
 import { ANSWER_READY_TITLE, notifyWhenAway } from './answer-notify';
 import { registry } from './sources';
 import {
-  approvalFrame, connectTalk, initialTalk, reduce, talkSocketUrl, untold,
+  approvalFrame, closeView, connectTalk, initialTalk, reduce, reopen, talkSocketUrl, untold,
   type Frame, type LinkStatus, type TalkLink, type TalkState,
 } from './talk';
+import { copyKey, dropOtherCopies, loadCopy, nextCopy, openSaved, saveCopy, seedTalk, type Copy } from './talkCopy';
 
 export interface TalkLive {
   talk: TalkState;
@@ -30,6 +31,12 @@ const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: stri
 // A question asked from this app and not yet answered: only its answer is told, never the turns
 // the owner runs at his desk in the cockpit.
 let asked = false;
+// How far the @jarvis turn on screen was when its talk was last drawn (talk.ts `reopen`).
+let viewedSteps: number | null = null;
+// The phone's saved copy of the talks, kept for this box (talkCopy.ts); null where storage is absent.
+let copy: Copy | null = null;
+let copyAt: string | null = null;
+const storage = (): Storage | null => (typeof localStorage === 'undefined' ? null : localStorage);
 
 /** Where an answer to a question asked here is told once it ends: nowhere while Talk is on screen;
  * by the Android listener while the app is in the background (the page may be frozen); by a
@@ -86,14 +93,35 @@ export function startTalk(): void {
   } catch {
     // a bridge error never stops the page's own socket
   }
+  const store = storage();
+  if (store) {
+    copyAt = copyKey(getBase(), getApiKey());
+    copy = loadCopy(store, copyAt);
+    dropOtherCopies(store, copyAt);
+    set({ ...live, talk: seedTalk(copy) });
+  }
   link = connectTalk(
     url,
-    (frame) => set({ ...live, talk: reduce(live.talk, frame) }),
+    (frame) => {
+      const prev = live.talk;
+      const talk = reduce(prev, frame);
+      const kept = store && copyAt ? nextCopy(copy, prev, talk, frame, Date.now()) : null;
+      if (kept && store && copyAt) {
+        copy = kept;
+        saveCopy(store, copyAt, kept);
+      }
+      const again = reopen(talk, frame, viewedSteps);
+      viewedSteps = again.viewed;
+      set({ ...live, talk });
+      if (again.open) sendTalk({ type: 'talk.open', id: again.open });
+    },
     (status, reason) => set({ ...live, status, reason }),
   );
 }
 
 export function sendTalk(frame: Frame): boolean {
+  // The saved copy of the talk shows while the box answers, or while it cannot.
+  if (frame.type === 'talk.open') set({ ...live, talk: openSaved(live.talk, copy, String(frame.id)) });
   const sent = link?.send(frame) ?? false;
   if (sent && (frame.type === 'chat' || frame.type === 'chat.regenerate')) {
     asked = true;
@@ -106,6 +134,13 @@ export function sendTalk(frame: Frame): boolean {
   return sent;
 }
 
+/** Back to the live talk from one being read: nothing to ask the box, the live thread was never left.
+ * With the box away the live talk shows its own saved copy, labelled, not what was open before. */
+export function leaveView(): void {
+  const talk = closeView(live.talk);
+  set({ ...live, talk: live.status === 'live' || !talk.current ? talk : openSaved(talk, copy, talk.current) });
+}
+
 export function answerApproval(id: string, decision: 'approve' | 'deny'): boolean {
   return sendTalk(approvalFrame(id, decision));
 }
@@ -115,8 +150,10 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+export const currentTalk = (): TalkLive => live;
+
 export function useTalkLive(): TalkLive {
-  return useSyncExternalStore(subscribe, () => live);
+  return useSyncExternalStore(subscribe, currentTalk);
 }
 
 const TIERS = ['trivial', 'low', 'medium', 'high'] as const;

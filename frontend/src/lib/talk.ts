@@ -42,6 +42,10 @@ export interface TalkEntry {
   title: string;
   updated: string;
   count: number;
+  /** an @jarvis turn in a chat is still writing this talk (surface gateway.talk_listing) */
+  answering?: boolean;
+  /** how far that turn is: its tool calls started and answered */
+  steps?: number;
 }
 
 export interface TalkState {
@@ -60,6 +64,15 @@ export interface TalkState {
   drawn: Record<string, number>;
   /** the live talk's thread id, from its MESSAGES_SNAPSHOT: other threads are background agents */
   thread?: string;
+  /** the phone's own saved copy of a talk, shown until the box answers (talkCopy.ts); null once it has */
+  saved: { id: string; at: number; messages: TalkMessage[] } | null;
+  /** the talk `messages` belong to; a thread is saved only under the talk it is known to belong to.
+   * Frames carry no talk id on a snapshot, so it is learnt from a list (see `custom`, talk.list). */
+  owner: string | null;
+  /** snapshots since the last list that no list had told the talk of: 0 when a list arrives means its snapshot is still on the way */
+  snaps: number;
+  /** the talk the next snapshot belongs to, told by a list that arrived ahead of it */
+  next: string | null;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -67,8 +80,12 @@ export type Frame = Record<string, any>;
 
 export const initialTalk: TalkState = {
   messages: [], view: null, replying: false, talks: [], current: null,
-  approvalsWaiting: 0, pending: [], drawn: {},
+  approvalsWaiting: 0, pending: [], drawn: {}, saved: null, owner: null,
+  snaps: 0, next: null,
 };
+
+/** What the page draws: the talk being read, else a saved copy until the box answers, else the live thread. */
+export const shownMessages = (s: TalkState): TalkMessage[] => s.view?.messages ?? s.saved?.messages ?? s.messages;
 
 /** `wss://host:port/talk` for the build's engine URL (`https://host:port/agent`): same origin, path `/talk`. */
 export function talkSocketUrl(apiUrl: string): string {
@@ -119,6 +136,50 @@ export function approvalOf(id: string, value: Frame = {}): TalkApproval {
     ...(payload.preview ? { preview: String(payload.preview) } : {}),
     ...(Object.keys(value).length ? { row: value } : {}),
   };
+}
+
+/** The only frame that stops an @jarvis turn: the id names the talk it is writing; without one
+ * the frame stops the cockpit's own live turn. */
+export function stopFrame(talk?: string | null): Frame {
+  return talk ? { type: 'chat.stop', talk } : { type: 'chat.stop' };
+}
+
+/** The talk on screen, when an @jarvis turn is still writing it: it stays read-only, shows its
+ * steps, and the Send button is Stop. null otherwise. */
+export function answeringView(s: TalkState): string | null {
+  const id = s.view?.id;
+  return id && s.talks.find((t) => t.id === id)?.answering ? id : null;
+}
+
+/** The button reads Stop while the cockpit's own turn or an @jarvis turn on screen is answering. */
+export const stopping = (s: TalkState): boolean => s.replying || answeringView(s) !== null;
+
+/** What the Send/Stop button sends: Stop names the @jarvis talk on screen, or none for the live turn;
+ * Send only in the live talk, never into one being read. null: nothing to send. */
+export function submitFrame(s: TalkState, draft: string, live: boolean): Frame | null {
+  if (stopping(s)) return stopFrame(answeringView(s));
+  const text = draft.trim();
+  if (!text || !live || s.view || s.saved) return null;
+  return chatFrame(s.messages, text);
+}
+
+/** The talk being read stops being read: the live thread is on screen again, so a saved copy of
+ * another talk (opened offline) goes too. */
+export function closeView(s: TalkState): TalkState {
+  return s.view || s.saved ? { ...s, view: null, saved: null } : s;
+}
+
+/** Read as cockpit/talk.js reads: a `view` fixes how far the turn was when the talk was drawn;
+ * a later list with more steps asks to open the same talk again, once per change, so each tool call
+ * shows as it is made. `viewed` is the steps count last drawn. */
+export function reopen(s: TalkState, ev: Frame, viewed: number | null): { viewed: number | null; open: string | null } {
+  if (ev?.type !== 'CUSTOM' || ev.name !== 'talk.list' || ev.value?.error) return { viewed, open: null };
+  const id = s.view?.id;
+  if (!id) return { viewed: null, open: null };
+  const steps = s.talks.find((t) => t.id === id)?.steps ?? null;
+  if (ev.value?.view) return { viewed: steps, open: null };
+  if (answeringView(s) && steps !== viewed) return { viewed: steps, open: id };
+  return { viewed, open: null };
 }
 
 /** The only frame that deletes a past talk: surface refuses the one on screen and moves the file to the Trash. */
@@ -203,15 +264,25 @@ function custom(s: TalkState, ev: Frame): TalkState {
   switch (ev.name) {
     case 'refused':
     case 'error':
-      return { ...s, error: String(value.error ?? ev.name) };
+      return { ...s, saved: null, error: String(value.error ?? ev.name) };
     case 'talk.list': {
-      if (value.error) return { ...s, error: String(value.error) };
+      if (value.error) return { ...s, saved: null, error: String(value.error) };
       const talks: TalkEntry[] = Array.isArray(value.talks) ? value.talks : s.talks;
       let view = s.view;
       if (value.view) view = { id: String(value.view.id), messages: value.view.messages ?? [] };
       // The answer ended and the talk read meanwhile became the live one.
       else if (view && value.current === view.id) view = null;
-      return { ...s, talks, current: value.current ?? s.current, view, error: undefined };
+      const current = value.current ?? s.current;
+      // The box's list is the truth: a copy of a talk it no longer lists, or a talk it is answering, goes.
+      const saved = !value.view && s.saved && talks.some((t) => t.id === s.saved?.id) ? s.saved : null;
+      // A reply to talk.open/new is sent straight to the socket, its snapshot through a queue: the
+      // list can pass its snapshot. With a snapshot since the last list, its thread is the live
+      // talk's; without one, the thread on hand is still the previous talk's until it comes.
+      if (value.view) return { ...s, talks, current, view, saved, error: undefined };
+      const fresh = s.snaps > 0;
+      const owner = fresh ? current : s.owner;
+      const next = fresh ? null : (current !== s.current || owner === null ? current : s.next);
+      return { ...s, talks, current, view, saved, owner, next, snaps: 0, error: undefined };
     }
     case 'talk.stopped':
       return {
@@ -255,7 +326,7 @@ export function reduce(prev: TalkState, ev: Frame): TalkState {
       // A note is for the owner's eyes in the cockpit; the phone keeps to the conversation.
       // A talk being read stays: a reconnect or a resync mid-answer resends the live thread, and the
       // switch that ends the reading is told by its own talk.list (current === view.id), as talk.js does.
-      return { ...s, thread: ev.threadId ?? s.thread, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
+      return { ...s, saved: null, owner: s.next, next: null, snaps: s.next ? 0 : s.snaps + 1, thread: ev.threadId ?? s.thread, messages: (ev.messages ?? []).filter((m: TalkMessage) => m.role !== 'note') };
     case 'TEXT_MESSAGE_START':
       if (s.messages.some((m) => m.id === ev.messageId)) return s;
       return { ...s, messages: [...s.messages, { id: ev.messageId, role: ev.role ?? 'assistant', content: '', open: true }] };

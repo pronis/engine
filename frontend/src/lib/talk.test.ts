@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT, approvalFrame, chatFrame, deleteFrame, editFrame, lastAsked, initialTalk, partsOf, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
+import { MAX_CHAT, answeringView, approvalFrame, closeView, reopen, stopFrame, stopping, submitFrame, chatFrame, deleteFrame, editFrame, lastAsked, initialTalk, partsOf, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
 
 const T = 'session-abc';
 let seq = 0;
@@ -232,5 +232,118 @@ describe('untold', () => {
     expect(untold([a], told)).toEqual([{ title: 'Approval waiting', body: 'bash · coder' }]);
     expect(untold([a], told)).toEqual([]);
     expect(untold([a, { id: 'a2', what: 'shell_exec' }], told)).toEqual([{ title: 'Approval waiting', body: 'shell_exec' }]);
+  });
+});
+
+// What surface's gateway.talk_listing emits for a talk an @jarvis turn is writing: `answering` and
+// `steps` on its row; the page that opens it meanwhile gets `view` (cockpit/talk.js header).
+describe('an @jarvis talk being answered', () => {
+  const row = (id: string, rest: Frame = {}) => ({ id, title: id, updated: 'x', count: 4, ...rest });
+  const list = (talks: Frame[], rest: Frame = {}) => custom('talk.list', { current: 'live', talks, ...rest });
+  const old = [{ id: 'x', role: 'user', content: 'asked in the room' }];
+  const A = (steps: number) => row('A', { answering: true, steps });
+  const reading = (frames: Frame[]) => {
+    let viewed: number | null = null;
+    const opens: (string | null)[] = [];
+    let s = initialTalk;
+    for (const ev of frames) {
+      s = reduce(s, ev);
+      const again = reopen(s, ev, viewed);
+      viewed = again.viewed;
+      if (again.open) opens.push(again.open);
+    }
+    return { s, opens };
+  };
+
+  it('keeps the answering flag and the steps the box sent', () => {
+    const s = run([list([row('live'), A(3)])]);
+    expect(s.talks.find((t) => t.id === 'A')).toMatchObject({ answering: true, steps: 3 });
+  });
+
+  it('opens the talk again once per new step, not on an unchanged list', () => {
+    const open = list([row('live'), A(1)], { view: { id: 'A', messages: old } });
+    const { opens } = reading([open, list([row('live'), A(1)]), list([row('live'), A(2)]), list([row('live'), A(2)]), list([row('live'), A(3)])]);
+    expect(opens).toEqual(['A', 'A']);
+  });
+
+  it('a view frame is the answer to the open: it resets how far was drawn, no second open', () => {
+    const { opens } = reading([
+      list([row('live'), A(1)], { view: { id: 'A', messages: old } }),
+      list([row('live'), A(2)]),
+      list([row('live'), A(2)], { view: { id: 'A', messages: old } }),
+      list([row('live'), A(2)]),
+    ]);
+    expect(opens).toEqual(['A']);
+  });
+
+  it('does not reopen a talk that is not answering, nor one with no view', () => {
+    expect(reading([list([row('live'), row('A')], { view: { id: 'A', messages: old } }), list([row('live'), row('A')])]).opens).toEqual([]);
+    expect(reading([list([row('live'), A(1)]), list([row('live'), A(2)])]).opens).toEqual([]);
+  });
+
+  it('ignores a list that carries an error', () => {
+    const s = run([list([row('live'), A(1)], { view: { id: 'A', messages: old } })]);
+    expect(reopen(s, custom('talk.list', { error: 'a reply is still coming' }), 0)).toEqual({ viewed: 0, open: null });
+  });
+
+  it('shows Stop with the talk id while it answers, and Send again once the turn ends', () => {
+    let s = run([...snapshot, list([row('live'), A(2)], { view: { id: 'A', messages: old } })]);
+    expect(answeringView(s)).toBe('A');
+    expect(stopping(s)).toBe(true);
+    expect(submitFrame(s, 'typed meanwhile', true)).toEqual({ type: 'chat.stop', talk: 'A' });
+    // the turn ends: its row loses `answering`, and the box makes the talk the live one
+    s = reduce(s, list([row('live'), row('A')], { view: { id: 'A', messages: old } }));
+    expect(answeringView(s)).toBeNull();
+    expect(stopping(s)).toBe(false);
+    s = reduce(s, list([row('live'), row('A')], { current: 'A' }));
+    expect(s.view).toBeNull();
+    expect(submitFrame(s, 'hello', true)).toMatchObject({ type: 'chat' });
+  });
+
+  it('stopFrame names the talk, and the owner\'s own live stop names none', () => {
+    expect(stopFrame('A')).toStrictEqual({ type: 'chat.stop', talk: 'A' });
+    expect(stopFrame()).toStrictEqual({ type: 'chat.stop' });
+    const own = run([...snapshot, f('STATE_DELTA', { delta: [{ op: 'add', path: '/chat_turn', value: true }] })]);
+    expect(submitFrame(own, '', true)).toStrictEqual({ type: 'chat.stop' });
+    expect(submitFrame(own, 'x', false)).toStrictEqual({ type: 'chat.stop' });
+  });
+
+  it('while reading another talk during the owner\'s own turn, Stop still stops his own turn', () => {
+    const s = run([...snapshot, f('STATE_DELTA', { delta: [{ op: 'add', path: '/chat_turn', value: true }] }),
+      list([row('live'), row('B')], { view: { id: 'B', messages: old } })]);
+    expect(submitFrame(s, '', true)).toStrictEqual({ type: 'chat.stop' });
+  });
+
+  it('Send does nothing into a talk that is only being read', () => {
+    const s = run([...snapshot, list([row('live'), row('B')], { view: { id: 'B', messages: old } })]);
+    expect(submitFrame(s, 'hi', true)).toBeNull();
+  });
+
+  it('opening talk B during an @jarvis answer on A and the owner\'s own turn shows B, and going back works', () => {
+    const talks = [row('live'), A(2), row('B')];
+    let s = run([...snapshot, f('STATE_DELTA', { delta: [{ op: 'add', path: '/chat_turn', value: true }] }), list(talks)]);
+    const live = s.messages;
+    s = reduce(s, list(talks, { view: { id: 'A', messages: old } }));
+    expect(s.view?.id).toBe('A');
+    // B opened from A while both answers run: B replaces A on screen, the live thread is untouched
+    s = reduce(s, list(talks, { view: { id: 'B', messages: [{ id: 'b1', role: 'user', content: 'in B' }] } }));
+    expect(s.view).toMatchObject({ id: 'B' });
+    expect(s.view?.messages[0].content).toBe('in B');
+    expect(answeringView(s)).toBeNull();
+    expect(s.messages).toEqual(live);
+    // back to the live talk: nothing to ask the box, the view just closes
+    const back = closeView(s);
+    expect(back.view).toBeNull();
+    expect(back.messages).toEqual(live);
+    // and to A again, which is still answering
+    s = reduce(back, list(talks, { view: { id: 'A', messages: old } }));
+    expect(answeringView(s)).toBe('A');
+  });
+});
+
+describe('closeView', () => {
+  it('also drops a saved copy shown in place of the live talk', () => {
+    const s = { ...initialTalk, saved: { id: 'b', at: 1, messages: [{ id: 'm', role: 'user', content: 'b' }] } };
+    expect(closeView(s).saved).toBeNull();
   });
 });

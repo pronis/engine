@@ -4,10 +4,10 @@ import { ArmedDelete } from '../components/ArmedDelete';
 import { MessageBubble } from '../components/Chat/MessageBubble';
 import type { ChatMessage, ToolCallInfo } from '../types';
 import {
-  TALK_MARK, chatFrame, deleteFrame, editFrame, lastAsked, partsOf,
+  TALK_MARK, answeringView, deleteFrame, editFrame, lastAsked, partsOf, shownMessages, stopping, submitFrame,
   type LinkStatus, type TalkApproval, type TalkMessage, type TalkPart,
 } from '../lib/talk';
-import { answerApproval, sendTalk, startTalk, useTalkLive } from '../lib/talkLive';
+import { answerApproval, leaveView, sendTalk, startTalk, useTalkLive } from '../lib/talkLive';
 
 const STATUS_WORDS: Record<LinkStatus, string> = {
   connecting: 'Connecting', live: 'Live', offline: 'Offline, retrying', refused: 'Not connected',
@@ -71,13 +71,18 @@ export default function TalkPage() {
   // The app opens the socket at start (App.tsx); this covers a page reached before that ran.
   useEffect(() => startTalk(), []);
 
-  const shown = talk.view?.messages ?? talk.messages;
+  // A talk an @jarvis turn is writing: read-only, its steps arrive as it makes them (talkLive reopens it).
+  const stoppable = answeringView(talk);
+  const shown = shownMessages(talk);
   useEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [shown]);
 
   // A talk read while an answer was coming becomes the live one when it ends, so Send lands in it.
+  // An @jarvis turn's talk is not taken over while it answers: its own end opens it.
+  const viewId = talk.view?.id;
+  const goLive = !!viewId && !talk.replying && !stoppable;
   useEffect(() => {
-    if (talk.view && !talk.replying) sendTalk({ type: 'talk.open', id: talk.view.id });
-  }, [talk.view, talk.replying]);
+    if (goLive) sendTalk({ type: 'talk.open', id: viewId });
+  }, [goLive, viewId]);
 
   const ask = sendTalk;
   // A failed answer comes back as an error: the card is answerable again.
@@ -85,16 +90,15 @@ export default function TalkPage() {
   const answer = (id: string, decision: 'approve' | 'deny') => {
     if (answerApproval(id, decision)) setAnswering((prev) => new Set(prev).add(id));
   };
-  const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.current))?.title ?? 'New talk';
+  const title = talk.talks.find((t) => t.id === (talk.view?.id ?? talk.saved?.id ?? talk.current))?.title ?? 'New talk';
   const live = status.status === 'live';
   // Only the last question, between answers, in the live talk: surface's chat.regenerate.
-  const canEdit = live && !talk.view && !talk.replying;
+  const canEdit = live && !talk.view && !talk.saved && !talk.replying;
   const asked = lastAsked(shown);
+  const halt = stopping(talk);
   const submit = () => {
-    if (talk.replying) { ask({ type: 'chat.stop' }); return; }
-    const text = draft.trim();
-    if (!text || !live || talk.view) return;
-    if (ask(chatFrame(talk.messages, text))) setDraft('');
+    const frame = submitFrame(talk, draft, live);
+    if (frame && ask(frame) && frame.type === 'chat') setDraft('');
   };
 
   return (
@@ -126,13 +130,23 @@ export default function TalkPage() {
               style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
               <button
                 data-talk-row
-                onClick={() => { if (t.id !== talk.current) ask({ type: 'talk.open', id: t.id }); setDrawer(false); }}
-                aria-current={t.id === (talk.view?.id ?? talk.current)}
+                onClick={() => {
+                  // The live talk was never left on the box's side: only the phone's reading of another closes.
+                  if (t.id !== talk.current) ask({ type: 'talk.open', id: t.id });
+                  else leaveView();
+                  setDrawer(false);
+                }}
+                aria-current={t.id === (talk.view?.id ?? talk.saved?.id ?? talk.current)}
                 className="min-w-0 flex-1 text-left px-3 py-2 text-sm cursor-pointer"
                 style={{ background: 'transparent', border: 'none', color: 'var(--color-text)' }}
               >
                 <span className="block truncate">{t.title}</span>
-                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>{t.count} messages</span>
+                <span className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
+                  {t.count} messages
+                  {(t.answering || (t.id === talk.current && talk.replying)) && (
+                    <span data-talk-answering style={{ color: 'var(--color-accent)' }}> · answering</span>
+                  )}
+                </span>
               </button>
               {/* surface replaces the live talk with a new one before deleting it; one being
                   read during an answer, or a new talk with no file yet, has nothing to delete. */}
@@ -150,10 +164,14 @@ export default function TalkPage() {
           const parts = partsOf(m);
           return parts.map((part, j) => (
             <MessageBubble key={`${m.id || i}:${j}`} message={toChatMessage(m, part, `${m.id || `m${i}`}:${j}`)}
-              isLive={!!m.open && !talk.view && j === parts.length - 1}
+              isLive={!!m.open && !talk.view && !talk.saved && j === parts.length - 1}
               onEdit={canEdit && i === asked && j === 0 ? (text) => { if (text.trim()) ask(editFrame(talk.messages, text.trim())); } : undefined} />
           ));
         })}
+        {/* The turn saves its reply only when it ends: an open, empty reply stands in, as the live turn's does. */}
+        {stoppable && (
+          <MessageBubble message={{ id: 'pending-reply', role: 'assistant', content: '', timestamp: 0 }} isLive />
+        )}
       </div>
 
       {talk.error && <p className="px-4 py-1 text-xs shrink-0" role="alert" style={{ color: 'var(--color-error)' }}>{talk.error}</p>}
@@ -164,9 +182,16 @@ export default function TalkPage() {
           ))}
         </div>
       )}
+      {talk.saved && !live && (
+        <p className="px-4 py-1 text-xs shrink-0" data-talk-saved style={{ color: 'var(--color-text-secondary)' }}>
+          Saved copy from {new Date(talk.saved.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. It is replaced when the box answers.
+        </p>
+      )}
       {talk.view && (
         <p className="px-4 py-1 text-xs shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
-          Reading. The answer goes on; this talk takes over when it ends.
+          {stoppable
+            ? 'Still answering this chat message: its tool calls show here as it makes them, its reply when it ends.'
+            : 'Reading. The answer goes on; this talk takes over when it ends.'}
         </p>
       )}
 
@@ -182,7 +207,7 @@ export default function TalkPage() {
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
-            if (!talk.replying) submit();
+            if (!halt) submit();
           }}
           placeholder="Message the cockpit"
           className="flex-1 min-w-0 resize-none rounded-lg px-3 py-2 text-sm max-h-40"
@@ -190,13 +215,13 @@ export default function TalkPage() {
         />
         <button
           type="submit"
-          title={talk.replying ? 'Stop' : 'Send'}
-          aria-label={talk.replying ? 'Stop' : 'Send'}
-          disabled={!talk.replying && (!draft.trim() || !live || !!talk.view)}
+          title={halt ? 'Stop' : 'Send'}
+          aria-label={halt ? 'Stop' : 'Send'}
+          disabled={!halt && (!draft.trim() || !live || !!talk.view || !!talk.saved)}
           className="p-2.5 rounded-lg cursor-pointer disabled:opacity-40"
           style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none' }}
         >
-          {talk.replying ? <Square size={18} /> : <Send size={18} />}
+          {halt ? <Square size={18} /> : <Send size={18} />}
         </button>
       </form>
     </div>
