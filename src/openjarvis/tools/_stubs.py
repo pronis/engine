@@ -44,8 +44,14 @@ from openjarvis.security.trust import UNTRUSTED_SINKS, TrustTier
 #: to wait on his card, so the answer must not read as a flat ban (2026-12-09).
 NOT_APPROVED = (
     "The owner was asked on an approval card and did not approve it (denied, or"
-    " left unanswered until it expired). Tell him what you wanted to run, so he"
-    " can approve it if he asks again."
+    " left unanswered until it expired). Tell him what you wanted to run and ask"
+    " him why he refused. Do not call this tool again in this turn."
+)
+#: Returned for every call that would need a card once the owner refused one this turn.
+ALREADY_REFUSED = (
+    "The owner already refused a request in this turn, so no more approval cards"
+    " will be raised and this call did not run. Nothing more will be asked until"
+    " he answers: say what you wanted to do and ask him what to change."
 )
 
 logger = logging.getLogger(__name__)
@@ -328,6 +334,8 @@ class ToolExecutor:
         self.taint_tracking = taint_tracking
         self._taint = TaintSet()
         self._taint_lock = threading.Lock()
+        # Set once a card is denied or expires; ``begin_session`` clears it.
+        self._refused = False
         # ``channel.identity``: tier of whoever opened this lane, as resolved
         # at ingest. "unknown" widens the approval-gated sink set; "" is the
         # upstream state where no tier was resolved.
@@ -352,6 +360,7 @@ class ToolExecutor:
         for text in content or []:
             if text:
                 taint = taint.union(auto_detect_taint(str(text)))
+        self._refused = False
         with self._taint_lock:
             self._taint = (
                 self._taint.union(taint) if self.taint_tracking else taint
@@ -371,6 +380,21 @@ class ToolExecutor:
         """Widen the lane's taint (content that entered outside a tool call)."""
         with self._taint_lock:
             self._taint = self._taint.union(taint)
+
+    @property
+    def refused(self) -> bool:
+        """Whether the owner denied (or let expire) a card in this turn."""
+        return self._refused
+
+    def _ask(self, prompt: str) -> bool:
+        """Raise one card; a refusal is remembered so no other is raised this turn."""
+        approved = bool(self._confirm_callback(prompt))
+        if not approved:
+            self._refused = True
+        return approved
+
+    def _already_refused(self, name: str) -> ToolResult:
+        return ToolResult(tool_name=name, content=ALREADY_REFUSED, success=False)
 
     def _publish_taint_violation(
         self, tool: str, violation: str, taint: TaintSet
@@ -568,6 +592,8 @@ class ToolExecutor:
                     and self._confirm_callback is not None
                     and (not talk_scope.asker() or hit <= cardable)
                 ):
+                    if self._refused:
+                        return self._already_refused(tool_call.name)
                     labels = ", ".join(
                         sorted(label.value for label in effective.labels)
                     )
@@ -575,7 +601,7 @@ class ToolExecutor:
                         f"Allow execution of tool '{tool_call.name}' with args"
                         f" {params}? [taint: {labels}]"
                     )
-                    approved = bool(self._confirm_callback(prompt))
+                    approved = self._ask(prompt)
                     asked = approved
                     put = True
                 if not approved:
@@ -603,6 +629,12 @@ class ToolExecutor:
                 # The sink-policy ask's shape, labels last, so the ApprovalGate
                 # parses the tool name and treats it as a taint ask: no bar and
                 # no ordinary "always approve" answers it.
+                if (
+                    self._refused
+                    and self._interactive
+                    and self._confirm_callback is not None
+                ):
+                    return self._already_refused(tool_call.name)
                 labels = ", ".join(sorted(label.value for label in effective.labels))
                 where = f" [target: {target}]" if target else ""
                 prompt = (
@@ -612,7 +644,7 @@ class ToolExecutor:
                 confirmed = bool(
                     self._interactive
                     and self._confirm_callback is not None
-                    and self._confirm_callback(prompt)
+                    and self._ask(prompt)
                 )
                 asked = confirmed
                 if not confirmed:
@@ -659,8 +691,10 @@ class ToolExecutor:
                     ),
                     success=False,
                 )
+            if self._refused:
+                return self._already_refused(tool_call.name)
             prompt = f"Allow execution of tool '{tool_call.name}' with args {params}?"
-            if not self._confirm_callback(prompt):
+            if not self._ask(prompt):
                 return ToolResult(
                     tool_name=tool_call.name,
                     # A small model reads a bare "denied" as "try other arguments"

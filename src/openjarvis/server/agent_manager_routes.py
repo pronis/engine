@@ -912,6 +912,13 @@ _WRAP_UP_ASK = (
     "No more tools are available. Answer the request now with the facts the tools "
     "returned above. If something is missing, name it after the answer."
 )
+#: Asked instead, with no tools offered, when the owner refused an approval card: the
+#: turn stops there and the model says what it wanted and asks why (2026-12-14).
+_REFUSED_ASK = (
+    "The owner refused an approval request in this turn, so no tool will run any"
+    " more. Do not retry it, reworded or not. Say plainly what you wanted to do and"
+    " why, then ask him why he refused and what to change."
+)
 #: Shown when even that call gives nothing, so the owner never reads an empty reply.
 _NO_ANSWER = (
     "I ran out of steps before I could write an answer, and the model gave none "
@@ -1705,6 +1712,8 @@ async def _stream_managed_agent(
                 # even if the client disconnects mid-stream.
                 persist_state["content"] = collected_content
                 persist_state["tool_calls"] = list(collected_tool_calls)
+                if stream_tool_executor.refused:
+                    break  # answered stays False: the no-tools answer below
                 continue
 
             # No tool calls — this is the final response
@@ -1719,7 +1728,14 @@ async def _stream_managed_agent(
             # tools, so the owner reads an answer from what the tools returned,
             # never a silent end (an @jarvis turn ended on 10 tool calls and 0
             # characters, 2026-11-15).
-            messages_for_llm.append(Message(role=Role.USER, content=_WRAP_UP_ASK))
+            messages_for_llm.append(
+                Message(
+                    role=Role.USER,
+                    content=(
+                        _REFUSED_ASK if stream_tool_executor.refused else _WRAP_UP_ASK
+                    ),
+                )
+            )
             wrap_kwargs = {k: v for k, v in stream_kwargs.items() if k != "tools"}
             turn_content = ""
             try:
