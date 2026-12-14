@@ -27,7 +27,7 @@ import org.json.JSONObject
 // The owner app's own link to the Talk thread while it is in the background. Chromium freezes a
 // hidden page's timers after about 5 minutes even under a foreground service (2026-11-14, hs36),
 // so the page cannot be the one listening: this service holds a second WebSocket to the door,
-// reads only the approvals from it, and posts "Approval waiting" once per id; it also tells the
+// reads only the approvals and the Claude Code questions from it, and posts "Approval waiting" once per id and "Question waiting" once per open question (a label, never its text); it also tells the
 // answer to a question asked in the app (KeepAlive.asked) once it ends. The page keeps everything
 // else. Started by the page with its socket address (HaiKeepAlive.start, owner build
 // only). Android requires the ongoing notification; its channel is the quietest there is.
@@ -42,6 +42,8 @@ class KeepAliveService : Service() {
   // Approval ids pending now, and every id already told about: one notification per id.
   private val pending = mutableSetOf<String>()
   private val told = mutableSetOf<String>()
+  // Claude Code questions open now (id -> label); one notification each, until it closes.
+  private val questions = mutableMapOf<String, String>()
   // The row each told card was drawn from, to redraw it with a note when a button is pressed.
   private val cards = mutableMapOf<String, JSONObject>()
   // The answer to the asked question is being written; its talk's name, from the talk list.
@@ -168,7 +170,8 @@ class KeepAliveService : Service() {
           val row = activity.optJSONObject(key)
           if (row != null && str(row, "activityType") == "approval" && str(row, "status") == "pending") now[bare(key)] = row
         }
-        for (id in pending - now.keys) resolved(id)
+        // The sets die with the process, so a card still on screen is read from the system too.
+        for (id in (pending + shown(APPROVAL_ID)) - now.keys) resolved(id)
         for ((id, row) in now) waiting(id, row)
       }
       "ACTIVITY_SNAPSHOT" -> if (str(ev, "activityType") == "approval") {
@@ -194,6 +197,21 @@ class KeepAliveService : Service() {
           "approval.resolved" -> resolved(id)
           "approval.failed" -> failed(id, str(value, "reason"))
           "talk.list" -> listed(value)
+          "question.open" -> str(value, "id")?.let { asked(it, str(value, "label"), again = true) }
+          "question.closed" -> str(value, "id")?.let { answeredQuestion(it) }
+          "question.snapshot" -> {
+            val now = mutableMapOf<String, String?>()
+            val list = value.optJSONArray("questions")
+            for (i in 0 until (list?.length() ?: 0)) {
+              val q = list!!.optJSONObject(i) ?: continue
+              str(q, "id")?.let { now[it] = str(q, "label") }
+            }
+            // Authoritative, as the approvals' snapshot: one answered while the phone slept is gone.
+            // The map dies with the process, so what is still showing is read from the system.
+            for (id in shown(QUESTION_ID) - now.keys) answeredQuestion(id)
+            for (id in questions.keys - now.keys) answeredQuestion(id)
+            for ((id, label) in now) asked(id, label, again = false)
+          }
         }
       }
     }
@@ -252,7 +270,9 @@ class KeepAliveService : Service() {
   private fun waiting(id: String, row: JSONObject?) {
     if (id.isEmpty()) return
     pending.add(id)
-    if (told.add(id)) tell(id, row ?: JSONObject())
+    if (!told.add(id)) return
+    // Still on screen from before a restart: keep its row for a redraw, never ring it again.
+    if (id in shown(APPROVAL_ID)) row?.let { cards[id] = it } else tell(id, row ?: JSONObject())
   }
 
   private fun resolved(id: String) {
@@ -260,6 +280,40 @@ class KeepAliveService : Service() {
     cards.remove(id)
     // Answered elsewhere (the cockpit, the open app): the notification has nothing left to ask.
     NotificationManagerCompat.from(this).cancel(id, APPROVAL_ID)
+  }
+
+  // A question waits in a cockpit terminal. The label is all the phone ever gets (the lock screen
+  // shows it), so there is nothing to answer here: a tap opens the app, the answer is typed at the
+  // desk. Told even with the app in front, which shows no card for it.
+  // A live open (again) rings even for an id already showing: the same session asks anew, and one
+  // notification per id is replaced. A snapshot never re-rings what is already on screen.
+  private fun asked(id: String, label: String?, again: Boolean) {
+    questions[id] = label ?: ""
+    if (!again && id in shown(QUESTION_ID)) return
+    val notification = NotificationCompat.Builder(this, APPROVALS)
+      .setSmallIcon(applicationInfo.icon)
+      .setContentTitle("Question waiting")
+      .setContentText(label ?: "Claude Code asks you a question")
+      .setContentIntent(openApp())
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+      .setGroup("question-$id")
+      .build()
+    try {
+      NotificationManagerCompat.from(this).notify(id, QUESTION_ID, notification)
+    } catch (e: SecurityException) {
+      // notifications not allowed; the question waits in the terminal
+    }
+  }
+
+  private fun shown(kind: Int): Set<String> =
+    getSystemService(NotificationManager::class.java).activeNotifications
+      .filter { it.id == kind }.mapNotNull { it.tag }.toSet()
+
+  // Answered anywhere: its notification has nothing left to ask, and the same session may ask again.
+  private fun answeredQuestion(id: String) {
+    questions.remove(id)
+    NotificationManagerCompat.from(this).cancel(id, QUESTION_ID)
   }
 
   // The card in full, expanded, with Approve and Deny. Locked, the phone shows only that an approval
@@ -345,6 +399,7 @@ class KeepAliveService : Service() {
     private const val ID = 4207
     private const val APPROVAL_ID = 4208
     private const val ANSWER_ID = 4209
+    private const val QUESTION_ID = 4210
     private const val ACTION_ANSWER = "com.openjarvis.staff.ANSWER"
     private const val EXTRA_ID = "id"
     private const val EXTRA_DECISION = "decision"

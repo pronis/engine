@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_CHAT, answeringView, approvalFrame, closeView, reopen, stopFrame, stopping, submitFrame, chatFrame, deleteFrame, editFrame, lastAsked, initialTalk, partsOf, reduce, talkSocketUrl, untold, type Frame, type TalkState } from './talk';
+import { MAX_CHAT, answeringView, approvalFrame, closeView, reopen, stopFrame, stopping, submitFrame, chatFrame, deleteFrame, editFrame, lastAsked, initialTalk, partsOf, reduce, talkSocketUrl, untold, untoldQuestions, type Frame, type TalkState } from './talk';
 
 const T = 'session-abc';
 let seq = 0;
@@ -345,5 +345,50 @@ describe('closeView', () => {
   it('also drops a saved copy shown in place of the live talk', () => {
     const s = { ...initialTalk, saved: { id: 'b', at: 1, messages: [{ id: 'm', role: 'user', content: 'b' }] } };
     expect(closeView(s).saved).toBeNull();
+  });
+});
+
+// Shapes from surface gateway.py question_open / question_closed / _push_badges.
+const ask = (id: string, label = 'claude-9 asks you a question') => custom('question.open', { id, label });
+const closed = (id: string) => custom('question.closed', { id });
+const listed = (questions: Frame[]) => custom('question.snapshot', { questions });
+
+describe('Claude Code questions', () => {
+  it('keeps one entry per open question, drops it when closed, and ignores a close for an unknown id', () => {
+    let s = run([ask('question-s1'), ask('question-s2', 'Claude Code asks you a question'), ask('question-s1')]);
+    expect(s.questions).toEqual([
+      { id: 'question-s1', label: 'claude-9 asks you a question' },
+      { id: 'question-s2', label: 'Claude Code asks you a question' },
+    ]);
+    s = run([closed('question-s1'), closed('question-never')], s);
+    expect(s.questions.map((q) => q.id)).toEqual(['question-s2']);
+  });
+
+  it('replaces the entry of a repeated open by id, in place, never a second one', () => {
+    const s = run([ask('question-s1', 'first'), ask('question-s2'), ask('question-s1', 'second')]);
+    expect(s.questions.map((q) => [q.id, q.label])).toEqual([
+      ['question-s1', 'second'],
+      ['question-s2', 'claude-9 asks you a question'],
+    ]);
+  });
+
+  it('takes the snapshot a reconnect sends as the whole truth', () => {
+    const before = run([ask('question-s1'), ask('question-s2')]);
+    const after = run([listed([{ id: 'question-s2', label: 'x asks you a question' }])], before);
+    expect(after.questions).toEqual([{ id: 'question-s2', label: 'x asks you a question' }]);
+    expect(run([listed([])], before).questions).toEqual([]);
+  });
+
+  it('survives a frame with no id or no list', () => {
+    expect(run([custom('question.open', {}), custom('question.snapshot', {})], initialTalk).questions).toEqual([]);
+  });
+
+  it('is told once per id, with the label as the body and no question text', () => {
+    const told = new Set<string>();
+    const q = { id: 'question-s1', label: 'claude-9 asks you a question' };
+    expect(untoldQuestions([q], told)).toEqual([{ title: 'Question waiting', body: q.label }]);
+    expect(untoldQuestions([q], told)).toEqual([]);
+    expect(untoldQuestions([q, { id: 'question-s2', label: 'Claude Code asks you a question' }], told))
+      .toEqual([{ title: 'Question waiting', body: 'Claude Code asks you a question' }]);
   });
 });
