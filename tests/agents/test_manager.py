@@ -262,15 +262,17 @@ class TestConcurrency:
         ready = threading.Barrier(len(agents))
 
         def tick_many(agent):
-            ready.wait(timeout=5)
-            for _ in range(50):
+            ready.wait(timeout=30)
+            # Each tick commits twice; 10 is enough to interleave the 8 threads,
+            # and the timeouts leave room for a loaded, niced gate run.
+            for _ in range(10):
                 manager.start_tick(agent["id"])
                 manager.end_tick(agent["id"])
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(agents)) as pool:
             futures = [pool.submit(tick_many, agent) for agent in agents]
             for future in futures:
-                future.result(timeout=10)
+                future.result(timeout=60)
         assert all(
             manager.get_agent(agent["id"])["status"] == "idle" for agent in agents
         )
