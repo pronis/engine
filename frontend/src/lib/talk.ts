@@ -163,9 +163,10 @@ export function submitFrame(s: TalkState, draft: string, live: boolean): Frame |
   return chatFrame(s.messages, text);
 }
 
-/** The talk being read stops being read: the live thread is on screen again. */
+/** The talk being read stops being read: the live thread is on screen again, so a saved copy of
+ * another talk (opened offline) goes too. */
 export function closeView(s: TalkState): TalkState {
-  return s.view ? { ...s, view: null } : s;
+  return s.view || s.saved ? { ...s, view: null, saved: null } : s;
 }
 
 /** Read as cockpit/talk.js reads: a `view` fixes how far the turn was when the talk was drawn;

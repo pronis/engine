@@ -340,3 +340,10 @@ describe('an @jarvis talk being answered', () => {
     expect(answeringView(s)).toBe('A');
   });
 });
+
+describe('closeView', () => {
+  it('also drops a saved copy shown in place of the live talk', () => {
+    const s = { ...initialTalk, saved: { id: 'b', at: 1, messages: [{ id: 'm', role: 'user', content: 'b' }] } };
+    expect(closeView(s).saved).toBeNull();
+  });
+});

@@ -133,9 +133,11 @@ export function sendTalk(frame: Frame): boolean {
   return sent;
 }
 
-/** Back to the live talk from one being read: nothing to ask the box, the live thread was never left. */
+/** Back to the live talk from one being read: nothing to ask the box, the live thread was never left.
+ * With the box away the live talk shows its own saved copy, labelled, not what was open before. */
 export function leaveView(): void {
-  set({ ...live, talk: closeView(live.talk) });
+  const talk = closeView(live.talk);
+  set({ ...live, talk: live.status === 'live' || !talk.current ? talk : openSaved(talk, copy, talk.current) });
 }
 
 export function answerApproval(id: string, decision: 'approve' | 'deny'): boolean {

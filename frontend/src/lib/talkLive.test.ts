@@ -218,6 +218,20 @@ describe('the phone\'s saved copy of the talks', () => {
     expect(m.currentTalk().talk.saved?.messages.map((x) => x.content)).toEqual(['one']);
   });
 
+  it('choosing the live talk leaves another talk\'s saved copy: the live talk shows, its own copy offline', async () => {
+    const m = await boot();
+    onFrame(thread('one'));
+    onFrame(list('t1'));
+    onFrame(thread('two'));
+    onFrame(list('t2'));
+    m.sendTalk({ type: 'talk.open', id: 't1' });
+    expect(m.currentTalk().talk.saved?.id).toBe('t1');
+    m.leaveView();
+    const { talk } = m.currentTalk();
+    expect(talk.saved).toMatchObject({ id: 't2' });
+    expect(talk.saved?.messages.map((x) => x.content)).toEqual(['two']);
+  });
+
   it('a corrupt stored copy is dropped and the app starts empty', async () => {
     const b = await import('./talkCopy');
     store[b.copyKey('https://door.example:18710', 'token-one')] = '{"v":1,"talks":"nope"}';
