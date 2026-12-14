@@ -228,3 +228,19 @@ def test_a_run_without_a_room_clears_the_last_ones() -> None:
     talk_scope.begin_agent({"room": "!r:box"})
     talk_scope.begin_agent({"tools": ["today"]})
     assert talk_scope.room() == ""
+
+
+@pytest.mark.parametrize("config, tools", [
+    ({"context_tools": ["myst_status", 3, ""]}, ("myst_status",)),
+    ({"context_tools": "myst_status"}, ()),
+    ({}, ()),
+])
+def test_the_context_tools_are_set_from_the_config(config, tools) -> None:
+    talk_scope.begin_agent(config)
+    assert talk_scope.context_tools() == tools
+
+
+def test_a_run_clears_the_last_runs_context_tools() -> None:
+    talk_scope.begin_agent({"private": True, "context_tools": ["myst_status"]})
+    talk_scope.begin_agent({"tools": ["today"]})
+    assert talk_scope.context_tools() == ()

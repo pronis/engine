@@ -55,6 +55,11 @@ VAULTS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
 #: The chat room a managed agent's turn was started from (its config's ``room``), or "".
 #: ``chat_messages`` reads this room and no other: the model never names one.
 ROOM: contextvars.ContextVar[str] = contextvars.ContextVar("pronis_room", default="")
+#: Tools whose current output a guest's `@claude` run is shown (its config's ``context_tools``),
+#: or () for none; the code tool runs only those that opt in with ``guest_context``.
+CONTEXT_TOOLS: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
+    "pronis_context_tools", default=()
+)
 #: The asker's label when a private agent's config names none.
 SOMEONE_ELSE = "someone else"
 _ASKER_CHARS = 80
@@ -100,6 +105,10 @@ def begin_agent(config: object) -> None:
     if not isinstance(pinned, list):
         pinned = []
     VAULTS.set(tuple(str(v)[:_ID_CHARS] for v in pinned if isinstance(v, str) and v))
+    ctx = cfg.get("context_tools")
+    if not isinstance(ctx, list):
+        ctx = []
+    CONTEXT_TOOLS.set(tuple(str(t)[:_ID_CHARS] for t in ctx[:_MAX_OFF] if isinstance(t, str) and t))
     room = cfg.get("room")
     room = room.strip() if isinstance(room, str) else ""
     # Never cut short: a truncated id would name another room, or none.
@@ -109,6 +118,11 @@ def begin_agent(config: object) -> None:
 def vaults() -> tuple[str, ...]:
     """The vaults this managed agent may read, first one the default; () for no pin."""
     return VAULTS.get()
+
+
+def context_tools() -> tuple[str, ...]:
+    """The tools whose output this guest run is shown; () for none."""
+    return CONTEXT_TOOLS.get()
 
 
 def room() -> str:

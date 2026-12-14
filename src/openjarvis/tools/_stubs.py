@@ -190,6 +190,9 @@ class BaseTool(ABC):
     #: Where the cockpit's tools menu files it, "/"-separated ("Google/Calendar"), so a
     #: whole family switches off at once; empty falls back to ``spec.category``.
     group: str = ""
+    #: True for a read-only tool with no arguments whose current output a guest's `@claude`
+    #: run is shown first, when the owner allowed that person the tool (``talk_scope.context_tools``).
+    guest_context: bool = False
 
     @property
     @abstractmethod
