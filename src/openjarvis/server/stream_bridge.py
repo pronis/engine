@@ -348,7 +348,8 @@ class AgentStreamBridge:
                 0,
             )
             total_tokens = agent_result.metadata.get("total_tokens", 0)
-            if total_tokens == 0:
+            estimated = total_tokens == 0
+            if estimated:
                 # Fallback: estimate from request messages (incl. system) + content
                 completion_tokens = max(len(content) // 4, 1)
                 prompt_tokens = _estimate_prompt_tokens(self._request.messages)
@@ -370,6 +371,8 @@ class AgentStreamBridge:
                 completion_tokens=completion_tokens,
                 total_tokens=total_tokens,
             ).model_dump()
+            if estimated:
+                final_data["usage"]["estimated"] = True
             if self._complexity_info is not None:
                 final_data["complexity"] = self._complexity_info.model_dump()
             yield f"data: {json.dumps(final_data)}\n\n"

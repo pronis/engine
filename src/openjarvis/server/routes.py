@@ -21,6 +21,7 @@ from openjarvis.core.types import Message, Role, ToolCall
 from openjarvis.engine._stubs import (
     QueueStatus,
     answered_model,
+    answered_usage,
     queue_listener,
     token_listener,
 )
@@ -1555,6 +1556,8 @@ async def _handle_stream(
         full_content = ""
         answered: list[str] = []
         answered_model.set(answered)
+        usage: dict[str, int] = {}
+        answered_usage.set(usage)
         # Start with the configured route, then correct it below if the
         # MultiEngine safety path deliberately bypasses that route.
         actual_telemetry_engine = telemetry_engine
@@ -1699,6 +1702,8 @@ async def _handle_stream(
             finish_dict["telemetry"].update(
                 await _telemetry_model_name(engine, model, answered)
             )
+        if usage:
+            finish_dict["usage"] = UsageInfo(**usage).model_dump()
 
         if complexity_info is not None:
             finish_dict["complexity"] = complexity_info.model_dump()

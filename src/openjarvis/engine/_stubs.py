@@ -66,6 +66,24 @@ def note_answered_model(requested: str, answered: object) -> None:
         slot[:] = [answered]
 
 
+# A handler sets this to an empty dict before a chat; the engine puts the token
+# counts the backend reported for a streamed answer there. ``stream`` yields text
+# alone, so this is how they reach the finish chunk.
+answered_usage: ContextVar[dict[str, int] | None] = ContextVar(
+    "answered_usage", default=None
+)
+
+
+def note_answered_usage(usage: object) -> None:
+    """Record the backend's own token counts for the handler; nothing is estimated."""
+    slot = answered_usage.get()
+    if slot is None or not isinstance(usage, dict):
+        return
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        if isinstance(usage.get(key), int):
+            slot[key] = usage[key]
+
+
 @dataclass(slots=True)
 class StreamChunk:
     """A single chunk from a streaming LLM response.
