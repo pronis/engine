@@ -230,3 +230,38 @@ def test_each_chat_names_the_model_that_answered_it(finish):
         engine.close()
     # a box model, the card's model, then a backend that echoes the alias
     assert names == ["Qwen3.6-35B-A3B", "Gemma-3-4B", NAME]
+
+
+# -- the token counts of a streamed answer (``stream`` yields text alone) -------
+
+
+def _streamed(*tail: dict):
+    """Fake door: one streamed answer, then *tail* as its last frames."""
+    frames = [{"model": "local", "choices": [{"delta": {"content": "Hi"}}]}, *tail]
+    body = "".join(f"data: {json.dumps(f)}\n\n" for f in frames) + "data: [DONE]\n\n"
+    respx.get(MODELS).mock(return_value=httpx.Response(200, json=ROWS))
+    return respx.post(CHAT).mock(return_value=httpx.Response(200, text=body))
+
+
+@respx.mock
+def test_a_direct_streams_finish_carries_the_backends_own_token_counts():
+    usage = {"prompt_tokens": 40, "completion_tokens": 7, "total_tokens": 47}
+    chat = _streamed({"choices": [], "usage": usage})
+    engine = LemonadeEngine(host="http://testhost:13305")
+    try:
+        finish = _direct_finish(engine)
+    finally:
+        engine.close()
+    assert {k: finish["usage"][k] for k in usage} == usage
+    asked = json.loads(chat.calls.last.request.content)
+    assert asked["stream_options"] == {"include_usage": True}
+
+
+@respx.mock
+def test_a_backend_that_counts_nothing_leaves_the_finish_without_usage():
+    _streamed({"choices": [{"delta": {}, "finish_reason": "stop"}]})
+    engine = LemonadeEngine(host="http://testhost:13305")
+    try:
+        assert "usage" not in _direct_finish(engine)
+    finally:
+        engine.close()

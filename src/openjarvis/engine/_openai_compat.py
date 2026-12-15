@@ -30,7 +30,9 @@ from openjarvis.engine._http_async import (
 from openjarvis.engine._stubs import (
     QueueStatus,
     StreamChunk,
+    answered_usage,
     note_answered_model,
+    note_answered_usage,
     queue_listener,
     token_listener,
 )
@@ -364,6 +366,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         # Default to tool_choice=auto when tools are provided
         if "tools" in payload and "tool_choice" not in payload:
             payload["tool_choice"] = "auto"
+        if answered_usage.get() is not None:
+            payload.setdefault("stream_options", {"include_usage": True})
         url = f"{self._api_prefix}/chat/completions"
         try:
             # ASYNC streaming: ``httpx.AsyncClient`` + ``aiter_lines`` never
@@ -396,6 +400,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     if chunk is None:
                         continue
                     note_answered_model(model, chunk.get("model"))
+                    note_answered_usage(chunk.get("usage"))
                     # The final chunk may carry ``"choices": []`` (usage-only
                     # chunk, as sent by OpenAI-style gateways).
                     choice = (chunk.get("choices") or [{}])[0]
