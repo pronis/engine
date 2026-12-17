@@ -120,8 +120,9 @@ jarvis ask --max-tokens 2048 "Write a detailed essay about AI"
 ```
 
 In agent mode, a tool that requires confirmation waits in the approval queue
-until you answer it there, or is denied after `security.approval_timeout_seconds`
-(10 minutes by default), also when the command is piped; `--yes` changes nothing.
+until you answer it there, unless a remembered rule or `security.approval_policy`
+already answers it. It is denied after `security.approval_timeout_seconds` (10
+minutes by default), also when the command is piped; `--yes` changes nothing.
 
 With `security.enforce_tool_confirmation = false`, such a tool asks on the
 terminal instead and defaults to no. When input or error output is redirected

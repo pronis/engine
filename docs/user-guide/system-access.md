@@ -95,12 +95,13 @@ against fat fingers, not as a security boundary.
 ## Confirmation behaviour
 
 `shell_exec`, `git_commit` and `agent_kill` are marked `requires_confirmation`.
-What that translates to depends entirely on how you launched the agent:
+With `security.enforce_tool_confirmation` off, what that translates to depends
+on how you launched the agent (on, the default, see the note below):
 
 | Entry point | Behaviour |
 |-------------|-----------|
 | `jarvis chat` | Prompts before each call. |
-| `jarvis ask` | Auto-approves. |
+| `jarvis ask` | Prompts on a terminal, refuses without one. Pass `--yes` to auto-approve. |
 | `jarvis agent ask` | Auto-approves. Pass `--no-yes` if you want prompts. |
 | HTTP server, desktop app | Auto-approves. Tools you added to an agent's toolkit count as pre-approved. |
 | Embedded via `SystemBuilder` | No callback is wired, so these tools fail closed. |
@@ -117,7 +118,7 @@ agent yourself and need to pass a `confirm_callback`.
     `POST /v1/approvals/{id}/approve` (or `/deny`). No answer within
     `security.approval_timeout_seconds` (600) is a denial the agent sees as a
     tool error. A `permission_memory` rule for `tool_call:<name>` answers
-    without asking. Set the flag to `false` to restore auto-approve.
+    without asking. Set the flag to `false` to restore the behaviour in the table.
 
 ---
 
