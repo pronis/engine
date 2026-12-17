@@ -150,13 +150,14 @@ class TestModelDelete:
 class TestStreamingResilience:
     """Verify streaming handles errors gracefully."""
 
-    def test_stream_error_returns_error_chunk(self):
-        """When the engine raises during streaming, error is sent as content."""
+    def test_stream_error_returns_error_chunk(self, caplog):
+        """The client reads a generic error; the log says where it was raised.
+        Neither carries the exception's own text."""
         engine = _make_engine()
 
         async def failing_stream(messages, *, model, **kw):
             yield "partial"
-            raise RuntimeError("model not found")
+            raise RuntimeError(f"model not found: {model}")
 
         engine.stream = failing_stream
         app = create_app(engine, "test-model")
@@ -172,11 +173,14 @@ class TestStreamingResilience:
         )
         assert resp.status_code == 200
 
-        # Should contain partial content + error message + [DONE]
         text = resp.text
         assert "partial" in text
-        assert "model not found" in text
+        assert '"code": "inference_error"' in text
+        assert "Sorry, an error occurred." in text
         assert "[DONE]" in text
+        assert "RuntimeError" in caplog.text and "in failing_stream" in caplog.text
+        for seen in (text, caplog.text):
+            assert "model not found: bad-model" not in seen
 
     def test_stream_tokens_arrive(self):
         """Verify tokens stream through correctly (not batched)."""

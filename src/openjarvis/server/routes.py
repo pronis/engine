@@ -7,6 +7,7 @@ import functools
 import json
 import logging
 import threading
+import traceback
 import uuid
 import weakref
 from dataclasses import replace
@@ -717,6 +718,17 @@ def _chunk_frame(chunk_id: str, model: str, delta, reason) -> str:
     return f"data: {chunk.model_dump_json()}\n\n"
 
 
+def _trace_without_text(exc: BaseException | None) -> str:
+    """Where each exception in the chain was raised, without its message: a message
+    can hold the upstream body or the prompt."""
+    parts: list[str] = []
+    while exc is not None and len(parts) < 10:
+        where = "".join(traceback.format_tb(exc.__traceback__))
+        parts.append(f"{type(exc).__name__}\n{where}")
+        exc = exc.__cause__ or exc.__context__
+    return "caused by ".join(parts)
+
+
 def _error_frames(chunk_id: str, model: str, exc: Exception):
     """An error for aware clients, then one readable chunk for older ones."""
     from openjarvis.engine._base import (
@@ -759,7 +771,7 @@ def _error_frames(chunk_id: str, model: str, exc: Exception):
         "queue_timeout": "The shared model stayed busy too long. Try again later.",
     }.get(code, "Sorry, an error occurred" + (f" (HTTP {status})." if status else "."))
     logging.getLogger("openjarvis.server").error(
-        "Chat stream failed: %s (%s, HTTP %s)", type(exc).__name__, code, status
+        "Chat stream failed (%s, HTTP %s): %s", code, status, _trace_without_text(exc)
     )
     error = {"code": code, "status": status, "message": message}
     yield f"data: {json.dumps({'error': error})}\n\n"
