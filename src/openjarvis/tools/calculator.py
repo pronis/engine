@@ -116,6 +116,7 @@ class CalculatorTool(BaseTool):
     """Safe math calculator using AST-based evaluation."""
 
     tool_id = "calculator"
+    group = "Thinking"
 
     @property
     def spec(self) -> ToolSpec:

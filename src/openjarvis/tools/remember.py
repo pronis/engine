@@ -22,6 +22,7 @@ class RememberTool(BaseTool):
     """Store one durable fact for recall in later conversations."""
 
     tool_id = "remember"
+    group = "Notes and memory"
 
     @property
     def spec(self) -> ToolSpec:

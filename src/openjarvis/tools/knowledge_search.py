@@ -29,6 +29,7 @@ class KnowledgeSearchTool(BaseTool):
     """
 
     tool_id = "knowledge_search"
+    group = "Notes and memory"
 
     def __init__(
         self,

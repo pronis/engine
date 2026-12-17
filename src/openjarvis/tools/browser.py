@@ -130,6 +130,7 @@ class BrowserNavigateTool(BaseTool):
     """Navigate to a URL in the browser."""
 
     tool_id = "browser_navigate"
+    group = "Web/Browser"
     is_local = False
 
     @property
@@ -238,6 +239,7 @@ class BrowserClickTool(BaseTool):
     """Click an element on the page."""
 
     tool_id = "browser_click"
+    group = "Web/Browser"
     is_local = False
 
     @property
@@ -478,6 +480,7 @@ class BrowserTypeTool(BaseTool):
     """Type text into a form field."""
 
     tool_id = "browser_type"
+    group = "Web/Browser"
     is_local = False
 
     @property
@@ -572,6 +575,7 @@ class BrowserScreenshotTool(BaseTool):
     """Take a screenshot of the current page."""
 
     tool_id = "browser_screenshot"
+    group = "Web/Browser"
     is_local = False
 
     def __init__(self, allowed_dirs: Optional[List[str]] = None) -> None:
@@ -694,6 +698,7 @@ class BrowserExtractTool(BaseTool):
     """Extract content from the current page."""
 
     tool_id = "browser_extract"
+    group = "Web/Browser"
     is_local = False
 
     @property
