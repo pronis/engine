@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import sqlite3
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -137,7 +138,8 @@ class TestSessionStore:
         from unittest.mock import patch
 
         base = time.time() - 100.0
-        ts = iter([base + i for i in range(30)])
+        # Endless: the patch is process-wide, so other threads draw from it too.
+        ts = itertools.count(base)
         with patch(
             "openjarvis.sessions.session.time.time", side_effect=lambda: next(ts)
         ):
