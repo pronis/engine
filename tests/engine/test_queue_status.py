@@ -256,3 +256,101 @@ async def test_malformed_detail_is_ignored():
     engine = _engine([": queue-detail {oops", ": queued 1", CHUNK, "data: [DONE]"])
     out = [t async for t in engine.stream(MSGS, model="m")]
     assert out[0].ahead == 1 and out[0].detail == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["generate", "stream", "stream_full"])
+@pytest.mark.parametrize("failure,code", [
+    (httpx.ReadTimeout, "read_timeout"), (httpx.ConnectError, "unreachable"),
+])
+async def test_transport_failure_distinguishes_silence_from_connect(
+    method, failure, code
+):
+    def fail(request):
+        raise failure("no response", request=request)
+
+    engine = _sync_engine(fail)
+    engine._async_transport = httpx.MockTransport(fail)
+    with pytest.raises(EngineConnectionError) as caught:
+        if method == "generate":
+            engine.generate(MSGS, model="m")
+        else:
+            async for _ in getattr(engine, method)(MSGS, model="m"):
+                pass
+    assert caught.value.code == code
+    if code == "read_timeout":
+        assert "timed out" in str(caught.value) and "reachable" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["generate", "stream", "stream_full"])
+async def test_shared_read_timeout_after_queue_keeps_code_and_status(method):
+    frame = _sse({"error": {"code": "read_timeout", "status": 504}})
+    lines = [": queued 1", "", frame, "", "data: [DONE]"]
+    engine = _engine(lines)
+    engine._client = _sync_engine(
+        lambda _: httpx.Response(200, text="\n".join(lines))
+    )._client
+    token = queue_listener.set(lambda _: None)
+    try:
+        with pytest.raises(EngineConnectionError) as caught:
+            if method == "generate":
+                engine.generate(MSGS, model="m")
+            else:
+                async for _ in getattr(engine, method)(MSGS, model="m"):
+                    pass
+    finally:
+        queue_listener.reset(token)
+    assert (caught.value.code, caught.value.status) == ("read_timeout", 504)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["generate", "stream", "stream_full"])
+@pytest.mark.parametrize("last", [": queued 1", CHUNK], ids=["queued", "partial"])
+async def test_graceful_eof_is_not_a_completion(method, last):
+    body = last + "\n\n" + _sse({"choices": [], "usage": {"total_tokens": 9}})
+
+    def reply(_):
+        return httpx.Response(200, text=body)
+
+    engine = _sync_engine(reply)
+    engine._async_transport = httpx.MockTransport(reply)
+    token = token_listener.set(lambda _: None)
+    try:
+        with pytest.raises(EngineConnectionError) as caught:
+            if method == "generate":
+                engine.generate(MSGS, model="m")
+            else:
+                async for _ in getattr(engine, method)(MSGS, model="m"):
+                    pass
+    finally:
+        token_listener.reset(token)
+        engine.close()
+    assert caught.value.code == "incomplete_response"
+
+
+@pytest.mark.asyncio
+async def test_finish_without_done_keeps_tool_only_reply_and_trailing_usage():
+    calls = [{"index": 0, "id": "call1", "function": {"name": "f", "arguments": "{}"}}]
+    lines = [
+        _sse({"choices": [{"delta": {"tool_calls": calls}}]}),
+        _sse({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]}),
+        _sse({"choices": [], "usage": ANSWER["usage"]}),
+    ]
+    engine = _engine(lines)
+    chunks = [c async for c in engine.stream_full(MSGS, model="m")]
+    assert chunks[0].tool_calls == calls and chunks[1].finish_reason == "tool_calls"
+    assert chunks[2].usage == ANSWER["usage"]
+    assert not [t async for t in engine.stream(MSGS, model="m")]
+    engine.close()
+
+    engine = _sync_engine(lambda _: httpx.Response(200, text="\n".join(lines)))
+    token = queue_listener.set(lambda _: None)
+    try:
+        result = engine.generate(MSGS, model="m")
+    finally:
+        queue_listener.reset(token)
+        engine.close()
+    assert result["finish_reason"] == "tool_calls"
+    assert result["tool_calls"][0]["name"] == "f"
+    assert result["usage"]["completion_tokens"] == 7

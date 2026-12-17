@@ -717,6 +717,56 @@ def _chunk_frame(chunk_id: str, model: str, delta, reason) -> str:
     return f"data: {chunk.model_dump_json()}\n\n"
 
 
+def _error_frames(chunk_id: str, model: str, exc: Exception):
+    """An error for aware clients, then one readable chunk for older ones."""
+    from openjarvis.engine._base import (
+        EngineConnectionError,
+        looks_like_context_length_error,
+    )
+
+    # Agent wrappers can hide the status. Never serialize the exception chain:
+    # it contains the upstream URL, response body and sometimes the prompt.
+    cause: BaseException | None = exc
+    code, status = "", None
+    for _ in range(10):
+        if cause is None:
+            break
+        if isinstance(cause, EngineConnectionError):
+            code, status = cause.code, cause.status
+            if code or status or getattr(cause, "is_context_length_error", False):
+                break
+        cause = cause.__cause__ or cause.__context__
+
+    if code not in {
+        "read_timeout", "unreachable", "remote_unreachable", "remote_unknown",
+        "sharing_off", "owner_busy", "owner_priority", "model_not_shared",
+        "privacy_mode", "queue_timeout", "context_length_exceeded", "talk_ceiling",
+        "incomplete_response",
+    }:
+        code = "http_error" if status else "inference_error"
+    if getattr(cause, "is_context_length_error", False) or (
+        status in (None, 400) and looks_like_context_length_error(str(exc))
+    ):
+        code = "context_length_exceeded"
+    message = {
+        "context_length_exceeded": (
+            "The input is too long. Please try a shorter message."
+        ),
+        "read_timeout": "The request timed out waiting for the model to respond.",
+        "incomplete_response": "The model stream ended before the reply was complete.",
+        "unreachable": "The model service could not be reached.",
+        "remote_unreachable": "The shared computer could not be reached.",
+        "queue_timeout": "The shared model stayed busy too long. Try again later.",
+    }.get(code, "Sorry, an error occurred" + (f" (HTTP {status})." if status else "."))
+    logging.getLogger("openjarvis.server").error(
+        "Chat stream failed: %s (%s, HTTP %s)", type(exc).__name__, code, status
+    )
+    error = {"code": code, "status": status, "message": message}
+    yield f"data: {json.dumps({'error': error})}\n\n"
+    yield _chunk_frame(chunk_id, model, DeltaMessage(content=message), "stop")
+    yield "data: [DONE]\n\n"
+
+
 def _final_text_response(model: str, text: str, stream: bool):
     """A finished answer in the shapes the route already returns."""
     if not stream:
@@ -1290,25 +1340,8 @@ async def _handle_agent_stream(
                 yield _frame(*waiter.result())
             response = await work
         except Exception as exc:
-            logging.getLogger("openjarvis.server").error(
-                "Agent stream error: %s",
-                exc,
-                exc_info=True,
-            )
-            error_chunk = ChatCompletionChunk(
-                id=chunk_id,
-                model=model,
-                choices=[
-                    StreamChoice(
-                        delta=DeltaMessage(
-                            content=f"Sorry, an error occurred: {exc}",
-                        ),
-                        finish_reason="stop",
-                    )
-                ],
-            )
-            yield f"data: {error_chunk.model_dump_json()}\n\n"
-            yield "data: [DONE]\n\n"
+            for frame in _error_frames(chunk_id, model, exc):
+                yield frame
             return
 
         finally:
@@ -1456,27 +1489,8 @@ async def _handle_stream_tools(
                 if sc.finish_reason:
                     finish_reason = sc.finish_reason
         except Exception as exc:
-            import logging
-
-            logging.getLogger("openjarvis.server").error(
-                "Tool stream error: %s",
-                exc,
-                exc_info=True,
-            )
-            error_chunk = ChatCompletionChunk(
-                id=chunk_id,
-                model=model,
-                choices=[
-                    StreamChoice(
-                        delta=DeltaMessage(
-                            content=f"\n\nError during generation: {exc}",
-                        ),
-                        finish_reason="stop",
-                    )
-                ],
-            )
-            yield f"data: {error_chunk.model_dump_json()}\n\n"
-            yield "data: [DONE]\n\n"
+            for frame in _error_frames(chunk_id, model, exc):
+                yield frame
             return
 
         import json as _json
@@ -1629,29 +1643,8 @@ async def _handle_stream(
                 )
                 yield f"data: {chunk.model_dump_json()}\n\n"
         except Exception as exc:
-            # Surface errors as a content chunk so the frontend can
-            # display them instead of silently failing.
-            import logging
-
-            logging.getLogger("openjarvis.server").error(
-                "Stream error: %s",
-                exc,
-                exc_info=True,
-            )
-            error_chunk = ChatCompletionChunk(
-                id=chunk_id,
-                model=model,
-                choices=[
-                    StreamChoice(
-                        delta=DeltaMessage(
-                            content=f"\n\nError during generation: {exc}",
-                        ),
-                        finish_reason="stop",
-                    )
-                ],
-            )
-            yield f"data: {error_chunk.model_dump_json()}\n\n"
-            yield "data: [DONE]\n\n"
+            for frame in _error_frames(chunk_id, model, exc):
+                yield frame
             return
 
         # Record a trace for the completed stream (best-effort; never breaks

@@ -182,3 +182,87 @@ def test_an_upstream_refusal_reaches_the_app_with_its_code_before_the_text():
     reason = frames[errors[0]]["error"]
     assert reason["code"] == "owner_busy" and reason["status"] == 503
     assert "Sorry, an error occurred" in _streamed_content(events)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["agent", "tools", "plain", "bridge"])
+@pytest.mark.parametrize("status,code,expected", [
+    (500, "", "http_error"), (None, "read_timeout", "read_timeout"),
+    (503, "<private body>", "http_error"),
+])
+async def test_stream_failure_before_legacy_text(
+    monkeypatch, route, status, code, expected
+):
+    from openjarvis.engine._base import EngineConnectionError
+    from openjarvis.server import routes
+
+    failure = RuntimeError("wrapper: private body")
+    failure.__cause__ = EngineConnectionError("private body", status=status, code=code)
+
+    async def broken(*args, **kwargs):
+        raise failure
+        yield  # pragma: no cover
+
+    request = ChatCompletionRequest.model_validate(
+        {"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+    )
+    agent = MagicMock()
+    agent.run.side_effect = failure
+    engine = MagicMock(stream=broken, stream_full=broken)
+    monkeypatch.setattr(routes, "_uses_direct_cloud_router", lambda *_: False)
+    if route == "bridge":
+        stream = AgentStreamBridge(agent, EventBus(), "m", request).stream()
+    elif route == "agent":
+        stream = (await routes._handle_agent_stream(agent, "m", request)).body_iterator
+    else:
+        handle = (
+            routes._handle_stream_tools if route == "tools" else routes._handle_stream
+        )
+        stream = (await handle(engine, "m", request)).body_iterator
+
+    events: list[str] = []
+    async for frame in stream:
+        assert isinstance(frame, str)
+        events.append(frame)
+    assert "private body" not in "".join(events)
+    assert events[-1] == "data: [DONE]\n\n"
+    frames = [json.loads(e.removeprefix("data: ")) for e in events[:-1]]
+    assert [i for i, f in enumerate(frames) if "error" in f] == [1]
+    reason = frames[1]["error"]
+    assert (reason["code"], reason["status"]) == (expected, status)
+    assert reason["message"] == _streamed_content(events)
+    assert (str(status) if status else "timed out") in reason["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tools", [False, True])
+async def test_partial_backend_eof_errors_before_legacy_stop(monkeypatch, tools):
+    import httpx
+
+    from openjarvis.engine.openai_compat_engines import OpenAICompatEngine
+    from openjarvis.server import routes
+
+    engine = OpenAICompatEngine(host="http://private.invalid")
+    body = 'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n'
+    engine._async_transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, text=body)
+    )
+    monkeypatch.setattr(engine, "model_name", lambda _: "m")
+    monkeypatch.setattr(routes, "_uses_direct_cloud_router", lambda *_: False)
+    request = ChatCompletionRequest.model_validate(
+        {"model": "m", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+    )
+    handle = routes._handle_stream_tools if tools else routes._handle_stream
+    response = await handle(engine, "m", request)
+    events: list[str] = []
+    async for frame in response.body_iterator:
+        assert isinstance(frame, str)
+        events.append(frame)
+    engine.close()
+    assert events[-1] == "data: [DONE]\n\n"
+    frames = [json.loads(e.removeprefix("data: ")) for e in events[:-1]]
+    assert frames[1]["choices"][0]["delta"]["content"] == "partial"
+    assert [i for i, f in enumerate(frames) if "error" in f] == [2]
+    assert frames[2]["error"]["code"] == "incomplete_response"
+    assert "private.invalid" not in "".join(events)
+    assert len(frames) == 4 and frames[3]["choices"][0]["finish_reason"] == "stop"
