@@ -9,7 +9,7 @@ import functools
 import json
 import logging
 from collections.abc import AsyncIterator, Sequence
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 
 import httpx
 
@@ -69,24 +69,44 @@ def _raise_error_frame(chunk: dict) -> None:
     if err:
         msg = err.get("message") if isinstance(err, dict) else str(err)
         kind = err.get("type") if isinstance(err, dict) else None
+        code = (err.get("code") or kind) if isinstance(err, dict) else None
+        status = err.get("status") if isinstance(err, dict) else None
         raise EngineConnectionError(
-            f"{msg or 'the engine reported an error'}" + (f" ({kind})" if kind else "")
+            f"{msg or 'the engine reported an error'}" + (f" ({kind})" if kind else ""),
+            code=code if isinstance(code, str) else "",
+            status=status if isinstance(status, int) and 400 <= status <= 599 else None,
         )
 
 
-def _data_frame(line: str) -> dict | str | None:
-    """The JSON of an SSE ``data:`` line, ``"[DONE]"`` at the end, else None."""
-    if not line.startswith("data:"):
-        return None
-    data_str = line[len("data:") :].strip()
-    if data_str == "[DONE]":
-        return data_str
-    try:
-        chunk = json.loads(data_str)
-    except json.JSONDecodeError:
-        return None
-    _raise_error_frame(chunk)
-    return chunk
+class _StreamFrames:
+    """Require an explicit end, but keep reading usage after a finish reason."""
+
+    def __init__(self) -> None:
+        self.finished = False
+
+    def parse(self, line: str) -> dict | Literal["[DONE]"] | None:
+        if not line.startswith("data:"):
+            return None
+        data = line[len("data:") :].strip()
+        if data == "[DONE]":
+            self.finished = True
+            return "[DONE]"
+        try:
+            chunk = json.loads(data)
+        except json.JSONDecodeError:
+            return None
+        _raise_error_frame(chunk)
+        if (chunk.get("choices") or [{}])[0].get("finish_reason"):
+            self.finished = True
+        return chunk
+
+    def require_finish(self) -> None:
+        if not self.finished:
+            raise EngineConnectionError(
+                "The model stream ended before the reply was complete.",
+                code="incomplete_response",
+                status=502,
+            )
 
 
 def _assemble_stream(chunks: list[dict]) -> dict:
@@ -200,6 +220,16 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
 
     # -- InferenceEngine interface ------------------------------------------
 
+    def _transport_error(self, exc: httpx.TransportError) -> EngineConnectionError:
+        if isinstance(exc, httpx.ReadTimeout):
+            return EngineConnectionError(
+                f"{self.engine_id} timed out waiting for the model's response",
+                code="read_timeout",
+            )
+        return EngineConnectionError(
+            f"{self.engine_id} engine not reachable at {self._host}", code="unreachable"
+        )
+
     def _resolve_model_id(self, model: str) -> str:
         return resolve_model_id_for_engine(model, self.engine_id)
 
@@ -243,6 +273,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     r.read()
                     return r
                 detail = None
+                frames = _StreamFrames()
                 for line in r.iter_lines():
                     detail = _queue_detail(line) or detail
                     ahead = _queued_ahead(line)
@@ -250,7 +281,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         if listener:
                             listener(QueueStatus(ahead, detail))
                         continue
-                    chunk = _data_frame(line)
+                    chunk = frames.parse(line)
                     if chunk == "[DONE]":
                         break
                     if chunk is not None:
@@ -258,6 +289,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
                         if on_token and delta.get("content"):
                             on_token(delta["content"])
+                frames.require_finish()
             return _assemble_stream(chunks)
 
         try:
@@ -279,10 +311,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 if isinstance(resp, httpx.Response):
                     resp.raise_for_status()
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            raise EngineConnectionError(
-                f"{self.engine_id} engine not reachable at {self._host}",
-                code="unreachable",
-            ) from exc
+            raise self._transport_error(exc) from exc
         except httpx.HTTPStatusError as exc:
             error_detail = exc.response.text.strip()
             if exc.response.status_code == 404:
@@ -388,13 +417,14 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
                 detail = None
+                frames = _StreamFrames()
                 async for line in resp.aiter_lines():
                     detail = _queue_detail(line) or detail
                     ahead = _queued_ahead(line)
                     if ahead is not None:
                         yield QueueStatus(ahead, detail)
                         continue
-                    chunk = _data_frame(line)
+                    chunk = frames.parse(line)
                     if chunk == "[DONE]":
                         break
                     if chunk is None:
@@ -408,15 +438,13 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     content = delta.get("content")
                     if content:
                         yield content
+                frames.require_finish()
         except STREAM_TRANSPORT_ERRORS as exc:
             # A wedged upstream read trips ``timeout`` (ReadTimeout) and is mapped
             # here, so the request fails cleanly at the configured bound instead
             # of hanging indefinitely (see STREAM_TRANSPORT_ERRORS for why the
             # set is exactly this narrow).
-            raise EngineConnectionError(
-                f"{self.engine_id} engine not reachable at {self._host}",
-                code="unreachable",
-            ) from exc
+            raise self._transport_error(exc) from exc
 
     async def stream_full(
         self,
@@ -453,17 +481,13 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 if not resp.is_success:
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
+                frames = _StreamFrames()
                 async for line in resp.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    data_str = line[len("data:") :].strip()
-                    if data_str == "[DONE]":
+                    chunk = frames.parse(line)
+                    if chunk == "[DONE]":
                         break
-                    try:
-                        chunk = json.loads(data_str)
-                    except json.JSONDecodeError:
+                    if chunk is None:
                         continue
-                    _raise_error_frame(chunk)
                     # The final chunk may carry ``"choices": []`` with only
                     # ``usage``; keep the usage instead of raising IndexError.
                     choice = (chunk.get("choices") or [{}])[0]
@@ -480,14 +504,12 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                             finish_reason=finish,
                             usage=usage,
                         )
+                frames.require_finish()
         except STREAM_TRANSPORT_ERRORS as exc:
             # See ``stream``: transport failures (incl. a mid-stream server
             # disconnect) map to a clean error; the set is kept narrow so
             # cancellation still propagates.
-            raise EngineConnectionError(
-                f"{self.engine_id} engine not reachable at {self._host}",
-                code="unreachable",
-            ) from exc
+            raise self._transport_error(exc) from exc
 
     def list_models(self) -> List[str]:
         try:
