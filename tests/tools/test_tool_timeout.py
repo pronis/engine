@@ -136,7 +136,10 @@ class TestToolTimeout:
     def test_repeated_timeouts_use_bounded_workers(self):
         """Timed-out calls must not create one live thread per invocation."""
 
-        class BrieflyStuckTool(SlowTool):
+        # Stuck until released, so a busy machine cannot free a worker midway.
+        release = threading.Event()
+
+        class StuckTool(SlowTool):
             @property
             def spec(self) -> ToolSpec:
                 return ToolSpec(
@@ -144,6 +147,10 @@ class TestToolTimeout:
                     description="test",
                     timeout_seconds=0.01,
                 )
+
+            def execute(self, **params) -> ToolResult:
+                release.wait(30)
+                return ToolResult(tool_name="slow_tool", content="Done", success=True)
 
         def live_tool_workers() -> set[threading.Thread]:
             return {
@@ -154,11 +161,14 @@ class TestToolTimeout:
 
         # Workers left by earlier tests may still be alive, so count only new ones.
         workers_before = live_tool_workers()
-        executor = ToolExecutor([BrieflyStuckTool(delay=0.3)])
-        results = [
-            executor.execute(ToolCall(id=str(i), name="slow_tool", arguments="{}"))
-            for i in range(24)
-        ]
+        executor = ToolExecutor([StuckTool()])
+        try:
+            results = [
+                executor.execute(ToolCall(id=str(i), name="slow_tool", arguments="{}"))
+                for i in range(24)
+            ]
+        finally:
+            release.set()
 
         workers = live_tool_workers() - workers_before
         assert len(workers) <= _MAX_TOOL_WORKERS
