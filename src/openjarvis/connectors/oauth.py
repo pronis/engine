@@ -332,6 +332,27 @@ def delete_tokens(path: str) -> None:
         p.unlink()
 
 
+def forget_expired_google_grant(path: str, refresh_token: str, resp: Any) -> None:
+    """Drop the tokens at *path* when Google's reply says the sign-in itself ended.
+
+    ``invalid_grant`` is final (revoked, or a Testing app's 7 days are over), and
+    tokens left in place read as connected, which hides the sign-in button. A file
+    that meanwhile holds another refresh token is a newer sign-in and stays.
+    """
+    try:
+        error = resp.json().get("error")
+    except (ValueError, AttributeError):
+        return
+    tokens = load_tokens(path)
+    if error != "invalid_grant" or not tokens:
+        return
+    if tokens.get("refresh_token") != refresh_token:
+        return
+    for key in ("access_token", "token", "refresh_token"):
+        tokens.pop(key, None)
+    save_tokens(path, tokens)
+
+
 def refresh_google_token(path: str) -> Optional[str]:
     """Refresh a Google access token using the stored refresh token.
 
@@ -369,6 +390,7 @@ def refresh_google_token(path: str) -> Optional[str]:
     except httpx.HTTPError:
         return None
     if resp.status_code >= 400:
+        forget_expired_google_grant(path, refresh_token, resp)
         return None
 
     body = resp.json()

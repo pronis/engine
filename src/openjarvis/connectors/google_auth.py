@@ -19,7 +19,11 @@ from typing import Any, Callable, Dict
 
 import httpx
 
-from openjarvis.connectors.oauth import load_tokens, save_tokens
+from openjarvis.connectors.oauth import (
+    forget_expired_google_grant,
+    load_tokens,
+    save_tokens,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,6 +79,7 @@ def refresh_access_token(credentials_path: str) -> str:
         timeout=30.0,
     )
     if resp.status_code != 200:
+        forget_expired_google_grant(credentials_path, refresh_token, resp)
         raise GoogleAuthError(
             f"Google token refresh failed ({resp.status_code}): {resp.text[:200]}"
         )
