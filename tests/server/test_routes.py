@@ -2281,8 +2281,35 @@ def test_info_lists_the_agent_tools_for_talks_tools_menu():
     assert [(t["name"], t["group"]) for t in info["tools"][2:]] == [
         ("calendar_add_event", "Google/Calendar"),
         ("gmail_search_emails", "Google/Gmail"),
-        ("imap_draft", "mail"),  # a GmailDraftTool subclass, but not Google
+        ("imap_draft", "Day and messages"),  # a GmailDraftTool subclass, but not Google
     ]
+
+
+def test_the_tools_talk_offers_say_where_the_tools_menu_files_them():
+    """Without ``group`` a tool shows under its category, the engine's word ("media")."""
+    from openjarvis.tools import (
+        browser,
+        browser_axtree,
+        calculator,
+        compare_documents,
+        document_tool,
+        image_tool,
+        knowledge_search,
+        remember,
+        think,
+        web_search,
+    )
+    from openjarvis.tools._stubs import BaseTool
+
+    modules = (browser, browser_axtree, calculator, compare_documents, document_tool,
+               image_tool, knowledge_search, remember, think, web_search)
+    tools = [
+        cls for module in modules for cls in vars(module).values()
+        if isinstance(cls, type) and issubclass(cls, BaseTool)
+        and cls.__module__ == module.__name__
+    ]
+    assert len(tools) >= 14
+    assert [cls.__name__ for cls in tools if not cls.group] == []
 
 
 class TestLocalEngineStreaming:

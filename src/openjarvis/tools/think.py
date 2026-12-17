@@ -14,6 +14,7 @@ class ThinkTool(BaseTool):
     """Reasoning scratchpad that echoes input for chain-of-thought."""
 
     tool_id = "think"
+    group = "Thinking"
 
     @property
     def spec(self) -> ToolSpec:

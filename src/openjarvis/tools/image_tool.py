@@ -54,6 +54,7 @@ class ImageGenerateTool(BaseTool):
     """
 
     tool_id = "image_generate"
+    group = "Documents and pictures"
     is_local = True
 
     @property

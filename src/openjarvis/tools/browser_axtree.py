@@ -31,6 +31,7 @@ class BrowserAXTreeTool(BaseTool):
     """Extract the accessibility tree from the current browser page."""
 
     tool_id = "browser_axtree"
+    group = "Web/Browser"
     is_local = False
 
     @property

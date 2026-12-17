@@ -162,6 +162,7 @@ def compare(first: list[tuple[str, bool]], second: list[tuple[str, bool]]) -> di
 @ToolRegistry.register("compare_documents")
 class CompareDocumentsTool(BaseTool):
     tool_id = "compare_documents"
+    group = "Documents and pictures"
 
     @property
     def spec(self) -> ToolSpec:

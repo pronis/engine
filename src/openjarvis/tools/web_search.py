@@ -182,6 +182,7 @@ class WebSearchTool(BaseTool):
     """Search the web via You.com or Tavily, falling back to DuckDuckGo."""
 
     tool_id = "web_search"
+    group = "Web"
     is_local = False
 
     def __init__(

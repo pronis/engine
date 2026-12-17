@@ -67,6 +67,7 @@ class DocumentWriteTool(BaseTool):
     """Make a document the person can save as Word, PDF or Markdown."""
 
     tool_id = "document_write"
+    group = "Documents and pictures"
     is_local = True
 
     @property
