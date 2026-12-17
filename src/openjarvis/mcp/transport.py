@@ -130,6 +130,8 @@ class StdioTransport(MCPTransport):
             stderr=subprocess.PIPE,
             text=True,
             env=child_env,
+            encoding="utf-8",
+            errors="replace",
         )
         self._reader_thread = threading.Thread(
             target=self._read_stdout,

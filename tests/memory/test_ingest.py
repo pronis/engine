@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,17 +55,12 @@ def test_read_document_utf8_fallback(tmp_path: Path):
     assert "caf" in text
 
 
-def test_read_document_pdf_missing_dep(tmp_path: Path):
+def test_read_document_pdf_missing_dep(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setitem(sys.modules, "pdfplumber", None)
     p = tmp_path / "doc.pdf"
     p.write_bytes(b"%PDF-1.4 fake pdf content")
-    # The documents extra installs pdfplumber, which then fails on this fake file
-    # with its own parse error: the message under test is for when it is absent.
-    if importlib.util.find_spec("pdfplumber") is not None:
-        pytest.skip("pdfplumber is installed")
-    try:
+    with pytest.raises(ImportError, match="pdfplumber"):
         read_document(p)
-    except ImportError as exc:
-        assert "pdfplumber" in str(exc)
 
 
 def test_read_document_not_found(tmp_path: Path):

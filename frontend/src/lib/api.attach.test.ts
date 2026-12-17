@@ -64,6 +64,6 @@ describe('transcribeAudio', () => {
     expect(cmd).toBe('transcribe_audio');
     expect(body).toBeInstanceOf(Uint8Array);
     expect(Array.from(body)).toEqual([1, 2, 3]);
-    expect(opts.headers).toEqual({ 'x-api-url': 'http://x', 'x-filename': 'r_union.m4a', 'x-mime': 'audio/mp4' });
+    expect(opts.headers).toEqual({ 'x-api-url': 'http://x', 'x-filename': 'r_union.m4a', 'x-mime': 'audio/mp4', 'x-options': '{"apiKey":"k"}' });
   });
 });
