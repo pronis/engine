@@ -2286,7 +2286,7 @@ def test_info_lists_the_agent_tools_for_talks_tools_menu():
 
 
 def test_the_tools_talk_offers_say_where_the_tools_menu_files_them():
-    """Without ``group`` a tool shows under its category, the engine's word ("media")."""
+    """Without ``group`` a tool shows under its category, the engine's word."""
     from openjarvis.tools import (
         browser,
         browser_axtree,
