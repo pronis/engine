@@ -369,7 +369,9 @@ def _build_tools(
 def _make_confirm_callback(yes: bool) -> Callable[[str], bool] | None:
     """Return an approval callback only for explicit approval or a terminal."""
     if yes:
-        return lambda prompt: True
+        from openjarvis.security.approval_gate import _auto_approve
+
+        return _auto_approve  # still refuses the tools that always ask
     if not (sys.stdin and sys.stdin.isatty() and sys.stderr and sys.stderr.isatty()):
         return None
 
@@ -762,7 +764,8 @@ def _print_profile(
     is_flag=True,
     default=False,
     help="Auto-approve tools that require confirmation in agent mode. Counts only "
-    "with security.enforce_tool_confirmation off; on, the approval queue decides.",
+    "with security.enforce_tool_confirmation off, and never for a tool that always "
+    "asks; on, the approval queue decides.",
 )
 @click.option(
     "-a",

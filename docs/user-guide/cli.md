@@ -64,7 +64,7 @@ jarvis ask "What is the capital of France?"
 | `--json`                      | flag    | off        | Output raw JSON result instead of plain text           |
 | `--no-stream`                 | flag    | off        | Disable streaming (synchronous mode)                   |
 | `--no-context`                | flag    | off        | Skip automatic recall of indexed documents and saved facts |
-| `-y`, `--yes`                 | flag    | off        | Auto-approve confirmation requests in agent mode |
+| `-y`, `--yes`                 | flag    | off        | Auto-approve confirmation requests in agent mode, only with `security.enforce_tool_confirmation` off |
 | `-a`, `--agent AGENT`         | string  | config (`simple`) | Agent to use; `""` selects direct mode            |
 | `--tools TOOLS`               | string  | none       | Comma-separated tool names to enable                   |
 | `-i`, `--image PATH`          | path    | none       | Image file for a vision model (e.g. `gemma3:4b`); repeatable |
@@ -119,10 +119,15 @@ jarvis ask --no-context "Tell me about Python"
 jarvis ask --max-tokens 2048 "Write a detailed essay about AI"
 ```
 
-In agent mode, tools that require confirmation prompt on a terminal and default
-to no. When input or error output is redirected away from a terminal, those
-calls are denied. For unattended runs, `--yes` explicitly approves confirmation
-requests. Tool permissions still apply.
+In agent mode, a tool that requires confirmation waits in the approval queue
+until you answer it there, or is denied after `security.approval_timeout_seconds`
+(10 minutes by default), also when the command is piped; `--yes` changes nothing.
+
+With `security.enforce_tool_confirmation = false`, such a tool asks on the
+terminal instead and defaults to no. When input or error output is redirected
+away from a terminal, those calls are denied. For unattended runs, `--yes`
+approves them, except the few tools that must always ask, such as `vault_read`.
+Tool permissions still apply.
 
 ### Vision Input
 

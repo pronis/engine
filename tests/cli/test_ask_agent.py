@@ -676,6 +676,24 @@ def test_yes_does_not_answer_for_the_approval_queue(runner, agent_setup, decisio
     confirm.assert_called_once()
 
 
+def test_yes_never_runs_an_always_ask_tool(runner, agent_setup, monkeypatch):
+    """Confirmation off, ``--yes`` answers for the rest but never for these."""
+    from openjarvis.security.approval_policy import ALWAYS_ASK
+
+    monkeypatch.setattr(
+        "openjarvis.security.approval_policy.ALWAYS_ASK", ALWAYS_ASK | {"dangerous"}
+    )
+    monkeypatch.setattr(
+        "openjarvis.security.approval_gate.ALWAYS_ASK", ALWAYS_ASK | {"dangerous"}
+    )
+    args = ["ask", "--json", "--agent", "confirming_agent", "--tools", "dangerous"]
+    result = runner.invoke(cli, [*args, "--yes", "Use tool"])
+    assert result.exit_code == 0, result.output
+    [tool_result] = json.loads(result.stdout)["tool_results"]
+    assert tool_result["success"] is False
+    assert "executed!" not in tool_result["content"]
+
+
 def test_parallel_confirmation_prompts_wait_for_previous_answer(monkeypatch):
     monkeypatch.setattr("sys.stdin.isatty", lambda: True)
     monkeypatch.setattr("sys.stderr.isatty", lambda: True)
