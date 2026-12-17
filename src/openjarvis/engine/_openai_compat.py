@@ -163,7 +163,9 @@ async def _open_chat_stream(
     if not model_egress.refused(resp.status_code, resp.text):
         return resp
     # The card blocks until the owner answers: off the event loop, in this context.
-    ask = functools.partial(contextvars.copy_context().run, model_egress.approve, model)
+    ask = functools.partial(
+        contextvars.copy_context().run, model_egress.approve, model, payload
+    )
     if not await asyncio.to_thread(ask):
         return resp
     await resp.aclose()
@@ -303,7 +305,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             if (
                 isinstance(resp, httpx.Response)
                 and model_egress.refused(resp.status_code, resp.text)
-                and model_egress.approve(model)
+                and model_egress.approve(model, payload)
             ):
                 resp = post()
             if isinstance(resp, httpx.Response):
@@ -409,7 +411,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             # concurrent chats and letting one wedged read freeze the whole API).
             # The shared client keeps pooled connections across turns.
             client = self._get_async_client()
-            async with client.stream("POST", url, json=payload) as resp:
+            async with contextlib.AsyncExitStack() as stack:
+                resp = await _open_chat_stream(stack, client, url, payload, model)
                 # ``not is_success`` covers 3xx as well as 4xx/5xx. With
                 # ``follow_redirects`` off (the default) an unexpected redirect
                 # would otherwise fall through to ``aiter_lines`` and surface as
