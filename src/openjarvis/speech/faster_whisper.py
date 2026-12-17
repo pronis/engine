@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+from inspect import signature
 from typing import Any, Iterable, Iterator, List, Optional, Sequence, Tuple
 
 from openjarvis.core.registry import SpeechRegistry
@@ -35,6 +36,7 @@ class FasterWhisperBackend(SpeechBackend):
     backend_id = "faster-whisper"
     # CTranslate2 decodes segment by segment, so partial transcripts are real.
     supports_streaming = True
+    supports_hotwords = True
 
     def __init__(
         self,
@@ -107,6 +109,7 @@ class FasterWhisperBackend(SpeechBackend):
         audio: bytes,
         format: str,
         language: Optional[str],
+        hotwords: Optional[str] = None,
     ) -> Iterator[Tuple[Any, Sequence[Any]]]:
         """Yield ``(info, segments so far)`` as Faster-Whisper decodes.
 
@@ -126,9 +129,17 @@ class FasterWhisperBackend(SpeechBackend):
             with tmp:
                 tmp.write(audio)
 
-            kwargs = {}
+            kwargs: dict = {}
             if language:
                 kwargs["language"] = language
+            # Older supported Faster-Whisper releases lack this keyword.
+            if hotwords and "hotwords" in signature(model.transcribe).parameters:
+                # A vocabulary hint fixes names Whisper otherwise mishears
+                # ("Jarvis" -> "Charis", "Service"). On its own it can make the
+                # model "hear" the hinted word in noise, so it always comes
+                # with the VAD filter (#1301).
+                kwargs["hotwords"] = hotwords
+                kwargs["vad_filter"] = True
 
             segments_iter, info = model.transcribe(tmp.name, **kwargs)
             collected: List[Any] = []
@@ -172,12 +183,15 @@ class FasterWhisperBackend(SpeechBackend):
         *,
         format: str = "wav",
         language: Optional[str] = None,
+        hotwords: Optional[str] = None,
     ) -> TranscriptionResult:
         """Transcribe audio bytes using Faster-Whisper."""
         info: Any = None
         segments_list: Sequence[Any] = []
         try:
-            for info, segments_list in self._decode(audio, format, language):
+            for info, segments_list in self._decode(
+                audio, format, language, hotwords
+            ):
                 pass
         except Exception as exc:
             self._last_error = str(exc)

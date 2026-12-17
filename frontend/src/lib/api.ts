@@ -213,8 +213,8 @@ export async function resetInferenceSource(): Promise<void> {
 export async function fetchModels(): Promise<ModelInfo[]> {
   if (isTauri()) {
     try {
-      const result = await tauriInvoke<{ data?: ModelInfo[] }>('fetch_models');
-      return result?.data || [];
+      const result = await tauriInvoke<{ data?: unknown }>('fetch_models');
+      if (Array.isArray(result?.data)) return result.data as ModelInfo[];
     } catch {
       // Fall through to fetch
     }
@@ -439,10 +439,27 @@ export async function extractDocumentText(
 // longer than a spoken note; no client-side timeout may end it before this.
 export const TRANSCRIBE_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 
-export async function transcribeAudio(audioBlob: Blob, filename = 'recording.webm'): Promise<TranscriptionResult> {
+/** JSON a header can carry: every character outside ASCII as its \u escape. */
+function asciiJson(value: unknown): string {
+  return JSON.stringify(value).replace(
+    /[^\x20-\x7e]/g,
+    (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+}
+
+export async function transcribeAudio(
+  audioBlob: Blob,
+  filename = 'recording.webm',
+  opts: { hotwords?: string; language?: string } = {},
+): Promise<TranscriptionResult> {
   if (isTauri()) {
     try {
       const { invoke } = await import('@tauri-apps/api/core');
+      const options = {
+        hotwords: opts.hotwords || undefined,
+        language: opts.language || undefined,
+        apiKey: getApiKey() || undefined,
+      };
       // Raw bytes, not a number array: an hour of audio is tens of megabytes.
       return await invoke<TranscriptionResult>(
         'transcribe_audio',
@@ -452,6 +469,7 @@ export async function transcribeAudio(audioBlob: Blob, filename = 'recording.web
             'x-api-url': getBase(),
             'x-filename': filename.replace(/[^\x20-\x7e]/g, '_'),
             'x-mime': audioBlob.type,
+            ...(Object.values(options).some(Boolean) && { 'x-options': asciiJson(options) }),
           },
         },
       );
@@ -462,6 +480,8 @@ export async function transcribeAudio(audioBlob: Blob, filename = 'recording.web
   }
   const formData = new FormData();
   formData.append('file', audioBlob, filename);
+  if (opts.hotwords) formData.append('hotwords', opts.hotwords);
+  if (opts.language) formData.append('language', opts.language);
   const res = await apiFetch(`/v1/speech/transcribe`, {
     method: 'POST',
     body: formData,

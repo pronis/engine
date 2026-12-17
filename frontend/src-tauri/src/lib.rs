@@ -10,10 +10,10 @@ const OLLAMA_PORT: u16 = 11434;
 const JARVIS_PORT: u16 = 8000;
 #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
 const DESKTOP_UV_SYNC_COMMAND: &str =
-    "uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native";
+    "uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native --inexact";
 #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
 const DESKTOP_UV_SYNC_COMMAND: &str =
-    "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native";
+    "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native --inexact";
 
 /// Small, fast model used when startup needs a default Ollama tag.
 const STARTUP_MODEL: &str = "qwen3.5:4b";
@@ -1827,6 +1827,13 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             // `desktop` extra) so pip installs from PyPI don't require it (#584).
             "--group",
             "desktop-native",
+            // Install what is missing while retaining unrelated packages.
+            // Optional features are opt-in installs on top of
+            // this set: spoken replies need `uv sync --inexact --extra voice`,
+            // and Kokoro downloads its spaCy English model at first use. An
+            // exact sync would uninstall both on every app launch, so voice
+            // output would silently disappear again after each restart.
+            "--inexact",
         ])
         .args(exe_wheel_args())
         .stdout(std::process::Stdio::null())
@@ -2472,10 +2479,20 @@ fn audio_mime(reported: &str, filename: &str) -> String {
     .to_string()
 }
 
+/// What `transcribe_audio` takes beside the audio and its name.
+#[derive(Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+struct TranscribeOptions {
+    hotwords: Option<String>,
+    language: Option<String>,
+    api_key: Option<String>,
+}
+
 /// Transcribe audio via the speech API endpoint. The audio travels as the raw
 /// request body, never as a JSON number array: a recording of an hour is tens
 /// of megabytes. Metadata rides in ASCII headers: `x-api-url`, `x-filename`
-/// (the server reads only its extension) and `x-mime`.
+/// (the server reads only its extension), `x-mime` and, when there are any,
+/// `x-options`: `TranscribeOptions` as JSON.
 #[tauri::command]
 async fn transcribe_audio(request: tauri::ipc::Request<'_>) -> Result<serde_json::Value, String> {
     let tauri::ipc::InvokeBody::Raw(audio_data) = request.body() else {
@@ -2492,6 +2509,11 @@ async fn transcribe_audio(request: tauri::ipc::Request<'_>) -> Result<serde_json
     let api_url = header("x-api-url");
     let filename = header("x-filename");
     let mime = audio_mime(&header("x-mime"), &filename);
+    let options: TranscribeOptions = match header("x-options").as_str() {
+        "" => TranscribeOptions::default(),
+        json => serde_json::from_str(json)
+            .map_err(|e| format!("Transcription failed: bad options: {}", e))?,
+    };
     let url = format!("{}/v1/speech/transcribe", api_url);
     let client = reqwest::Client::builder()
         .timeout(TRANSCRIBE_TIMEOUT)
@@ -2503,10 +2525,20 @@ async fn transcribe_audio(request: tauri::ipc::Request<'_>) -> Result<serde_json
         .mime_str(&mime)
         .map_err(|e| format!("Failed to create multipart: {}", e))?;
 
-    let form = reqwest::multipart::Form::new().part("file", part);
+    let mut form = reqwest::multipart::Form::new().part("file", part);
+    // Optional vocabulary hint, e.g. the wake word in hands-free mode.
+    if let Some(words) = options.hotwords.filter(|w| !w.trim().is_empty()) {
+        form = form.text("hotwords", words);
+    }
+    if let Some(lang) = options.language.filter(|l| !l.trim().is_empty()) {
+        form = form.text("language", lang);
+    }
 
-    let resp = client
-        .post(&url)
+    let mut request = client.post(&url);
+    if let Some(key) = options.api_key.filter(|key| !key.is_empty()) {
+        request = request.bearer_auth(key);
+    }
+    let resp = request
         .multipart(form)
         .send()
         .await
@@ -6321,6 +6353,16 @@ mod tests {
         assert_eq!(super::guest_memory_enabled(&off), false);
         assert_eq!(super::guest_memory_enabled(&on), true);
         assert_eq!(super::guest_memory_enabled(""), false);
+    }
+
+    #[test]
+    fn transcribe_options_read_what_the_page_sends() {
+        // As `asciiJson` in api.ts writes it: unset keys absent, non-ASCII escaped.
+        let json = r#"{"hotwords":"Zo\u00e9","apiKey":"k"}"#;
+        let options: super::TranscribeOptions = serde_json::from_str(json).unwrap();
+        assert_eq!(options.hotwords.as_deref(), Some("Zo\u{e9}"));
+        assert_eq!(options.api_key.as_deref(), Some("k"));
+        assert!(options.language.is_none());
     }
 
     #[test]

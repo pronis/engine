@@ -43,6 +43,7 @@ class SpeechBackend(ABC):
     # emits before the whole utterance is decoded; the default wrapper is not
     # streaming and callers choosing a low-latency path must be able to tell.
     supports_streaming: bool = False
+    supports_hotwords: bool = False
 
     @abstractmethod
     def transcribe(
@@ -51,8 +52,14 @@ class SpeechBackend(ABC):
         *,
         format: str = "wav",
         language: Optional[str] = None,
+        hotwords: Optional[str] = None,
     ) -> TranscriptionResult:
-        """Transcribe audio bytes to text."""
+        """Transcribe audio bytes to text.
+
+        ``hotwords`` is an optional vocabulary hint, e.g. the assistant's name
+        for wake-word detection. The HTTP route forwards it only to backends
+        that declare `supports_hotwords`.
+        """
 
     def transcribe_stream(
         self,

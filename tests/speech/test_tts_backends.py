@@ -510,6 +510,34 @@ class _FakeKModel:
         return self
 
 
+@pytest.mark.parametrize("lang_code", ["a", "b"])
+def test_kokoro_pipeline_exit_is_retryable(monkeypatch, lang_code):
+    """A failed spaCy model download must not terminate the caller."""
+    import sys
+    import types
+    from unittest.mock import Mock
+
+    from openjarvis.speech.kokoro_tts import KokoroTTSBackend
+
+    failure = SystemExit(1)
+    pipeline = object()
+    factory = Mock(side_effect=[failure, pipeline])
+    monkeypatch.setitem(
+        sys.modules,
+        "kokoro",
+        types.SimpleNamespace(KModel=_FakeKModel, KPipeline=factory),
+    )
+    backend = KokoroTTSBackend(device="cpu")
+
+    with pytest.raises(RuntimeError, match="Kokoro") as exc:
+        backend._ensure_pipeline(lang_code)
+
+    assert exc.value.__cause__ is failure
+    assert backend._ensure_pipeline(lang_code) is pipeline
+    assert backend._ensure_pipeline(lang_code) is pipeline
+    assert factory.call_count == 2
+
+
 def _serve_kokoro_importing_spacy(
     monkeypatch,
     kpipeline,
@@ -897,6 +925,21 @@ def test_elevenlabs_health_requires_key(monkeypatch):
     assert ElevenLabsTTSBackend(api_key="fake-key").health() is True
 
 
+def test_elevenlabs_default_uses_george_replacement(monkeypatch):
+    from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
+
+    monkeypatch.delenv("ELEVENLABS_VOICE_ID", raising=False)
+    backend = ElevenLabsTTSBackend(api_key="fake-key")
+    with patch(
+        "openjarvis.speech.elevenlabs_tts._elevenlabs_synthesize",
+        return_value=b"fake-mp3",
+    ) as synth:
+        result = backend.synthesize("Hello")
+
+    assert synth.call_args.kwargs["voice_id"] == "6WwXjDDEMyNmFG95zycZ"
+    assert result.voice_id == "6WwXjDDEMyNmFG95zycZ"
+
+
 def test_elevenlabs_synthesize_mp3():
     from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
 
@@ -957,7 +1000,11 @@ def test_elevenlabs_ignores_kokoro_voice_ids(monkeypatch, kokoro_voice):
     assert result.voice_id == _DEFAULT_VOICE_ID
 
 
-def test_elevenlabs_env_voice_used_when_none_given(monkeypatch):
+@pytest.mark.parametrize(
+    ("voice_id", "expected"),
+    [("bm_george", "envVoice123"), ("explicitVoice456", "explicitVoice456")],
+)
+def test_elevenlabs_explicit_voice_takes_precedence(monkeypatch, voice_id, expected):
     from openjarvis.speech.elevenlabs_tts import ElevenLabsTTSBackend
 
     monkeypatch.setenv("ELEVENLABS_VOICE_ID", "envVoice123")
@@ -966,9 +1013,9 @@ def test_elevenlabs_env_voice_used_when_none_given(monkeypatch):
         "openjarvis.speech.elevenlabs_tts._elevenlabs_synthesize",
         return_value=b"fake-mp3",
     ) as synth:
-        backend.synthesize("Hello", voice_id="bm_george")
+        backend.synthesize("Hello", voice_id=voice_id)
 
-    assert synth.call_args.kwargs["voice_id"] == "envVoice123"
+    assert synth.call_args.kwargs["voice_id"] == expected
 
 
 def test_elevenlabs_speed_is_clamped():
