@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional
 
 from openjarvis.core.events import EventType
 from openjarvis.core.paths import get_config_dir
+from openjarvis.security.model_egress import CARD_TOOL
 
 # ---------------------------------------------------------------------------
 # Decision constants
@@ -60,6 +61,10 @@ class PendingAction:
     expires_at: str = ""
     notification_sent: bool = False
     decision_at: Optional[str] = None
+
+    @property
+    def model_consent(self) -> bool:
+        return self.action_type == "tool_call" and self.payload.get("tool") == CARD_TOOL
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -228,9 +233,15 @@ class ApprovalStore:
         permission_key: str,
         tier: str,
         ttl_hours: int = 24,
+        *,
+        ttl_seconds: float | None = None,
     ) -> PendingAction:
         """Create and persist a new pending action."""
         now = datetime.now(timezone.utc)
+        ttl = (
+            timedelta(hours=ttl_hours) if ttl_seconds is None
+            else timedelta(seconds=ttl_seconds)
+        )
         action = PendingAction(
             id=uuid.uuid4().hex[:12],
             action_type=action_type,
@@ -240,7 +251,7 @@ class ApprovalStore:
             tier=tier,
             status=STATUS_PENDING,
             created_at=now.isoformat(),
-            expires_at=(now + timedelta(hours=ttl_hours)).isoformat(),
+            expires_at=(now + ttl).isoformat(timespec="microseconds"),
         )
         self._conn.execute(
             """
@@ -336,6 +347,18 @@ class ApprovalStore:
         *,
         notification_sent: Optional[bool] = None,
     ) -> None:
+        action = self.get_action(action_id)
+        if action is not None and action.model_consent:
+            # Generic writers do not carry the named approver's authorization.
+            if status == STATUS_EXPIRED:
+                self.resolve_pending(action_id, STATUS_EXPIRED)
+            if notification_sent is not None:
+                self._conn.execute(
+                    "UPDATE pending_actions SET notification_sent = ? WHERE id = ?",
+                    (int(notification_sent), action_id),
+                )
+                self._conn.commit()
+            return
         now = datetime.now(timezone.utc).isoformat()
         if notification_sent is not None:
             self._conn.execute(
@@ -353,6 +376,31 @@ class ApprovalStore:
             EventType.APPROVAL_RESOLVED,
             {"id": action_id, "status": status, "decision_at": now},
         )
+
+    @_locked
+    def resolve_pending(self, action_id: str, status: str) -> bool:
+        """Answer only a live card; an elapsed pending card becomes expired."""
+        with self._conn:
+            # Take SQLite's writer lock before sampling the deadline clock,
+            # including when another process currently owns the database lock.
+            self._conn.execute("BEGIN IMMEDIATE")
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            cur = self._conn.execute(
+                "UPDATE pending_actions SET status = "
+                "CASE WHEN expires_at <= ? THEN ? ELSE ? END, decision_at = ? "
+                "WHERE id = ? AND status = ? RETURNING status",
+                (now, STATUS_EXPIRED, status, now, action_id, STATUS_PENDING),
+            )
+            result = cur.fetchone()
+            cur.close()
+        if result is None:
+            return False
+        final = result[0]
+        self._publish(
+            EventType.APPROVAL_RESOLVED,
+            {"id": action_id, "status": final, "decision_at": now},
+        )
+        return final == status
 
     @_locked
     def expire_stale(self) -> int:

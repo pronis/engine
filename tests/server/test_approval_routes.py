@@ -188,6 +188,29 @@ class TestListPendingApprovals:
 
 @pytest.mark.skipif(not HAS_FASTAPI, reason="fastapi not installed")
 class TestApproveAction:
+    def test_model_consent_rejects_standing_approval(self, approval_store):
+        client = _as_principal("cockpit", ["cockpit"])
+        action_id = _queue(approval_store, action_type="tool_call",
+                           payload={"tool": "send_to_model", "taint": "secret"},
+                           permission_key="tool_call:send_to_model#taint")
+        response = client.post(
+            f"/v1/approvals/{action_id}/approve", json={"always": True},
+        )
+        assert response.status_code == 422
+        assert approval_store.get_action(action_id).status == STATUS_PENDING
+        assert approval_store.get_permission("tool_call:send_to_model#taint") is None
+        assert client.post(f"/v1/approvals/{action_id}/approve").status_code == 200
+
+    @pytest.mark.parametrize("verb", ["approve", "deny"])
+    def test_expired_model_consent_is_final(self, approval_store, verb):
+        client = _as_principal("cockpit", ["cockpit"])
+        action_id = _queue(approval_store, action_type="tool_call",
+                           payload={"tool": "send_to_model", "taint": "secret"},
+                           permission_key="tool_call:send_to_model#taint")
+        approval_store.update_status(action_id, "expired")
+        assert client.post(f"/v1/approvals/{action_id}/{verb}").status_code == 409
+        assert approval_store.get_action(action_id).status == "expired"
+
     def test_approve_returns_200(self, client, approval_store):
         action_id = _queue(approval_store)
         resp = client.post(f"/v1/approvals/{action_id}/approve")
@@ -411,6 +434,104 @@ def test_an_always_ask_call_needs_a_named_approver(
     assert response.status_code == code
     want = STATUS_APPROVED if code == 200 else STATUS_PENDING
     assert approval_store.get_action(action_id).status == want
+
+
+@pytest.mark.parametrize("principal,approvers,code", [
+    ("cockpit", ["cockpit"], 200),
+    ("surface", ["cockpit"], 403),
+    ("gateway", ["cockpit"], 403),
+    ("cockpit", [], 403),
+    (None, ["cockpit"], 403),
+])
+def test_model_consent_needs_a_named_approver(
+    approval_store, principal, approvers, code,
+):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.server.approval_routes import router
+    from openjarvis.server.auth_middleware import AuthMiddleware
+
+    app = FastAPI()
+    app.state.config = JarvisConfig()
+    app.state.config.security.always_ask_approvers = approvers
+    app.include_router(router)
+    tokens = {name: f"test-{name}" for name in ("cockpit", "surface", "gateway")}
+    if principal:
+        app.add_middleware(AuthMiddleware, tokens=tokens)
+    headers = {"Authorization": f"Bearer {tokens[principal]}"} if principal else {}
+    action_id = _tool_call(approval_store, "send_to_model")
+    client = TestClient(app)
+    response = client.post(f"/v1/approvals/{action_id}/approve", headers=headers)
+    assert response.status_code == code
+    assert approval_store.get_action(action_id).status == (
+        STATUS_APPROVED if code == 200 else STATUS_PENDING
+    )
+    if code == 403:
+        denial = client.post(f"/v1/approvals/{action_id}/deny", headers=headers)
+        assert denial.is_success
+
+
+@pytest.mark.parametrize("before_deadline", [False, True])
+def test_model_card_uses_gate_deadline_not_poll_time(
+    approval_store, monkeypatch, before_deadline,
+):
+    from datetime import datetime, timedelta, timezone
+
+    from openjarvis.security.approval_gate import ApprovalGate
+    from openjarvis.tools import approval_store as ledger
+
+    started = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+    class Clock:
+        reading = started
+
+        @classmethod
+        def now(cls, tz):
+            return cls.reading
+
+    monkeypatch.setattr(ledger, "datetime", Clock)
+    observed = {}
+    queue = approval_store.queue_action
+    client = _as_principal("cockpit", ["cockpit"])
+
+    def queue_and_answer(*args, **kwargs):
+        action = queue(*args, **kwargs)
+        observed["expires_at"] = action.expires_at
+        Clock.reading = started + timedelta(seconds=1 if before_deadline else 3)
+        response = client.post(f"/v1/approvals/{action.id}/approve")
+        observed["status"] = response.status_code
+        # Either way, the gate only sees the result after its wall-clock deadline.
+        Clock.reading = started + timedelta(seconds=4)
+        observed["row"] = approval_store.get_action(action.id).status
+        return action
+
+    monkeypatch.setattr(approval_store, "queue_action", queue_and_answer)
+    prompt = "Allow execution of tool 'send_to_model' with args {}? [taint: secret]"
+    gate = ApprovalGate(store=approval_store, timeout=2)
+    result = gate.confirm_result(prompt)
+    assert observed["status"] == (200 if before_deadline else 409)
+    expires_at = datetime.fromisoformat(observed["expires_at"])
+    assert expires_at == started + timedelta(seconds=2)
+    assert result == observed["row"] == ("approved" if before_deadline else "expired")
+
+
+def test_generic_approval_writer_cannot_answer_a_model_consent_card(approval_store):
+    from openjarvis.tools.proactive_tools import (
+        RecordDecisionTool,
+        parse_approval_response,
+    )
+
+    action_id = _tool_call(approval_store, "send_to_model")
+    approval_store.update_status(action_id, STATUS_APPROVED)
+    assert approval_store.get_action(action_id).status == STATUS_PENDING
+    result = RecordDecisionTool(store=approval_store).execute(
+        action_id=action_id, approved=True, remember=True,
+    )
+    assert not result.success
+    assert not parse_approval_response(f"{action_id} yes always", store=approval_store)
+    assert approval_store.get_permission("tool_call:send_to_model") is None
 
 
 def test_anyone_may_still_deny_an_always_ask_call(approval_store):

@@ -1661,10 +1661,10 @@ class SecurityConfig:
     # being gated authenticates too, so which principals may loosen its gate is
     # named, never inferred from merely holding a token.
     policy_write_principals: list[str] = field(default_factory=list)
-    # A call to an approval_policy.ALWAYS_ASK tool (the owner's private vault)
+    # A private model send or a call to an approval_policy.ALWAYS_ASK tool
     # parks a card any token holder could otherwise approve, the chat that
     # asked included. Only a principal named here may approve one; anyone may
-    # deny. Empty = nobody, so the tool never runs.
+    # deny. Empty = nobody. The owner UI answers as "cockpit", not "surface".
     always_ask_approvers: list[str] = field(default_factory=list)
     # Paths whose mention in a tool call's input asks the owner in every
     # context, on top of ~/.config/pronis, which is always one: no bar and no

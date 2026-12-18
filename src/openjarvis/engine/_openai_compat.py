@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
-import contextvars
-import functools
 import json
 import logging
 from collections.abc import AsyncIterator, Sequence
@@ -18,6 +15,7 @@ from openjarvis.engine._base import (
     EngineConnectionError,
     EngineContextLengthError,
     InferenceEngine,
+    ModelConsentError,
     error_code,
     estimate_prompt_tokens,
     messages_to_dicts,
@@ -154,8 +152,11 @@ async def _open_chat_stream(
     context keeps a conversation holding private material on the owner's
     computers until the owner approves it on a card (``model_egress``).
     """
+    # Pin the actual URL for both the refused call and its exact retry.
+    recipient = str(client.build_request("POST", url).url)
+    headers = model_egress.headers(model, payload, recipient=recipient)
     resp = await stack.enter_async_context(
-        client.stream("POST", url, json=payload, headers=model_egress.headers(model))
+        client.stream("POST", recipient, json=payload, headers=headers)
     )
     if resp.is_success:
         return resp
@@ -163,13 +164,19 @@ async def _open_chat_stream(
     if not model_egress.refused(resp.status_code, resp.text):
         return resp
     # The card blocks until the owner answers: off the event loop, in this context.
-    ask = functools.partial(contextvars.copy_context().run, model_egress.approve, model)
-    if not await asyncio.to_thread(ask):
-        return resp
+    pending = model_egress.request(model, payload, recipient=recipient)
+    if pending is None or model_egress.PRIVATE_OK_HEADER in headers:
+        raise ModelConsentError()
     await resp.aclose()
-    return await stack.enter_async_context(
-        client.stream("POST", url, json=payload, headers=model_egress.headers(model))
+    headers = pending.retry_headers(await pending.confirm_async())
+    resp = await stack.enter_async_context(
+        client.stream("POST", recipient, json=payload, headers=headers)
     )
+    if resp.status_code == 403:
+        await resp.aread()
+        if model_egress.refused(resp.status_code, resp.text):
+            raise ModelConsentError()
+    return resp
 
 class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
     """Base for engines that serve the OpenAI ``/v1/chat/completions`` API."""
@@ -263,12 +270,15 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             payload["stream"] = True
             payload["stream_options"] = {"include_usage": True}
 
-        def post() -> httpx.Response | dict:
-            said = model_egress.headers(model)
+        url = f"{self._api_prefix}/chat/completions"
+        client = self._client
+        recipient = str(client.build_request("POST", url).url)
+
+        def post(said: Dict[str, str]) -> httpx.Response | dict:
             if not (listener or on_token):
-                return self._client.post(url, json=payload, headers=said)
+                return client.post(recipient, json=payload, headers=said)
             chunks: list[dict] = []
-            with self._client.stream("POST", url, json=payload, headers=said) as r:
+            with client.stream("POST", recipient, json=payload, headers=said) as r:
                 if not r.is_success:
                     r.read()
                     return r
@@ -292,22 +302,32 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                 frames.require_finish()
             return _assemble_stream(chunks)
 
-        try:
-            url = f"{self._api_prefix}/chat/completions"
-            resp = post()
+        def post_with_consent() -> httpx.Response | dict:
+            said = model_egress.headers(model, payload, recipient=recipient)
+            resp = post(said)
             # context keeps a private conversation on the owner's computers until he
             # says yes on a card; then the same call goes again (model_egress, G4).
             if (
                 isinstance(resp, httpx.Response)
                 and model_egress.refused(resp.status_code, resp.text)
-                and model_egress.approve(model)
             ):
-                resp = post()
+                pending = model_egress.request(model, payload, recipient=recipient)
+                if pending is None or model_egress.PRIVATE_OK_HEADER in said:
+                    raise ModelConsentError()
+                resp = post(pending.retry_headers(pending.confirm()))
+                if isinstance(resp, httpx.Response) and model_egress.refused(
+                    resp.status_code, resp.text,
+                ):
+                    raise ModelConsentError()
+            return resp
+
+        try:
+            resp = post_with_consent()
             if isinstance(resp, httpx.Response):
                 if resp.status_code == 400 and "tools" in payload:
                     payload.pop("tools", None)
                     payload.pop("tool_choice", None)
-                    resp = post()
+                    resp = post_with_consent()
                 if isinstance(resp, httpx.Response):
                     resp.raise_for_status()
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
@@ -406,7 +426,8 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
             # concurrent chats and letting one wedged read freeze the whole API).
             # The shared client keeps pooled connections across turns.
             client = self._get_async_client()
-            async with client.stream("POST", url, json=payload) as resp:
+            async with contextlib.AsyncExitStack() as stack:
+                resp = await _open_chat_stream(stack, client, url, payload, model)
                 # ``not is_success`` covers 3xx as well as 4xx/5xx. With
                 # ``follow_redirects`` off (the default) an unexpected redirect
                 # would otherwise fall through to ``aiter_lines`` and surface as
