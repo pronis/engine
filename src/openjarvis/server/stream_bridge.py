@@ -9,11 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import uuid
 from contextlib import contextmanager, nullcontext
 from typing import Any, AsyncGenerator, Callable, Optional
 
+import anyio
 from fastapi.responses import StreamingResponse
+from starlette.requests import ClientDisconnect
+from starlette.types import Receive, Scope, Send
 
 from openjarvis.agents._stubs import AgentContext, BaseAgent
 from openjarvis.core.events import Event, EventBus, EventType
@@ -77,6 +81,35 @@ def request_budget(agent: Any, request: Any):
             agent._max_tokens = original
 
 
+class TalkStreamingResponse(StreamingResponse):
+    """Watch for disconnect while an agent waits without sending any frames."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # Starlette's ASGI 2.4 path only observes disconnect on the next send.
+        # A Talk waiting for approval can be idle until its card times out.
+        try:
+            async with anyio.create_task_group() as tasks:
+                async def watch() -> None:
+                    await self.listen_for_disconnect(receive)
+                    tasks.cancel_scope.cancel()
+
+                tasks.start_soon(watch)
+                try:
+                    await self.stream_response(send)
+                except OSError as exc:
+                    raise ClientDisconnect() from exc
+                finally:
+                    tasks.cancel_scope.cancel()
+        finally:
+            # A send can fail while our iterator is suspended at a yield.
+            # Close that iterator too, so its worker's cancellation flag is set.
+            if close := getattr(self.body_iterator, "aclose", None):
+                with anyio.CancelScope(shield=True):
+                    await close()
+        if self.background is not None:
+            await self.background()
+
+
 class AgentStreamBridge:
     """Bridge between a synchronous agent and an async SSE stream.
 
@@ -130,6 +163,7 @@ class AgentStreamBridge:
         self._model_lock = model_lock
         self._on_complete = on_complete
         self._chunk_id = f"chatcmpl-{uuid.uuid4().hex[:12]}"
+        self._cancelled = threading.Event()
         self._queue: asyncio.Queue = asyncio.Queue()
         self._callbacks: dict[EventType, object] = {}
 
@@ -170,6 +204,7 @@ class AgentStreamBridge:
 
     def _run_agent(self) -> object:
         """Execute the agent synchronously (called via asyncio.to_thread)."""
+        from openjarvis.security import model_egress
         from openjarvis.server.chat_taint import conversation_taint
 
         ctx = AgentContext()
@@ -206,6 +241,10 @@ class AgentStreamBridge:
                 with (
                     conversation_taint(self._agent, self._request.messages),
                     request_budget(self._agent, self._request),
+                    model_egress.turn(
+                        getattr(self._agent, "_executor", None), fresh=True,
+                        cancelled=self._cancelled,
+                    ),
                 ):
                     if self._trace_store is not None:
                         from openjarvis.traces.collector import TraceCollector
@@ -355,12 +394,12 @@ class AgentStreamBridge:
 
             yield "data: [DONE]\n\n"
 
-        except Exception:
-            # On error, cancel the agent task if still running
+        finally:
+            # Cancelling to_thread does not stop its worker. Revoke consent
+            # before cancelling the awaiter, including on generator close.
+            self._cancelled.set()
             if not agent_task.done():
                 agent_task.cancel()
-            raise
-        finally:
             self._unsubscribe_all()
 
 
@@ -389,7 +428,7 @@ async def create_agent_stream(
         model_lock=model_lock,
         on_complete=on_complete,
     )
-    return StreamingResponse(
+    return TalkStreamingResponse(
         bridge.stream(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},

@@ -14,6 +14,7 @@ import math
 import re
 import threading
 import time
+from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from openjarvis.security import talk_scope
@@ -27,6 +28,7 @@ from openjarvis.security.approval_policy import (
     is_policy_on,
     names_secret,
 )
+from openjarvis.security.model_egress import CARD_TOOL
 from openjarvis.tools.approval_store import (
     DECISION_ALWAYS_APPROVE,
     DECISION_ALWAYS_DENY,
@@ -67,7 +69,7 @@ PRIVATE_KEY_SUFFIX = "#private"
 def _auto_approve(prompt: str) -> bool:
     # Confirmation off means no human is asked, so an always-ask tool is denied.
     match = _TAINT_PROMPT_RE.match(prompt) or _PROMPT_RE.match(prompt)
-    return not (match and match.group(1) in ALWAYS_ASK)
+    return not (match and (match.group(1) in ALWAYS_ASK or match.group(1) == CARD_TOOL))
 
 
 def _default_store() -> ApprovalStore:
@@ -127,21 +129,33 @@ class ApprovalGate:
         return self._store
 
     def confirm(self, prompt: str) -> bool:
-        try:
-            return self._confirm(prompt)
-        except Exception:
-            logger.exception("Approval gate failed; denying tool call")
-            return False
+        return self.confirm_result(prompt) == STATUS_APPROVED
 
-    def _confirm(self, prompt: str) -> bool:
+    def confirm_result(
+        self, prompt: str, *, cancelled: Callable[[], bool] | None = None,
+    ) -> str:
+        """Return the decision for this invocation, not the last one on the gate."""
+        try:
+            return self._confirm(prompt, cancelled=cancelled)
+        except Exception:
+            if prompt.startswith(f"Allow execution of tool '{CARD_TOOL}' "):
+                logger.warning("Model consent gate unavailable")
+            else:
+                logger.exception("Approval gate failed; denying tool call")
+            return "unavailable"
+
+    def _confirm(
+        self, prompt: str, *, cancelled: Callable[[], bool] | None = None,
+    ) -> str:
         taint_match = _TAINT_PROMPT_RE.match(prompt)
         match = taint_match or _PROMPT_RE.match(prompt)
         tool = match.group(1) if match else "unknown"
+        model_consent = tool == CARD_TOOL
         # An uncovered tool is a taint ask only when the gate was built to take
         # them and the prompt names a tool; an unparsed prompt stays refused.
         uncovered_taint_ask = not self.covers(tool) and self.taint_asks and match
         if not self.covers(tool) and not uncovered_taint_ask:
-            return False
+            return "unavailable"
         arguments = match.group(2) if match else prompt
         labels = taint_match.group(3) if taint_match else ""
         permission_key = f"{ACTION_TYPE}:{tool}"
@@ -164,7 +178,8 @@ class ApprovalGate:
         asker = talk_scope.asker()
         if asker:
             secret = True
-            payload["agent"] = f"@jarvis for {asker}"
+            if not model_consent:
+                payload["agent"] = f"@jarvis for {asker}"
             payload["private"] = True
             permission_key += PRIVATE_KEY_SUFFIX
         if secret:
@@ -175,29 +190,30 @@ class ApprovalGate:
             cls = classify_tool_call(tool, arguments)
             payload["class"] = cls
             payload["context"] = self._context
-            payload.update(current_origin() or {})
+            if not model_consent:
+                payload.update(current_origin() or {})
         # One approved read covers the rest of the cockpit talk; a taint ask
         # never rides it.
         talk = talk_scope.current()
-        grantable = bool(talk) and not (labels or uncovered_taint_ask)
-        if talk:
+        grantable = bool(talk) and not (model_consent or labels or uncovered_taint_ask)
+        if talk and not model_consent:
             payload["talk"] = talk
         if grantable and talk_scope.granted(talk, tool):
             logger.info("%s approved by this talk's earlier approval", tool)
-            return True
+            return STATUS_APPROVED
         # An install, or an ALWAYS_ASK tool, always asks: neither the bar nor a
         # remembered rule covers it.
         # Neither the bar nor a remembered rule answers a taint ask put to the
         # chat: it exists because outside content drove the call.
         # A secret call still takes a remembered "always deny": refusing never
         # loosens it.
-        if not (always_asks(tool, cls) or uncovered_taint_ask):
+        if not (model_consent or always_asks(tool, cls) or uncovered_taint_ask):
             rule = store.get_permission(permission_key)
             if rule is not None and rule.decision == DECISION_ALWAYS_DENY:
-                return False
+                return STATUS_DENIED
             if not secret:
                 if rule is not None and rule.decision == DECISION_ALWAYS_APPROVE:
-                    return True
+                    return STATUS_APPROVED
                 # A taint-policy ask never rides the bar: it exists because the
                 # call carries chat, PII or a secret, which the bar's class (a
                 # web search is a "write") knows nothing of.
@@ -206,8 +222,10 @@ class ApprovalGate:
                     and not labels
                     and auto_approved(self._policy, self._context, cls)
                 ):
-                    return True
+                    return STATUS_APPROVED
 
+        if cancelled is not None and cancelled():
+            return "unavailable"
         action = store.queue_action(
             action_type=ACTION_TYPE,
             description=prompt,
@@ -215,28 +233,55 @@ class ApprovalGate:
             permission_key=permission_key,
             tier=TIER_HIGH,
             ttl_hours=max(1, math.ceil(self._timeout / 3600)),
+            **({"ttl_seconds": self._timeout} if model_consent else {}),
         )
-        deadline = time.monotonic() + self._timeout
+        wait = self._timeout
+        if model_consent and isinstance(store, ApprovalStore):
+            wall_remaining = (
+                datetime.fromisoformat(action.expires_at) - datetime.now(timezone.utc)
+            )
+            wait = min(wait, wall_remaining.total_seconds())
+        deadline = time.monotonic() + wait
         while True:
+            if cancelled is not None and cancelled():
+                if isinstance(store, ApprovalStore):
+                    store.resolve_pending(action.id, STATUS_EXPIRED)
+                else:
+                    store.update_status(action.id, STATUS_EXPIRED)
+                return "unavailable"
             current = store.get_action(action.id)
-            status = current.status if current is not None else STATUS_DENIED
+            if current is None:
+                return "unavailable"
+            status = current.status
             if status == STATUS_APPROVED:
                 if grantable:
                     talk_scope.grant(talk, tool)
-                if cls is not None:
+                if cls is not None and not model_consent:
                     self._local.action_id = action.id
-                return True
+                return STATUS_APPROVED
             if status in (STATUS_DENIED, STATUS_EXPIRED):
-                return False
+                return status
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            time.sleep(min(self._poll, remaining))
-        store.update_status(action.id, STATUS_EXPIRED)
+            # A disconnect or stop must wake the worker promptly even when
+            # the gate is configured to read the store infrequently.
+            wake = time.monotonic() + min(self._poll, remaining)
+            while (delay := wake - time.monotonic()) > 0:
+                if cancelled is not None and cancelled():
+                    break
+                time.sleep(min(0.05, delay) if cancelled is not None else delay)
+        if model_consent and isinstance(store, ApprovalStore):
+            # Do not overwrite an answer that won the race with this poll.
+            if not store.resolve_pending(action.id, STATUS_EXPIRED):
+                latest = store.get_action(action.id)
+                return latest.status if latest is not None else "unavailable"
+        else:
+            store.update_status(action.id, STATUS_EXPIRED)
         logger.warning(
-            "Tool call %s not approved within %ss; denied", tool, self._timeout
+            "Approval for %s expired after %ss", tool, self._timeout
         )
-        return False
+        return STATUS_EXPIRED
 
     def record_outcome(self, tool: str, success: bool, summary: str = "") -> bool:
         """Land the write-once outcome row for the approval this thread got."""

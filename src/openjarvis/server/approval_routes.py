@@ -104,6 +104,13 @@ async def list_pending_approvals() -> Dict[str, Any]:
     return {"actions": [_serialize(a) for a in actions], "count": len(actions)}
 
 
+def _resolve_model_consent(store: ApprovalStore, action_id: str, status: str) -> None:
+    if not store.resolve_pending(action_id, status):
+        raise HTTPException(
+            status_code=409, detail="Model consent is no longer pending",
+        )
+
+
 @router.post("/v1/approvals/{action_id}/approve")
 async def approve_action(
     request: Request,
@@ -124,6 +131,13 @@ async def approve_action(
     _refuse_own_row(request, action)
     _require_always_ask_approver(request, action)
     always = bool(body and body.get("always"))
+    if action.model_consent:
+        if always:
+            raise HTTPException(
+                status_code=422, detail="Model consent cannot be a standing permission",
+            )
+        _resolve_model_consent(store, action_id, STATUS_APPROVED)
+        return {"status": "approved", "id": action_id, "always": False}
     if always and action.action_type == RELAY_ACTION_TYPE:
         # The agent that asked keeps its own rules; a rule written here would
         # be read by nothing and look like it had been granted.
@@ -161,6 +175,9 @@ async def deny_action(
     if action is None:
         raise HTTPException(status_code=404, detail="Action not found")
     _refuse_own_row(request, action)
+    if action.model_consent:
+        _resolve_model_consent(store, action_id, STATUS_DENIED)
+        return {"status": "denied", "id": action_id, "message": ""}
     message = str((body or {}).get("message") or "").strip()[:MESSAGE_MAX]
     if message:
         # Before the status: a poller that sees "denied" must already see why.
@@ -238,8 +255,7 @@ def _refuse_own_row(request: Request, action: PendingAction) -> None:
 
 
 def _require_always_ask_approver(request: Request, action: PendingAction) -> None:
-    """An always-ask call, or one naming a secret path, is approved only by a
-    principal the owner named.
+    """Only a named principal can approve always-ask, secret, or model consent cards.
 
     Its row records no raiser, so ``_refuse_own_row`` cannot stop the chat that
     parked it, nor any other token holder, from approving it; a denial needs no
@@ -248,13 +264,19 @@ def _require_always_ask_approver(request: Request, action: PendingAction) -> Non
     always_ask = (
         action.action_type == TOOL_CALL and action.payload.get("tool") in ALWAYS_ASK
     )
-    if not (always_ask or action.payload.get("secret")):
+    model_consent = action.model_consent
+    if not (model_consent or always_ask or action.payload.get("secret")):
         return
     config = getattr(request.app.state, "config", None)
     security = getattr(config, "security", None)
     approvers = getattr(security, "always_ask_approvers", None) or []
     caller = getattr(request.state, "principal", None)
     if not caller or caller not in approvers:
+        if model_consent:
+            raise HTTPException(
+                status_code=403,
+                detail="Only a configured approver may approve private model sharing",
+            )
         raise HTTPException(
             status_code=403,
             detail=f"principal {caller!r} may not approve an always-ask tool; "

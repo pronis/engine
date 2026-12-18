@@ -1225,6 +1225,22 @@ class TestMaxTurnsStillAnswers:
         # the tool results reach the wrap-up call
         assert any(m.role == Role.TOOL for m in engine.calls[-1]["messages"])
 
+    def test_wrap_up_does_not_hide_model_consent_failure(self):
+        from openjarvis.engine._base import ModelConsentError
+
+        engine = _LoopingEngine()
+        original = engine.generate
+
+        def generate(messages, **kwargs):
+            if "tools" not in kwargs:
+                raise ModelConsentError("expired")
+            return original(messages, **kwargs)
+
+        engine.generate = generate
+        agent = self._agent(engine)
+        with pytest.raises(ModelConsentError, match="expired"):
+            agent.run("test")
+
     def test_failed_wrap_up_keeps_the_bare_notice(self):
         engine = _LoopingEngine(fail_wrap_up=True)
         result = self._agent(engine).run("x")

@@ -16,7 +16,7 @@ from dataclasses import replace
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from openjarvis.agents import turn_stop
 from openjarvis.core.paths import get_config_dir
@@ -43,6 +43,7 @@ from openjarvis.server.models import (
     StreamChoice,
     UsageInfo,
 )
+from openjarvis.server.stream_bridge import TalkStreamingResponse
 
 router = APIRouter()
 
@@ -530,10 +531,15 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                     yield _sse_event("error", {"message": exc.detail})
                     yield "data: [DONE]\n\n"
                     return
-                async for chunk in response.body_iterator:
-                    yield chunk
+                assert isinstance(response, StreamingResponse)
+                try:
+                    async for chunk in response.body_iterator:
+                        yield chunk
+                finally:
+                    if close := getattr(response.body_iterator, "aclose", None):
+                        await close()
 
-            return StreamingResponse(
+            return TalkStreamingResponse(
                 _stream_after_reading(),
                 media_type="text/event-stream",
                 headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
@@ -678,27 +684,48 @@ async def _answer(
     # ``engine.generate()``) both make blocking upstream calls; run them in a
     # worker thread so a slow/wedged non-streaming request can't stall the
     # event loop and every other concurrent request with it.
-    if use_server_agent:
-        response = await asyncio.to_thread(
-            _handle_agent,
-            agent,
-            model,
-            request_body,
-            complexity_info,
-            trace_store=getattr(request.app.state, "trace_store", None),
-            bus=getattr(request.app.state, "bus", None),
-        )
-    else:
-        bus = getattr(request.app.state, "bus", None)
-        response = await asyncio.to_thread(
-            _handle_direct,
-            engine,
-            model,
-            request_body,
-            bus=bus,
-            complexity_info=complexity_info,
-            app_config=config,
-        )
+    cancelled = threading.Event()
+    disconnect = None
+    try:
+        if use_server_agent:
+            async def watch_disconnect() -> None:
+                # The request body has already been read by FastAPI.
+                while (await request.receive())["type"] != "http.disconnect":
+                    pass
+                cancelled.set()
+
+            disconnect = asyncio.create_task(watch_disconnect())
+            response = await asyncio.to_thread(
+                _handle_agent,
+                agent,
+                model,
+                request_body,
+                complexity_info,
+                trace_store=getattr(request.app.state, "trace_store", None),
+                bus=getattr(request.app.state, "bus", None),
+                cancelled=cancelled,
+            )
+        else:
+            bus = getattr(request.app.state, "bus", None)
+            response = await asyncio.to_thread(
+                _handle_direct,
+                engine,
+                model,
+                request_body,
+                bus=bus,
+                complexity_info=complexity_info,
+                app_config=config,
+            )
+    except Exception as exc:
+        error = _model_consent_failure(exc)
+        if error is None:
+            raise
+        return JSONResponse({"error": error}, status_code=409)
+    finally:
+        cancelled.set()
+        if disconnect is not None:
+            disconnect.cancel()
+            await asyncio.gather(disconnect, return_exceptions=True)
 
     # Hand the completed exchange to the background memory service.
     _remember_exchange(
@@ -731,12 +758,32 @@ def _trace_without_text(exc: BaseException | None) -> str:
     return "caused by ".join(parts)
 
 
+def _model_consent_failure(exc: BaseException | None) -> dict | None:
+    from openjarvis.engine._base import ModelConsentError
+
+    for _ in range(10):
+        if exc is None:
+            break
+        if isinstance(exc, ModelConsentError):
+            return {"code": exc.code, "status": None, "message": str(exc)}
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
 def _error_frames(chunk_id: str, model: str, exc: Exception):
     """An error for aware clients, then one readable chunk for older ones."""
     from openjarvis.engine._base import (
         EngineConnectionError,
         looks_like_context_length_error,
     )
+
+    if error := _model_consent_failure(exc):
+        yield f"data: {json.dumps({'error': error})}\n\n"
+        yield _chunk_frame(
+            chunk_id, model, DeltaMessage(content=error["message"]), "stop",
+        )
+        yield "data: [DONE]\n\n"
+        return
 
     # Agent wrappers can hide the status. Never serialize the exception chain:
     # it contains the upstream URL, response body and sometimes the prompt.
@@ -1164,6 +1211,7 @@ def _handle_agent(
     *,
     trace_store=None,
     bus=None,
+    cancelled: threading.Event | None = None,
 ) -> ChatCompletionResponse:
     """Run through agent.
 
@@ -1175,6 +1223,7 @@ def _handle_agent(
     (``check_readiness``, min 20 traces) could never open.
     """
     from openjarvis.agents._stubs import AgentContext
+    from openjarvis.security import model_egress
     from openjarvis.server.chat_taint import conversation_taint
 
     # Build context from prior messages
@@ -1203,7 +1252,13 @@ def _handle_agent(
         try:
             from openjarvis.server.stream_bridge import request_budget
 
-            with conversation_taint(agent, req.messages), request_budget(agent, req):
+            with (
+                conversation_taint(agent, req.messages),
+                request_budget(agent, req),
+                model_egress.turn(
+                    getattr(agent, "_executor", None), fresh=True, cancelled=cancelled,
+                ),
+            ):
                 if trace_store is not None:
                     from openjarvis.traces.collector import TraceCollector
 
@@ -1324,6 +1379,8 @@ async def _handle_agent_stream(
         answered: list[str] = []
         streamed: list[str] = []
 
+        cancelled = threading.Event()
+
         def _run_agent():
             answered_model.set(answered)
             queue_listener.set(
@@ -1344,6 +1401,7 @@ async def _handle_agent_stream(
                 complexity_info,
                 trace_store=trace_store,
                 bus=bus,
+                cancelled=cancelled,
             )
 
         # The turn's tool calls go to the client as the named events the app reads
@@ -1384,8 +1442,9 @@ async def _handle_agent_stream(
                 value["arguments"] = json.dumps(args)
             return _sse_event(kind, value)
 
+        work = asyncio.ensure_future(asyncio.to_thread(_run_agent))
+        waiter = None
         try:
-            work = asyncio.ensure_future(asyncio.to_thread(_run_agent))
             while True:
                 waiter = asyncio.ensure_future(positions.get())
                 await asyncio.wait({work, waiter}, return_when=asyncio.FIRST_COMPLETED)
@@ -1400,6 +1459,11 @@ async def _handle_agent_stream(
             return
 
         finally:
+            cancelled.set()
+            if not work.done():
+                work.cancel()
+            if waiter is not None and not waiter.done():
+                waiter.cancel()
             for event_type, cb in tool_events if bus is not None else []:
                 bus.unsubscribe(event_type, cb)
 
@@ -1462,7 +1526,7 @@ async def _handle_agent_stream(
         )
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(
+    return TalkStreamingResponse(
         generate(),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
