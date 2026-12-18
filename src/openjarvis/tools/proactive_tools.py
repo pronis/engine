@@ -305,6 +305,12 @@ class RecordDecisionTool(BaseTool):
                 success=False,
                 content=f"Action not found: {action_id}",
             )
+        if action.model_consent:
+            return ToolResult(
+                tool_name=self.spec.name,
+                success=False,
+                content="Answer private model sharing in the Approvals UI.",
+            )
 
         new_status = STATUS_APPROVED if approved else STATUS_DENIED
         store.update_status(action_id, new_status)
@@ -575,6 +581,8 @@ def parse_approval_response(
         if target == "all":
             pending = s.list_pending()
             for action in pending:
+                if action.model_consent:
+                    continue
                 new_status = STATUS_APPROVED if approved else STATUS_DENIED
                 s.update_status(action.id, new_status)
                 if always and action.tier in (TIER_LOW, TIER_MEDIUM):
@@ -587,7 +595,7 @@ def parse_approval_response(
                 )
         else:
             action = s.get_action(target)
-            if action is None:
+            if action is None or action.model_consent:
                 continue
             new_status = STATUS_APPROVED if approved else STATUS_DENIED
             s.update_status(target, new_status)

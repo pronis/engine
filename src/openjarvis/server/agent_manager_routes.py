@@ -1501,8 +1501,8 @@ async def _stream_managed_agent(
 
     async def generate():
         """Async generator yielding SSE-formatted chunks with real token streaming."""
-        # This request's task is the turn: its private labels ride each model call.
-        model_egress.bind(stream_tool_executor)
+        from openjarvis.server.routes import _error_frames, _model_consent_failure
+
         # Named here, in the task the tools' threads copy their context from: a
         # `/v1/chat/stop` for this id then reaches `turn_stop.stopped()` below.
         if turn_id:
@@ -1576,6 +1576,10 @@ async def _stream_managed_agent(
             except Exception as exc:
                 if turn_stop.stopped():
                     break  # the stop cut the model call: that is no error to report
+                if _model_consent_failure(exc):
+                    for frame in _error_frames(chunk_id, model, exc):
+                        yield frame
+                    return
                 logger.error("Managed agent stream error: %s", exc, exc_info=True)
                 error_data = {
                     "id": chunk_id,
@@ -1778,6 +1782,10 @@ async def _stream_managed_agent(
                     if chunk.finish_reason:
                         current_finish_reason = chunk.finish_reason
             except Exception as exc:
+                if _model_consent_failure(exc):
+                    for frame in _error_frames(chunk_id, model, exc):
+                        yield frame
+                    return
                 logger.warning("Managed agent wrap-up call failed: %s", exc)
             if not turn_content.strip():
                 turn_content = _NO_ANSWER
@@ -1805,8 +1813,10 @@ async def _stream_managed_agent(
         yield f"data: {json.dumps(final_data)}\n\n"
         yield "data: [DONE]\n\n"
 
-    return StreamingResponse(
-        generate(),
+    from openjarvis.server.stream_bridge import TalkStreamingResponse
+
+    return TalkStreamingResponse(
+        model_egress.scoped_stream(stream_tool_executor, generate()),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "Connection": "keep-alive"},
         background=BackgroundTask(_finalize_stream),

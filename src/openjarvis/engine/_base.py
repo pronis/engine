@@ -27,6 +27,29 @@ class EngineConnectionError(Exception):
         self.code = code
 
 
+class ModelConsentError(EngineConnectionError):
+    """A blocked private model call, with only a local, client-safe reason."""
+
+    def __init__(self, decision: str = "unavailable") -> None:
+        reason, message = {
+            "denied": (
+                "denied",
+                "Sharing was denied, so we blocked this send. "
+                "To continue, use a model on your devices.",
+            ),
+            "expired": (
+                "expired",
+                "Approval expired, so we blocked this send. "
+                "Start a new turn and answer the new card "
+                "if you still want to share it.",
+            ),
+        }.get(decision, (
+            "unavailable", "Could not confirm sharing, so we blocked this send. "
+            "Use a model on your devices or try again to request approval.",
+        ))
+        super().__init__(message, code=f"model_consent_{reason}")
+
+
 def error_code(detail: str) -> str:
     """``error.code`` (else ``error.type``) of an OpenAI-shaped error body, or ""."""
     try:
