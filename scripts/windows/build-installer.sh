@@ -91,6 +91,7 @@ config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSI
   "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv.exe=bin/uv.exe")"
 
 cd "$root/frontend"
+[ -d node_modules ] || npm ci
 npx tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc --bundles nsis --config "$config"
 # A service worker in the app kept the previous version's interface after an update.
 if [ -e dist/sw.js ] || grep -q registerSW dist/index.html; then

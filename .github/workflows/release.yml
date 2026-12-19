@@ -2,8 +2,9 @@
 # leaves them in a DRAFT GitHub release. Runs only on an `app-v*` tag or by hand.
 #
 # Cut a release:
-#   1. One-time, repo Settings > Secrets and variables > Actions (all optional; a run
-#      without them still builds, unsigned, and says so in each job's summary):
+#   1. One-time, `scripts/release/make-signing-secrets.sh`: it puts these in the `release`
+#      environment, which only `app-v*` tags and `main` may use (a manual run without them
+#      still builds, unsigned, and says so in each job's summary; a tag run refuses to):
 #        secrets TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  desktop updater key
 #        variable TAURI_SIGNING_PUBLIC_KEY                                      its public key (not secret)
 #        secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
@@ -62,6 +63,7 @@ jobs:
     needs: version
     # The oldest runner image: the AppImage needs a glibc as new as the box that built it.
     runs-on: ubuntu-22.04
+    environment: release
     timeout-minutes: 90
     env:
       OPENJARVIS_APP_VERSION: ${{ needs.version.outputs.version }}
@@ -121,6 +123,7 @@ jobs:
   windows:
     needs: version
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 120
     env:
       OPENJARVIS_APP_VERSION: ${{ needs.version.outputs.version }}
@@ -181,6 +184,7 @@ jobs:
   android:
     needs: version
     runs-on: ubuntu-latest
+    environment: release
     timeout-minutes: 90
     env:
       OPENJARVIS_APP_VERSION: ${{ needs.version.outputs.version }}
@@ -191,6 +195,8 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools  # its default also asks for 'tools', which sdkmanager no longer has
       - name: SDK and NDK
         run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.2.13676358"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
