@@ -46,7 +46,8 @@ if [ ! -s "$DIR/release.jks" ]; then
 fi
 
 # The secrets live in an environment only `app-v*` tags and `main` may deploy to, so a
-# workflow run from any other branch or tag never sees them.
+# workflow run from any other branch or tag never sees them. An `app-v*` tag admits whatever
+# commit it points at: that holds only while the "release tags" ruleset lets admins alone push one.
 gh api -X PUT "repos/$REPO/environments/$ENV" --input - >/dev/null <<'JSON'
 {"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
 JSON

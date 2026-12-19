@@ -198,7 +198,10 @@ jobs:
         with:
           packages: platform-tools  # its default also asks for 'tools', which sdkmanager no longer has
       - name: SDK and NDK
-        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.2.13676358"
+        # build-apk.sh takes the newest NDK on disk otherwise, and the runner image ships newer untested ones.
+        run: |
+          sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.2.13676358"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
