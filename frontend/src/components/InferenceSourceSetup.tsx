@@ -1,14 +1,15 @@
 import { useReducer, useState, type FormEvent } from 'react';
-import { ArrowLeft, Cpu, Download, Loader2, Server, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Cpu, Download, Loader2, Server, ShieldCheck, Users } from 'lucide-react';
 import {
   resetInferenceSource,
   stageInferenceSource,
   startBackend,
   type InferenceSource,
 } from '../lib/api';
+import { doorModel, normalizeDoor } from '../lib/door';
 
-export type InferenceSetupStep = 'choose' | 'ollama' | 'custom';
-export type InferenceSetupAction = 'choose_ollama' | 'choose_custom' | 'back';
+export type InferenceSetupStep = 'choose' | 'ollama' | 'custom' | 'friend';
+export type InferenceSetupAction = 'choose_ollama' | 'choose_custom' | 'choose_friend' | 'back';
 export type InferenceSourceSubmission = InferenceSource & { apiKey?: string };
 
 /** Pure navigation state: merely inspecting a source can never start setup. */
@@ -21,6 +22,8 @@ export function inferenceSetupReducer(
       return 'ollama';
     case 'choose_custom':
       return 'custom';
+    case 'choose_friend':
+      return 'friend';
     case 'back':
       return 'choose';
     default:
@@ -83,7 +86,7 @@ function SetupFrame({ children }: { children: React.ReactNode }) {
 export function InferenceSourceChooser({
   onChoose,
 }: {
-  onChoose: (source: 'ollama' | 'custom') => void;
+  onChoose: (source: 'ollama' | 'custom' | 'friend') => void;
 }) {
   return (
     <SetupFrame>
@@ -101,6 +104,25 @@ export function InferenceSourceChooser({
             </span>
             <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
               Run models on this computer. Requires a separate confirmation before Ollama starts or a model downloads.
+            </span>
+            <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+              You need to install Ollama first, from https://ollama.com. Without it, this choice cannot start.
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onChoose('friend')}
+          className="flex items-start gap-4 p-4 rounded-xl text-left transition-all cursor-pointer"
+          style={{ background: 'var(--color-surface)', border: '1px solid var(--color-border)' }}
+        >
+          <Users size={22} className="shrink-0 mt-0.5" style={{ color: 'var(--color-accent)' }} />
+          <span>
+            <span className="block text-sm font-semibold" style={{ color: 'var(--color-text)' }}>
+              A friend's Pronis
+            </span>
+            <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+              Use the AI that runs on a friend's computer. Nothing is installed or downloaded here. You need their address and Tailscale.
             </span>
           </span>
         </button>
@@ -340,6 +362,91 @@ export function CustomEndpointSetup({
   );
 }
 
+/** The source a friend's address becomes, or the plain-English reason it cannot. The same source a guest build starts on: the generic OpenAI-compatible engine at the door. */
+export async function friendSource(
+  text: string,
+  readModel: (door: string) => Promise<string>,
+): Promise<{ source: InferenceSourceSubmission } | { problem: string }> {
+  const door = normalizeDoor(text);
+  if (!door) {
+    return { problem: "That does not look like an address. It starts with https:// and is shown on your friend's Sharing panel." };
+  }
+  try {
+    const model = await readModel(door);
+    return { source: { kind: 'custom', host: door, model, engine: 'lmstudio', door: true } };
+  } catch (err) {
+    return { problem: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+export function FriendDoorSetup({
+  onCancel,
+  onConfirm,
+  busy = false,
+  error = '',
+  readModel = doorModel,
+}: {
+  onCancel: () => void;
+  onConfirm: (source: InferenceSourceSubmission) => void;
+  busy?: boolean;
+  error?: string;
+  readModel?: (door: string) => Promise<string>;
+}) {
+  const [text, setText] = useState('');
+  const [reading, setReading] = useState(false);
+  const [problem, setProblem] = useState('');
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    setReading(true);
+    setProblem('');
+    const result = await friendSource(text, readModel);
+    setReading(false);
+    if ('problem' in result) setProblem(result.problem);
+    else onConfirm(result.source);
+  };
+
+  return (
+    <SetupFrame>
+      <BackButton onClick={onCancel} label="Cancel" disabled={busy || reading} />
+      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+        <div>
+          <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--color-text)' }}>
+            Connect to a friend's Pronis
+          </h2>
+          <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+            Your friend shows their address on their Sharing panel. Tailscale must be signed in on this computer with the account they added. Nothing is installed or downloaded.
+          </p>
+        </div>
+        <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
+          Your friend's address
+          <input
+            aria-label="Friend's address"
+            type="url"
+            required
+            autoCapitalize="none"
+            value={text}
+            onChange={(event) => { setText(event.target.value); setProblem(''); }}
+            placeholder="https://friend-box.example:18710"
+            className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
+            style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
+          />
+        </label>
+        {(problem || error) && <SetupError message={problem || error} />}
+        <button
+          type="submit"
+          disabled={busy || reading || !text.trim()}
+          className="w-full py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ background: 'var(--color-accent)', color: 'white' }}
+        >
+          {(busy || reading) && <Loader2 size={16} className="animate-spin" />}
+          {reading ? 'Looking for your friend...' : busy ? 'Connecting...' : 'Connect'}
+        </button>
+      </form>
+    </SetupFrame>
+  );
+}
+
 export function InferenceSourceSetup({ onStarted }: { onStarted: () => void }) {
   const [step, dispatch] = useReducer(inferenceSetupReducer, 'choose');
   const [busy, setBusy] = useState(false);
@@ -377,9 +484,20 @@ export function InferenceSourceSetup({ onStarted }: { onStarted: () => void }) {
       />
     );
   }
+  if (step === 'friend') {
+    return (
+      <FriendDoorSetup
+        busy={busy}
+        error={error}
+        onCancel={() => dispatch('back')}
+        onConfirm={(source) => void begin(source)}
+      />
+    );
+  }
   return (
     <InferenceSourceChooser
-      onChoose={(source) => dispatch(source === 'ollama' ? 'choose_ollama' : 'choose_custom')}
+      onChoose={(source) =>
+        dispatch(source === 'ollama' ? 'choose_ollama' : source === 'friend' ? 'choose_friend' : 'choose_custom')}
     />
   );
 }

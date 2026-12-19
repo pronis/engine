@@ -16,6 +16,8 @@ import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } fr
 import { OptInModal } from './components/OptInModal';
 import { LEADERBOARD_ENABLED } from './lib/supabase';
 import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, toasterPlacement, useGuestMode } from './lib/guest';
+import { DoorSetup } from './components/DoorForm';
+import { engineUrl } from './lib/door';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
@@ -45,7 +47,9 @@ export default function App() {
     // Once, at start: run again on a later `/`, the sidebar's Chat would bounce back to Talk.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const [setupDone, setSetupDone] = useState(!isTauri());
+  // A public phone build has no door until the person enters one; nothing may call the engine before.
+  const [door, setDoor] = useState(engineUrl);
+  const [setupDone, setSetupDone] = useState(!isTauri() && (!phoneBuild() || !!engineUrl()));
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);
     // Only fire once per install — guard against setup screen re-appearing
@@ -175,7 +179,8 @@ export default function App() {
       return;
     }
     loadGuestMode(async () => (await import('@tauri-apps/api/core')).invoke('get_guest_mode'));
-  }, []);
+    // Asked again once setup is done: a friend's Pronis chosen at first run turns guest mode on then.
+  }, [setupDone]);
 
   // Wait for desktop setup before fetching identity or marking the dialog seen, and for the
   // shell's answer: a guest build never sees it.
@@ -248,6 +253,10 @@ export default function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [commandPaletteOpen, setCommandPaletteOpen, toggleSystemPanel]);
 
+
+  if (phoneBuild() && !door) {
+    return <DoorSetup onSaved={() => { setDoor(engineUrl()); setSetupDone(true); }} />;
+  }
 
   if (!setupDone) {
     return <SetupScreen onReady={handleSetupReady} />;

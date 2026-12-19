@@ -1,4 +1,5 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
+import { engineUrl } from './door';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
 import { phoneBuild } from './guest';
@@ -75,7 +76,8 @@ const getSettingsApiUrl = (): string => {
 export const getBase = (): string => {
   const settingsUrl = getSettingsApiUrl();
   if (settingsUrl) return settingsUrl;
-  if (import.meta.env.VITE_API_URL) return import.meta.env.VITE_API_URL;
+  const remote = engineUrl();
+  if (remote) return remote;
   if (isTauri()) return _tauriApiBase || DESKTOP_API_FALLBACK;
   return '';
 };
@@ -1399,6 +1401,8 @@ export type InferenceSource = {
   model?: string;
   host?: string;
   engine?: string;
+  /** A friend's Pronis chosen at first run: the app then behaves as a guest build does. */
+  door?: boolean;
 };
 
 export async function getInferenceSource(): Promise<InferenceSource> {
@@ -1427,6 +1431,7 @@ export async function setInferenceSource(
       engine: src.engine ?? null,
       apiKey: src.apiKey ?? null,
       pending: options.pending ?? null,
+      door: src.door ?? null,
     });
   } catch (e: any) {
     // Surface the backend's actionable error strings (e.g. "A server URL is

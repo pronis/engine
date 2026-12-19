@@ -44,7 +44,7 @@ export function useGuestMode(): boolean | null {
   );
 }
 
-type BuildEnv = { VITE_REMOTE_AGENT?: string; VITE_GUEST_MODE?: string };
+type BuildEnv = { VITE_REMOTE_AGENT?: string; VITE_GUEST_MODE?: string; VITE_UPDATES?: string };
 
 /**
  * Outside the desktop shell: the phone app (VITE_REMOTE_AGENT) is the simplified staff app unless
@@ -54,6 +54,9 @@ type BuildEnv = { VITE_REMOTE_AGENT?: string; VITE_GUEST_MODE?: string };
 export function remoteGuestMode(env: BuildEnv): boolean {
   return env.VITE_REMOTE_AGENT ? env.VITE_GUEST_MODE !== '0' : env.VITE_GUEST_MODE === '1';
 }
+
+/** A build published on GitHub for anyone: it carries no owner's Google app, door or model. */
+const publicBuildEnv = (env: BuildEnv): boolean => env.VITE_UPDATES === 'github';
 
 /**
  * The web page Pronis opens for its owner: the guest app's look and defaults, advanced pages on,
@@ -80,7 +83,8 @@ export const GOOGLE_SIGN_IN_SOURCES: readonly string[] = ['gmail_imap', 'gmail',
  */
 export function usesGoogleSignIn(id: string, guestMode: boolean | null, env: BuildEnv = import.meta.env, hasGoogleClient = false): boolean {
   if (!GOOGLE_SIGN_IN_SOURCES.includes(id)) return false;
-  return hasGoogleClient || (guestMode === true && !ownerGuestView(env));
+  // A public build embeds no Google app, so its friend-door guest mode gives no one-tap sign-in.
+  return hasGoogleClient || (guestMode === true && !ownerGuestView(env) && !publicBuildEnv(env));
 }
 
 /** Offline notices wait for guest mode and a backend that has answered once, so nothing fires while the engine boots. */
@@ -161,7 +165,7 @@ export function emptyChatHint(guestMode: boolean | null): string {
  * addresses he listed; Google's "Access blocked" page never says who to ask, so the app does.
  */
 export function googleTestUserNote(guestMode: boolean | null, env: BuildEnv): string | null {
-  return guestMode === true && !ownerGuestView(env)
+  return guestMode === true && !ownerGuestView(env) && !publicBuildEnv(env)
     ? 'Google lets in only the addresses added by the person who shared this app with you. Send them your Google address first.'
     : null;
 }

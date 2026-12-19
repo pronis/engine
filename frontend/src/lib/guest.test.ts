@@ -210,6 +210,12 @@ describe('the phone app', () => {
     expect(ownerGuestView({ VITE_REMOTE_AGENT: '1', VITE_GUEST_MODE: '1' })).toBe(false);
   });
 
+  it('gives a public build no one-tap Google sign-in or test-user note: it embeds no Google app', () => {
+    expect(usesGoogleSignIn('gmail', true, { VITE_UPDATES: 'github' })).toBe(false);
+    expect(usesGoogleSignIn('gmail', true, { VITE_UPDATES: 'github' }, true)).toBe(true);
+    expect(googleTestUserNote(true, { VITE_UPDATES: 'github' })).toBeNull();
+  });
+
   it('keeps the owner\'s own Google setup steps in his guest view: no embedded Google app there', () => {
     expect(usesGoogleSignIn('gmail', true, { VITE_GUEST_MODE: '1' })).toBe(false);
     expect(usesGoogleSignIn('gmail', true, {})).toBe(true);
