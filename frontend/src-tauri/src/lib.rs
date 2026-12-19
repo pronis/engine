@@ -3132,6 +3132,20 @@ async fn set_inference_source(
         }
     }
 
+    // Leaving a friend's door (for another door, a local model or a key): what names that door goes,
+    // so searches, speech and pages stop reaching it. The new door's values are written just below.
+    let previous = read_inference_config();
+    if previous.kind == SourceKind::Custom && previous.host != cfg.host {
+        if let Some(old) = previous.host.as_deref() {
+            let path = config_toml_path();
+            if let Ok(existing) = std::fs::read_to_string(&path) {
+                let updated = leave_door_config(&existing, old)?;
+                if updated != existing {
+                    std::fs::write(&path, updated).map_err(|e| format!("Failed to write config.toml: {}", e))?;
+                }
+            }
+        }
+    }
     if cfg.door {
         // A friend's Pronis: the same tool restrictions a guest build starts with.
         let profile = saved_door_profile(&cfg).ok_or("The door address or model is missing.")?;
@@ -4065,6 +4079,49 @@ fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String>
 
 /// The guest tool tables, written to `config.toml` (the guest build's first start and a
 /// friend's Pronis chosen at first run both go through here).
+/// The settings a friend's door wrote that name the door itself (`guest_tools_config`), taken out
+/// once the person leaves that door. Only a value still pointing at `old_door` goes, so a key the
+/// person changed by hand stays. Pure: string in, string out.
+fn leave_door_config(existing: &str, old_door: &str) -> Result<String, String> {
+    let old = normalize_host(old_door);
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    let v1 = format!("{}/v1", old);
+    if let Some(ws) = doc.get_mut("tools").and_then(|t| t.get_mut("web_search")).and_then(|t| t.as_table_mut()) {
+        if ws.get("searxng_url").and_then(|v| v.as_str()) == Some(v1.as_str()) {
+            ws.remove("searxng_url");
+            if ws.get("engine").and_then(|v| v.as_str()) == Some("searxng") {
+                ws.remove("engine");
+            }
+        }
+    }
+    if let Some(sp) = doc.get_mut("speech").and_then(|t| t.as_table_mut()) {
+        if sp.get("api_base").and_then(|v| v.as_str()) == Some(v1.as_str()) {
+            for key in ["api_base", "backend", "tts_backend", "voice_id"] {
+                sp.remove(key);
+            }
+        }
+    }
+    if let Some(mcp) = doc.get_mut("tools").and_then(|t| t.get_mut("mcp")).and_then(|t| t.as_table_mut()) {
+        let pages = format!("{}/mcp", old);
+        if let Some(text) = mcp.get("servers").and_then(|v| v.as_str()) {
+            if let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(text) {
+                let kept: Vec<serde_json::Value> = list
+                    .into_iter()
+                    .filter(|server| server.get("url").and_then(|u| u.as_str()) != Some(pages.as_str()))
+                    .collect();
+                if kept.is_empty() {
+                    mcp.remove("servers");
+                } else {
+                    mcp.insert("servers", toml_edit::value(serde_json::Value::Array(kept).to_string()));
+                }
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
 fn write_guest_tools_at(profile: &GuestProfile, config_toml: &std::path::Path) -> Result<(), String> {
     let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
     let updated = guest_tools_config(&existing, profile)?;
@@ -6225,6 +6282,34 @@ mod tests {
         assert_eq!(crate::engine_config_dir(None, Some("/xdg"), "/h"), p("/xdg/openjarvis"));
         assert_eq!(crate::engine_config_dir(Some(""), Some(""), "/h"), p("/h/.openjarvis"));
         assert_eq!(crate::engine_config_dir(None, None, "/h"), p("/h/.openjarvis"));
+    }
+
+    #[test]
+    fn leaving_a_door_takes_out_what_names_it_and_keeps_the_rest() {
+        let other = "https://other.example:1";
+        let mine = serde_json::json!({"name": "mine", "url": "http://127.0.0.1:9/mcp"});
+        let start = guest_tools_config("", &profile()).unwrap();
+        // The person added a server of their own beside the door's pages.
+        let mut doc: toml_edit::DocumentMut = start.parse().unwrap();
+        let servers: serde_json::Value = serde_json::from_str(doc["tools"]["mcp"]["servers"].as_str().unwrap()).unwrap();
+        let mut list = servers.as_array().unwrap().clone();
+        assert!(!list.is_empty());
+        list.push(mine.clone());
+        doc["tools"]["mcp"]["servers"] = toml_edit::value(serde_json::Value::Array(list).to_string());
+        let out = super::leave_door_config(&doc.to_string(), DOOR).unwrap();
+        assert!(!out.contains(DOOR.trim_end_matches('/')), "the door is still named:\n{out}");
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert!(doc["tools"]["web_search"].get("searxng_url").is_none());
+        assert!(doc["tools"]["web_search"].get("engine").is_none());
+        assert!(doc["speech"].get("api_base").is_none());
+        assert!(doc["speech"].get("backend").is_none());
+        let kept: serde_json::Value = serde_json::from_str(doc["tools"]["mcp"]["servers"].as_str().unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!([mine]));
+        // Unrelated keys the door wrote stay (the tool list, the speech model).
+        assert!(doc["tools"].get("enabled").is_some());
+        assert_eq!(doc["speech"]["model"].as_str(), Some("small"));
+        // Another door's values, or a key the person changed, are left alone.
+        assert_eq!(super::leave_door_config(&start, other).unwrap(), start);
     }
 
     #[test]
