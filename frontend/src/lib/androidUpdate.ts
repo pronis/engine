@@ -46,7 +46,23 @@ export function doorOf(apiUrl: string): string {
 /** The owner's build (Talk) follows its own manifest, so a friend's release never replaces it. */
 export const updateManifest = (): string => (import.meta.env.VITE_OWNER_TALK === '1' ? 'android-owner.json' : 'android.json');
 
-/** The door's newer APK, or null when it is not newer, absent or unreachable. */
+const RELEASES = 'https://github.com/pronis/engine/releases';
+
+/** A public build (VITE_UPDATES=github) updates from the project's releases, never from a door, so an app that later connects to a friend's door still takes only what the project published. The owner's build is unchanged. */
+export const updatesFromGithub = (): boolean => import.meta.env.VITE_UPDATES === 'github' && import.meta.env.VITE_OWNER_TALK !== '1';
+
+/** Where the manifest is, and the only place its APK may be. */
+export function updateSource(door: string): { manifest: (current: string) => string; apkPrefix: string } {
+  if (updatesFromGithub()) {
+    return { manifest: () => `${RELEASES}/latest/download/android.json`, apkPrefix: `${RELEASES}/download/` };
+  }
+  return {
+    manifest: (current) => `${door}/updates/${updateManifest()}?current=${encodeURIComponent(current)}`,
+    apkPrefix: `${door}/updates/`,
+  };
+}
+
+/** The newer APK from the update source, or null when it is not newer, absent or unreachable. */
 export async function checkAndroidUpdate(
   door: string,
   current: string,
@@ -55,12 +71,13 @@ export async function checkAndroidUpdate(
   try {
     // no-store: the URL is the same on every check, and the door's manifest has no Cache-Control,
     // so the WebView's heuristic cache kept showing an old release for days.
-    const res = await get(`${door}/updates/${updateManifest()}?current=${encodeURIComponent(current)}`, { cache: 'no-store' });
+    const source = updateSource(door);
+    const res = await get(source.manifest(current), { cache: 'no-store' });
     if (!res.ok) return null;
     const m = await res.json();
     if (typeof m?.version !== 'string' || typeof m?.url !== 'string') return null;
-    // The APK is only ever fetched from the door itself, whatever the manifest says.
-    if (!m.url.startsWith(`${door}/updates/`)) return null;
+    // The APK is only ever fetched from the update source itself, whatever the manifest says.
+    if (!m.url.startsWith(source.apkPrefix)) return null;
     if (!isNewerVersion(m.version, current)) return null;
     const checked = Number.isSafeInteger(m.size) && m.size > 0 && typeof m.sha256 === 'string' && /^[0-9a-f]{64}$/.test(m.sha256);
     return { version: m.version, url: m.url, ...(checked ? { size: m.size, sha256: m.sha256 } : {}) };

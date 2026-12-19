@@ -22,14 +22,19 @@
 # read token embedded, since the AppImage is meant to be published. Engine, wheel and uv are
 # bundled as in the guest build, so it also runs on a box without a gateway. A set
 # OPENJARVIS_UPDATE_KEY is ignored there.
+# Public build: no OPENJARVIS_GUEST_DOOR but OPENJARVIS_UPDATES_URL set (the project's GitHub
+# latest.json). Like the plain build it embeds no door, Gmail client or engine token; the person
+# picks a source at first run, and with OPENJARVIS_UPDATE_KEY the app updates from that URL.
+# TAURI_SIGNING_PRIVATE_KEY_PASSWORD is passed through when set (empty otherwise).
 # Gmail sign-in (guest build): see the Windows script (~/.config/pronis/google-client.json is embedded by build.rs).
 set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
 if [ -n "${OPENJARVIS_GUEST_DOOR:-}" ]; then
   : "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
 else
-  # Plain build: nothing guest-specific or secret reaches rustc (lib.rs and build.rs read these).
-  unset OPENJARVIS_GUEST_DOOR OPENJARVIS_GUEST_MODEL OPENJARVIS_ENGINE_TOKEN OPENJARVIS_UPDATE_KEY
+  # Plain or public build: nothing guest-specific or secret reaches rustc (lib.rs and build.rs read these).
+  unset OPENJARVIS_GUEST_DOOR OPENJARVIS_GUEST_MODEL OPENJARVIS_ENGINE_TOKEN
+  [ -n "${OPENJARVIS_UPDATES_URL:-}" ] || unset OPENJARVIS_UPDATE_KEY
   export OPENJARVIS_GOOGLE_CLIENT_FILE=/nonexistent/no-google-client.json
   export OPENJARVIS_ENGINE_TOKEN_FILE=/nonexistent/no-engine-token
 fi
@@ -91,14 +96,14 @@ if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then  # never set in a plain build
     echo "FAIL: OPENJARVIS_UPDATE_KEY needs the key file and its .pub beside it" >&2
     exit 1
   }
-  updates="$OPENJARVIS_GUEST_DOOR/updates/latest.json?current={{current_version}}"
+  updates="$(python3 "$root/scripts/guest-updates.py" endpoint "${OPENJARVIS_GUEST_DOOR:-}" "${OPENJARVIS_UPDATES_URL:-}")"
   export OPENJARVIS_GUEST_UPDATES=1
   export TAURI_SIGNING_PRIVATE_KEY="$OPENJARVIS_UPDATE_KEY"
-  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
 fi
 config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
   "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv=bin/uv")"
-if [ -z "${OPENJARVIS_GUEST_DOOR:-}" ]; then
+if [ -z "${OPENJARVIS_GUEST_DOOR:-}" ] && [ -z "$updates" ]; then
   # `active: false` alone leaves tauri.conf.json's upstream endpoint in the embedded config.
   config="$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["plugins"]["updater"]={"active": False, "endpoints": [], "pubkey": ""}; print(json.dumps(c))' "$config")"
 fi
@@ -114,10 +119,10 @@ fi
 if [ -n "$updates" ]; then
   appimage="$(ls -t "$root"/frontend/src-tauri/target/release/bundle/appimage/*_"$OPENJARVIS_APP_VERSION"_*.AppImage | head -1)"
   python3 "$root/scripts/guest-updates.py" manifest "$OPENJARVIS_APP_VERSION" \
-    "$OPENJARVIS_GUEST_DOOR" linux-x86_64 "$appimage" "$root/dist/guest-updates"
+    "${OPENJARVIS_GUEST_DOOR:-}" linux-x86_64 "$appimage" "$root/dist/guest-updates"
   # A .deb install asks the updater for `linux-x86_64-deb` first; without it, it would take the AppImage.
   deb="$(ls -t "$root"/frontend/src-tauri/target/release/bundle/deb/*_"$OPENJARVIS_APP_VERSION"_*.deb | head -1)"
   python3 "$root/scripts/guest-updates.py" manifest "$OPENJARVIS_APP_VERSION" \
-    "$OPENJARVIS_GUEST_DOOR" linux-x86_64-deb "$deb" "$root/dist/guest-updates"
+    "${OPENJARVIS_GUEST_DOOR:-}" linux-x86_64-deb "$deb" "$root/dist/guest-updates"
 fi
 ls -l "$root"/frontend/src-tauri/target/release/bundle/appimage/*.AppImage "$root"/frontend/src-tauri/target/release/bundle/deb/*.deb

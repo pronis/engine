@@ -4,7 +4,8 @@
 # remote `jarvis serve`. No local engine. Crate: frontend/src-tauri-android.
 #
 # Build-time settings come from the environment (nothing is tracked):
-#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port   (required)
+#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port   (unset = public build: the app asks for
+#                            the door at first run and, with VITE_UPDATES=github, updates from GitHub)
 #   OPENJARVIS_APP_VERSION   app version, x.y.z                    (optional, default: the crate's)
 #                            Tauri derives versionCode = x*1000000 + y*1000 + z from it, so it must rise
 #                            for Android to accept the APK over the installed app; the app compares it
@@ -13,7 +14,6 @@
 #   ANDROID_HOME / NDK_HOME  SDK and NDK                           (default: ~/Android/Sdk, newest ndk)
 # Debug build: Gradle signs it with the Android debug keystore; the owner has not named a release key yet.
 set -euo pipefail
-: "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
@@ -34,7 +34,11 @@ version="${OPENJARVIS_APP_VERSION:-$(python3 -c 'import json;print(json.load(ope
 export VITE_APP_VERSION="$version"
 export VITE_REMOTE_AGENT=1
 export VITE_GUEST_MODE="${OPENJARVIS_FULL_APP:+0}"
-export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
+if [ -n "${OPENJARVIS_GUEST_DOOR:-}" ]; then
+  export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
+else
+  unset VITE_API_URL
+fi
 export TAURI_APP_PATH=src-tauri-android
 cd "$root/frontend"
 [ -d node_modules ] || npm ci

@@ -3,8 +3,14 @@
 #
 # Build-time settings come from the environment (nothing is tracked):
 #   OPENJARVIS_ENGINE_REPO   git URL of the engine, pinned into the app   (required)
-#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (required)
-#   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required)
+#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (unset = public build)
+#   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required with a door)
+#   OPENJARVIS_UPDATES_URL   the updater's manifest URL (optional): replaces the door's
+#                            latest.json; a public build points it at the project's GitHub release.
+#                            TAURI_SIGNING_PRIVATE_KEY_PASSWORD is passed through when set.
+# Without a door this is the public build: no door, Gmail client or engine token embedded, the
+# person picks a source at first run, and the files the manifest names are in the GitHub release
+# app-v<version>.
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_APP_VERSION   installer version, above the one installed   (required)
 #                            on the laptops: the installer then replaces it as an update
@@ -26,8 +32,13 @@
 # pinned uv as bin/uv.exe.
 set -euo pipefail
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
-: "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
-: "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
+if [ -n "${OPENJARVIS_GUEST_DOOR:-}" ]; then
+  : "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
+else
+  unset OPENJARVIS_GUEST_DOOR OPENJARVIS_GUEST_MODEL OPENJARVIS_ENGINE_TOKEN
+  export OPENJARVIS_GOOGLE_CLIENT_FILE=/nonexistent/no-google-client.json
+  export OPENJARVIS_ENGINE_TOKEN_FILE=/nonexistent/no-engine-token
+fi
 : "${OPENJARVIS_APP_VERSION:?set OPENJARVIS_APP_VERSION}"
 # The app reports its version with each shared review (frontend/src/lib/reviews.ts).
 export VITE_APP_VERSION="$OPENJARVIS_APP_VERSION"
@@ -71,10 +82,10 @@ if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then
     echo "FAIL: OPENJARVIS_UPDATE_KEY needs the key file and its .pub beside it" >&2
     exit 1
   }
-  updates="$OPENJARVIS_GUEST_DOOR/updates/latest.json?current={{current_version}}"
+  updates="$(python3 "$root/scripts/guest-updates.py" endpoint "${OPENJARVIS_GUEST_DOOR:-}" "${OPENJARVIS_UPDATES_URL:-}")"
   export OPENJARVIS_GUEST_UPDATES=1
   export TAURI_SIGNING_PRIVATE_KEY="$OPENJARVIS_UPDATE_KEY"
-  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
 fi
 config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
   "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv.exe=bin/uv.exe")"
@@ -92,7 +103,7 @@ if [ -n "$updates" ]; then
   # What the app reads at <door>/updates/latest.json; publishing is copying dist/guest-updates
   # into the door's updates folder (docs/desktop-auto-update.md).
   python3 "$root/scripts/guest-updates.py" manifest "$OPENJARVIS_APP_VERSION" \
-    "$OPENJARVIS_GUEST_DOOR" windows-x86_64 "$exe" "$root/dist/guest-updates"
+    "${OPENJARVIS_GUEST_DOOR:-}" windows-x86_64 "$exe" "$root/dist/guest-updates"
   ls -l "$root/dist/guest-updates"
 fi
 ls -l "$exe"
