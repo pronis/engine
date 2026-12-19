@@ -15,7 +15,7 @@
 #   OPENJARVIS_APP_VERSION   installer version, above the one installed   (required)
 #                            on the laptops: the installer then replaces it as an update
 #   OPENJARVIS_UPDATE_KEY    path of the owner's updater private key      (optional)
-#                            (`npx tauri signer generate --ci -w <path>`, no password; the
+#                            (`npx tauri signer generate --ci -w <path>`; a password goes in TAURI_SIGNING_PRIVATE_KEY_PASSWORD; the
 #                            public key beside it as <path>.pub). With it the app checks
 #                            <door>/updates/latest.json and installs a newer version the owner
 #                            publishes there; the build signs the installer and puts it and

@@ -102,6 +102,7 @@ jobs:
             echo "Linux: updater artifacts signed." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Linux: UNSIGNED, no TAURI_SIGNING_PRIVATE_KEY secret or TAURI_SIGNING_PUBLIC_KEY variable: the app's updater is off." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "A tagged release needs the updater key (TAURI_SIGNING_PRIVATE_KEY secret, TAURI_SIGNING_PUBLIC_KEY variable): without it installed apps never update." >&2; exit 1; fi
           fi
       - name: Build
         env:
@@ -163,6 +164,7 @@ jobs:
             echo "Windows: installer signed for the updater." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "Windows: UNSIGNED, no TAURI_SIGNING_PRIVATE_KEY secret or TAURI_SIGNING_PUBLIC_KEY variable: the app's updater is off. (Authenticode signing is not done either way: SmartScreen will warn.)" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "A tagged release needs the updater key (TAURI_SIGNING_PRIVATE_KEY secret, TAURI_SIGNING_PUBLIC_KEY variable): without it installed apps never update." >&2; exit 1; fi
           fi
       - name: Build
         env:
@@ -267,6 +269,7 @@ jobs:
             cp "$appimage" "$deb" "$exe" "$out"
             signed=0
             echo "No updater signatures: latest.json is not published, installed apps will not self-update." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "A tagged release needs every updater signature: a build left no .sig." >&2; exit 1; fi
           fi
           python3 scripts/guest-updates.py android "$VERSION" "" "$apk" "$out"
           cp "$appimage" "$out/Pronis_latest_amd64.AppImage"
