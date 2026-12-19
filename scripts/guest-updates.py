@@ -7,6 +7,11 @@
       at KEY.pub) the updater is on, pointed only at that endpoint and trusting only that key;
       with UPDATES empty it is off and nothing is signed.
 
+  guest-updates.py endpoint DOOR [UPDATES_URL]
+      The updater endpoint to write into the config: UPDATES_URL when given, else the door's
+      latest.json, else empty. With DOOR empty, the manifest and android commands name files
+      under the project's GitHub release app-vVERSION instead of the door's updates folder.
+
   guest-updates.py manifest VERSION DOOR PLATFORM ARTIFACT OUT
       Copies ARTIFACT and its .sig into OUT and adds PLATFORM (windows-x86_64, linux-x86_64)
       to OUT/latest.json, which Tauri's updater reads. A manifest for another version is
@@ -35,6 +40,22 @@ import os
 import shutil
 import sys
 import tempfile
+
+
+# A build with no door (the public app) updates from the project's GitHub releases.
+RELEASES = "https://github.com/pronis/engine/releases"
+
+
+def endpoint(door: str, explicit: str = "") -> str:
+    """The updater's manifest URL: the explicit one, else the door's, else none (updater off)."""
+    if explicit:
+        return explicit
+    return f"{door}/updates/latest.json?current={{{{current_version}}}}" if door else ""
+
+
+def asset_base(door: str, version: str) -> str:
+    """Where the files a manifest names live: the door's updates folder, or a GitHub release."""
+    return f"{door}/updates" if door else f"{RELEASES}/download/app-v{version}"
 
 
 def config(version: str, updates: str, key: str, resources: list[str]) -> str:
@@ -66,7 +87,7 @@ def manifest(version: str, door: str, platform: str, artifact: str, out: str) ->
     if current.get("version") != version:
         current = {"version": version, "platforms": {}}
     current["pub_date"] = datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds")
-    current["platforms"][platform] = {"signature": signature, "url": f"{door}/updates/{name}"}
+    current["platforms"][platform] = {"signature": signature, "url": f"{asset_base(door, version)}/{name}"}
     # Written whole then renamed: the door may serve this folder while it is written.
     with tempfile.NamedTemporaryFile("w", dir=out, delete=False, suffix=".tmp") as tmp:
         json.dump(current, tmp, indent=2)
@@ -83,7 +104,7 @@ def android(version: str, door: str, apk: str, out: str, channel: str = "") -> d
     shutil.copyfile(apk, os.path.join(out, name))
     with open(os.path.join(out, name), "rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
-    entry = {"version": version, "url": f"{door}/updates/{name}",
+    entry = {"version": version, "url": f"{asset_base(door, version)}/{name}",
              "size": os.path.getsize(os.path.join(out, name)), "sha256": digest}
     with tempfile.NamedTemporaryFile("w", dir=out, delete=False, suffix=".tmp") as tmp:
         json.dump(entry, tmp, indent=2)
@@ -189,6 +210,14 @@ def _selfcheck() -> None:
             assert json.load(f) == entry, "the owner build must leave the friends' manifest alone"
         with open(os.path.join(out, "android-owner.json")) as f:
             assert json.load(f) == owner
+        pub = android("2.0.0", "", apk, out)
+        assert pub["url"] == "https://github.com/pronis/engine/releases/download/app-v2.0.0/Pronis_2.0.0.apk", pub
+        gh = manifest("2.0.0", "", "linux-x86_64", exe, out)
+        assert gh["platforms"]["linux-x86_64"]["url"] == (
+            "https://github.com/pronis/engine/releases/download/app-v2.0.0/App_1.0.6_x64-setup.exe"), gh
+        assert endpoint("https://door:1") == "https://door:1/updates/latest.json?current={{current_version}}"
+        assert endpoint("https://door:1", "https://x/latest.json") == "https://x/latest.json"
+        assert endpoint("") == "" and endpoint("", "https://x/l.json") == "https://x/l.json"
         _selfcheck_verify(d)
     print("guest-updates selfcheck ok")
 
@@ -197,6 +226,8 @@ if __name__ == "__main__":
     cmd, *args = sys.argv[1:] or ["selfcheck"]
     if cmd == "config":
         print(config(args[0], args[1], args[2], args[3:]))
+    elif cmd == "endpoint":
+        print(endpoint(*args))
     elif cmd == "manifest":
         manifest(*args)
     elif cmd == "android":

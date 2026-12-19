@@ -1291,7 +1291,11 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         return;
     };
     let mut pending_rollback = PendingInferenceRollback::new(&cfg);
-    let plan = boot_plan(&cfg, total_ram_gb(), build_guest_profile().is_some());
+    let plan = boot_plan(
+        &cfg,
+        total_ram_gb(),
+        resolve_guest_profile(build_guest_profile(), Some(&cfg)).is_some(),
+    );
     {
         let mut s = status.lock().await;
         *s = SetupStatus::starting(&cfg);
@@ -3101,6 +3105,7 @@ async fn set_inference_source(
     engine: Option<String>,
     api_key: Option<String>,
     pending: Option<bool>,
+    door: Option<bool>,
 ) -> Result<(), String> {
     let kind = match kind.as_str() {
         "ollama" => SourceKind::Ollama,
@@ -3113,6 +3118,7 @@ async fn set_inference_source(
         model: model.filter(|m| !m.is_empty()),
         host: host.map(|h| normalize_host(&h)).filter(|h| !h.is_empty()),
         engine: engine.filter(|e| !e.is_empty()),
+        door: door.unwrap_or(false) && kind == SourceKind::Custom,
     };
     let api_key = api_key
         .map(|key| key.trim().to_string())
@@ -3126,12 +3132,77 @@ async fn set_inference_source(
         }
     }
 
+    let previous = read_inference_config();
+    if cfg.door {
+        // A friend's Pronis: the same tool restrictions a guest build starts with.
+        let profile = saved_door_profile(&cfg).ok_or("The door address or model is missing.")?;
+        write_guest_tools_at(&profile, &config_toml_path())?;
+    }
     let store = SystemInferenceCredentialStore;
     if cfg.confirmed {
-        persist_confirmed_inference_config(&cfg, api_key.as_deref(), &store)
+        persist_confirmed_inference_config(&cfg, api_key.as_deref(), &store)?;
     } else {
-        stage_pending_inference_config(&cfg, api_key.as_deref(), &store)
+        stage_pending_inference_config(&cfg, api_key.as_deref(), &store)?;
     }
+    // Leaving a friend's door (for another door, a local model or a key): what names that door goes,
+    // so searches, speech and pages stop reaching it. Done only once the new choice is saved, and
+    // never for the door a build was made for, whose seed is not written again.
+    let baked = build_guest_profile().map(|p| p.door);
+    if let Some(old) = previous.host.as_deref().filter(|_| previous.kind == SourceKind::Custom && previous.host != cfg.host) {
+        if baked.as_deref() != Some(normalize_host(old).as_str()) {
+            let path = config_toml_path();
+            if let Ok(existing) = std::fs::read_to_string(&path) {
+                let updated = leave_door_config(&existing, old)?;
+                if updated != existing {
+                    std::fs::write(&path, updated).map_err(|e| format!("Failed to write config.toml: {}", e))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The first model a door lists on `/v1/models`, or a plain-English reason it could not be read.
+/// Pure, so tests pass the status and body explicitly.
+fn door_model_from(status: u16, body: &str) -> Result<String, String> {
+    match status {
+        200 => {}
+        401 => return Err("Tailscale is not signed in on this computer. Sign in with the account your friend added, then try again.".into()),
+        403 => return Err("This computer is not on your friend's list yet. Ask them to add your Tailscale account on their Sharing panel.".into()),
+        503 => return Err("Your friend has turned sharing off for now. Ask them to turn it on.".into()),
+        404 => return Err("That address does not look like a Pronis. Check it on your friend's Sharing panel.".into()),
+        other => return Err(format!("Your friend's Pronis answered with an error ({other}). Try again in a moment.")),
+    }
+    let value: serde_json::Value = serde_json::from_str(body)
+        .map_err(|_| "That address answered, but not like a Pronis. Check it on your friend's Sharing panel.".to_string())?;
+    value["data"]
+        .as_array()
+        .and_then(|models| models.iter().find_map(|m| m["id"].as_str()))
+        .filter(|id| !id.trim().is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "Your friend's Pronis is reachable but offers no model right now. Ask them to check it.".to_string())
+}
+
+/// Read the model a friend's Pronis offers (the first on its `/v1/models`). Done here, not in
+/// the webview: the door sets no cross-origin headers on that route.
+#[tauri::command]
+async fn door_model(door: String) -> Result<String, String> {
+    let host = normalize_host(&door);
+    if !host.starts_with("https://") {
+        return Err("The address must start with https://".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get(format!("{host}/v1/models"))
+        .send()
+        .await
+        .map_err(|_| "Could not reach that address. Check it, and that Tailscale is on, then try again.".to_string())?;
+    let status = resp.status().as_u16();
+    let body = resp.text().await.unwrap_or_default();
+    door_model_from(status, &body)
 }
 
 /// Pull a model via Ollama (called from frontend download button).
@@ -3196,6 +3267,10 @@ struct InferenceConfig {
     /// OpenAI-compatible engine key (e.g. "lmstudio"), custom only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     engine: Option<String>,
+    /// The source is a friend's Pronis door chosen at first run (a build with no door
+    /// compiled in): the app then behaves as a guest build does. Custom only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    door: bool,
 }
 
 fn legacy_config_is_confirmed() -> bool {
@@ -3654,6 +3729,28 @@ fn build_guest_profile() -> Option<GuestProfile> {
     )
 }
 
+/// A friend's Pronis chosen at first run (a build with no door compiled in) counts as a
+/// door when the saved source says so: a Custom source marked `door`, with host and model.
+fn saved_door_profile(cfg: &InferenceConfig) -> Option<GuestProfile> {
+    if !cfg.door || cfg.kind != SourceKind::Custom {
+        return None;
+    }
+    guest_profile(cfg.host.as_deref(), cfg.model.as_deref())
+}
+
+/// The door this run talks to: the build's own door wins, else the saved choice.
+fn resolve_guest_profile(
+    baked: Option<GuestProfile>,
+    saved: Option<&InferenceConfig>,
+) -> Option<GuestProfile> {
+    baked.or_else(|| saved.and_then(saved_door_profile))
+}
+
+/// `resolve_guest_profile` over the saved source on disk.
+fn guest_profile_now() -> Option<GuestProfile> {
+    resolve_guest_profile(build_guest_profile(), read_configured_inference_config().as_ref())
+}
+
 /// The inference source a guest build starts on: the generic OpenAI-compatible
 /// engine (`CUSTOM_FALLBACK_ENGINE`) at the door. Confirmed up front because
 /// the build itself is the owner's consent; there is no model to download.
@@ -3664,6 +3761,7 @@ fn guest_inference_config(profile: &GuestProfile) -> InferenceConfig {
         model: Some(profile.model.clone()),
         host: Some(profile.door.clone()),
         engine: Some(CUSTOM_FALLBACK_ENGINE.to_string()),
+        door: false,
     }
 }
 
@@ -3982,6 +4080,66 @@ fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String>
     std::fs::write(config_toml, updated).map_err(|e| format!("Failed to write config.toml: {}", e))
 }
 
+/// The guest tool tables, written to `config.toml` (the guest build's first start and a
+/// friend's Pronis chosen at first run both go through here).
+/// The settings a friend's door wrote that name the door itself (`guest_tools_config`), taken out
+/// once the person leaves that door. Only a value still pointing at `old_door` goes, so a key the
+/// person changed by hand stays. Pure: string in, string out.
+fn leave_door_config(existing: &str, old_door: &str) -> Result<String, String> {
+    let old = normalize_host(old_door);
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    let v1 = format!("{}/v1", old);
+    if let Some(ws) = doc.get_mut("tools").and_then(|t| t.get_mut("web_search")).and_then(|t| t.as_table_mut()) {
+        if ws.get("searxng_url").and_then(|v| v.as_str()) == Some(v1.as_str()) {
+            ws.remove("searxng_url");
+            if ws.get("engine").and_then(|v| v.as_str()) == Some("searxng") {
+                ws.remove("engine");
+            }
+            // Deep Research's `research` tool runs at the door; without it the local agent does the work.
+            if let Some(dr) = doc.get_mut("deep_research").and_then(|t| t.as_table_mut()) {
+                if dr.get("tool").and_then(|v| v.as_str()) == Some("research") {
+                    dr.remove("tool");
+                }
+            }
+        }
+    }
+    if let Some(sp) = doc.get_mut("speech").and_then(|t| t.as_table_mut()) {
+        if sp.get("api_base").and_then(|v| v.as_str()) == Some(v1.as_str()) {
+            for key in ["api_base", "backend", "tts_backend", "voice_id"] {
+                sp.remove(key);
+            }
+        }
+    }
+    if let Some(mcp) = doc.get_mut("tools").and_then(|t| t.get_mut("mcp")).and_then(|t| t.as_table_mut()) {
+        let pages = format!("{}/mcp", old);
+        if let Some(text) = mcp.get("servers").and_then(|v| v.as_str()) {
+            if let Ok(serde_json::Value::Array(list)) = serde_json::from_str::<serde_json::Value>(text) {
+                let kept: Vec<serde_json::Value> = list
+                    .into_iter()
+                    .filter(|server| server.get("url").and_then(|u| u.as_str()) != Some(pages.as_str()))
+                    .collect();
+                if kept.is_empty() {
+                    mcp.remove("servers");
+                } else {
+                    mcp.insert("servers", toml_edit::value(serde_json::Value::Array(kept).to_string()));
+                }
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
+fn write_guest_tools_at(profile: &GuestProfile, config_toml: &std::path::Path) -> Result<(), String> {
+    let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
+    let updated = guest_tools_config(&existing, profile)?;
+    if let Some(parent) = config_toml.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(config_toml, updated).map_err(|e| format!("Failed to write config.toml: {}", e))
+}
+
 /// First start of a guest build: write the tool tables, then the inference
 /// choice (written last, since its presence is what marks the start as done).
 fn seed_guest_profile_at(
@@ -3989,13 +4147,7 @@ fn seed_guest_profile_at(
     config_toml: &std::path::Path,
     inference_json: &std::path::Path,
 ) -> Result<InferenceConfig, String> {
-    let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
-    let updated = guest_tools_config(&existing, profile)?;
-    if let Some(parent) = config_toml.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    std::fs::write(config_toml, updated)
-        .map_err(|e| format!("Failed to write config.toml: {}", e))?;
+    write_guest_tools_at(profile, config_toml)?;
     let cfg = guest_inference_config(profile);
     write_inference_config_at(&cfg, inference_json)?;
     Ok(cfg)
@@ -4004,13 +4156,13 @@ fn seed_guest_profile_at(
 /// Whether this build is a guest build, for the frontend.
 #[tauri::command]
 fn get_guest_mode() -> bool {
-    build_guest_profile().is_some()
+    guest_profile_now().is_some()
 }
 
 /// The guest build's door, for the frontend's anonymous reviews; `None` outside a guest build.
 #[tauri::command]
 fn guest_door() -> Option<String> {
-    build_guest_profile().map(|p| p.door)
+    guest_profile_now().map(|p| p.door)
 }
 
 /// Path to the engine config: the file `jarvis serve` reads, so the same
@@ -4539,7 +4691,7 @@ pub fn run() {
             .map_err(|e| eprintln!("Warning: could not set up the guest profile: {e}"))
             .ok()
     });
-    if let Some(profile) = build_guest_profile() {
+    if let Some(profile) = resolve_guest_profile(build_guest_profile(), configured_at_launch.as_ref()) {
         let _ = ensure_guest_security_at(&config_toml_path())
             .map_err(|e| eprintln!("Warning: could not enable the staff safety checks: {e}"));
         if let Some(cfg) = &configured_at_launch {
@@ -4651,6 +4803,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_setup_status,
+            door_model,
             get_api_base,
             start_backend,
             stop_backend,
@@ -5296,6 +5449,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
         let status = SetupStatus::starting(&cfg);
         assert!(!status.requires_source);
@@ -5375,6 +5529,7 @@ mod tests {
             model: Some("qwen2.5-7b".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
         let plan = boot_plan(&cfg, 16.0, false);
         assert!(!plan.launch_ollama);
@@ -5405,6 +5560,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://h:1".into()),
             engine: None,
+            door: false,
         };
         let plan = boot_plan(&cfg, 16.0, false);
         assert_eq!(plan.engine_host.as_ref().unwrap().0, "lmstudio");
@@ -5462,6 +5618,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://h:1".into()),
             engine: None,
+            door: false,
         };
         assert!(!boot_plan(&cfg, 16.0, true)
             .serve_args
@@ -5482,6 +5639,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://h:1".into()),
             engine: None,
+            door: false,
         };
         let guest = boot_plan(&cfg, 16.0, true);
         assert!(guest.door_optional);
@@ -5502,6 +5660,7 @@ mod tests {
             model: Some("m".into()),
             host: None,
             engine: Some("lmstudio".into()),
+            door: false,
         };
         let plan = boot_plan(&cfg, 16.0, false);
         assert!(plan.engine_host.is_none());
@@ -5522,6 +5681,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
 
         {
@@ -5546,6 +5706,7 @@ mod tests {
             model: Some("qwen3.5:4b".into()),
             host: None,
             engine: None,
+            door: false,
         };
         {
             let mut rollback = PendingInferenceRollback::at_path(&staged, committed_path.clone());
@@ -5572,6 +5733,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
 
         stage_pending_inference_config_at(&cfg, Some("new-key"), &store, &path).unwrap();
@@ -5603,6 +5765,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
         stage_pending_inference_config_at(&cfg, Some("new-key"), store.as_ref(), &path).unwrap();
 
@@ -5633,6 +5796,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
         stage_pending_inference_config_at(&cfg, Some("new-key"), store.as_ref(), &path).unwrap();
 
@@ -5665,6 +5829,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
 
         let result = {
@@ -5696,6 +5861,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
 
         let result = stage_pending_inference_config_at(&cfg, Some("new-key"), &store, &path);
@@ -5722,6 +5888,7 @@ mod tests {
             model: Some("m".into()),
             host: Some("http://localhost:1234".into()),
             engine: Some("lmstudio".into()),
+            door: false,
         };
 
         let result = persist_confirmed_inference_config_at(&cfg, Some("new-key"), &store, &path);
@@ -6009,6 +6176,90 @@ mod tests {
         assert!(super::keeps_updater(Some("https://forge/engine.git"), Some("1")));
     }
 
+    fn saved_door(host: &str, model: &str) -> InferenceConfig {
+        InferenceConfig {
+            kind: SourceKind::Custom,
+            confirmed: true,
+            model: Some(model.into()),
+            host: Some(host.into()),
+            engine: Some(super::CUSTOM_FALLBACK_ENGINE.into()),
+            door: true,
+        }
+    }
+
+    #[test]
+    fn a_saved_door_is_a_guest_profile_when_no_door_is_compiled_in() {
+        let saved = saved_door("https://friend-box.example:18710/", "friend-model");
+        let p = super::resolve_guest_profile(None, Some(&saved)).unwrap();
+        assert_eq!(p.door, "https://friend-box.example:18710");
+        assert_eq!(p.model, "friend-model");
+    }
+
+    #[test]
+    fn a_pending_saved_door_counts_too() {
+        let mut saved = saved_door("https://friend-box.example:18710", "friend-model");
+        saved.confirmed = false;
+        assert!(super::resolve_guest_profile(None, Some(&saved)).is_some());
+    }
+
+    #[test]
+    fn the_compiled_in_door_wins_over_a_saved_one() {
+        let saved = saved_door("https://other.example:1", "other-model");
+        let baked = super::guest_profile(Some(DOOR), Some("baked-model"));
+        let p = super::resolve_guest_profile(baked.clone(), Some(&saved)).unwrap();
+        assert_eq!(Some(p), baked);
+    }
+
+    #[test]
+    fn a_baked_build_stays_a_guest_with_nothing_saved() {
+        let baked = super::guest_profile(Some(DOOR), Some("baked-model"));
+        assert!(super::resolve_guest_profile(baked, None).is_some());
+    }
+
+    #[test]
+    fn a_saved_source_that_is_not_a_door_is_not_a_guest() {
+        let mut own = saved_door("https://friend-box.example:18710", "m");
+        own.door = false;
+        assert!(super::resolve_guest_profile(None, Some(&own)).is_none());
+        assert!(super::resolve_guest_profile(None, None).is_none());
+        let mut ollama = saved_door("https://friend-box.example:18710", "m");
+        ollama.kind = SourceKind::Ollama;
+        assert!(super::resolve_guest_profile(None, Some(&ollama)).is_none());
+        let mut no_model = saved_door("https://friend-box.example:18710", "m");
+        no_model.model = None;
+        assert!(super::resolve_guest_profile(None, Some(&no_model)).is_none());
+    }
+
+    #[test]
+    fn the_door_flag_round_trips_and_an_older_file_reads_as_not_a_door() {
+        let saved = saved_door("https://friend-box.example:18710", "m");
+        let text = serde_json::to_string(&saved).unwrap();
+        assert!(text.contains("\"door\":true"));
+        let back: InferenceConfig = serde_json::from_str(&text).unwrap();
+        assert!(back.door);
+        let old: InferenceConfig =
+            serde_json::from_str(r#"{"kind":"custom","confirmed":true,"model":"m","host":"http://h"}"#).unwrap();
+        assert!(!old.door);
+        assert!(!serde_json::to_string(&old).unwrap().contains("door"));
+    }
+
+    #[test]
+    fn door_model_reads_the_first_listed_model() {
+        let body = r#"{"object":"list","data":[{"id":"first-model"},{"id":"second"}]}"#;
+        assert_eq!(super::door_model_from(200, body).unwrap(), "first-model");
+    }
+
+    #[test]
+    fn door_model_says_why_in_plain_words() {
+        for (status, word) in [(401, "Tailscale"), (403, "list"), (503, "off"), (404, "Pronis"), (500, "error")] {
+            let err = super::door_model_from(status, "").unwrap_err();
+            assert!(err.contains(word), "{status}: {err}");
+        }
+        assert!(super::door_model_from(200, "<html>").unwrap_err().contains("not like a Pronis"));
+        assert!(super::door_model_from(200, r#"{"data":[]}"#).unwrap_err().contains("no model"));
+        assert!(super::door_model_from(200, r#"{"data":[{"id":" "}]}"#).is_err());
+    }
+
     #[test]
     fn this_test_build_is_not_a_guest_build() {
         // Default = upstream: no setting at compile time, no guest mode.
@@ -6040,6 +6291,35 @@ mod tests {
         assert_eq!(crate::engine_config_dir(None, Some("/xdg"), "/h"), p("/xdg/openjarvis"));
         assert_eq!(crate::engine_config_dir(Some(""), Some(""), "/h"), p("/h/.openjarvis"));
         assert_eq!(crate::engine_config_dir(None, None, "/h"), p("/h/.openjarvis"));
+    }
+
+    #[test]
+    fn leaving_a_door_takes_out_what_names_it_and_keeps_the_rest() {
+        let other = "https://other.example:1";
+        let mine = serde_json::json!({"name": "mine", "url": "http://127.0.0.1:9/mcp"});
+        let start = guest_tools_config("", &profile()).unwrap();
+        // The person added a server of their own beside the door's pages.
+        let mut doc: toml_edit::DocumentMut = start.parse().unwrap();
+        let servers: serde_json::Value = serde_json::from_str(doc["tools"]["mcp"]["servers"].as_str().unwrap()).unwrap();
+        let mut list = servers.as_array().unwrap().clone();
+        assert!(!list.is_empty());
+        list.push(mine.clone());
+        doc["tools"]["mcp"]["servers"] = toml_edit::value(serde_json::Value::Array(list).to_string());
+        let out = super::leave_door_config(&doc.to_string(), DOOR).unwrap();
+        assert!(!out.contains(DOOR.trim_end_matches('/')), "the door is still named:\n{out}");
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert!(doc["tools"]["web_search"].get("searxng_url").is_none());
+        assert!(doc["tools"]["web_search"].get("engine").is_none());
+        assert!(doc["speech"].get("api_base").is_none());
+        assert!(doc["speech"].get("backend").is_none());
+        assert!(doc["deep_research"].get("tool").is_none());
+        let kept: serde_json::Value = serde_json::from_str(doc["tools"]["mcp"]["servers"].as_str().unwrap()).unwrap();
+        assert_eq!(kept, serde_json::json!([mine]));
+        // Unrelated keys the door wrote stay (the tool list, the speech model).
+        assert!(doc["tools"].get("enabled").is_some());
+        assert_eq!(doc["speech"]["model"].as_str(), Some("small"));
+        // Another door's values, or a key the person changed, are left alone.
+        assert_eq!(super::leave_door_config(&start, other).unwrap(), start);
     }
 
     #[test]

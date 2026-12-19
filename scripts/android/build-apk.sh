@@ -4,16 +4,19 @@
 # remote `jarvis serve`. No local engine. Crate: frontend/src-tauri-android.
 #
 # Build-time settings come from the environment (nothing is tracked):
-#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port   (required)
+#   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port   (unset = public build: the app asks for
+#                            the door at first run and, with VITE_UPDATES=github, updates from GitHub)
 #   OPENJARVIS_APP_VERSION   app version, x.y.z                    (optional, default: the crate's)
 #                            Tauri derives versionCode = x*1000000 + y*1000 + z from it, so it must rise
 #                            for Android to accept the APK over the installed app; the app compares it
 #                            with the door's android.json (publish: guest-updates.py android).
 #   OPENJARVIS_FULL_APP=1    the owner's full app instead of the simplified staff one (optional)
 #   ANDROID_HOME / NDK_HOME  SDK and NDK                           (default: ~/Android/Sdk, newest ndk)
-# Debug build: Gradle signs it with the Android debug keystore; the owner has not named a release key yet.
+#   ANDROID_KEYSTORE_FILE    release keystore path (optional): with it (and ANDROID_KEYSTORE_PASSWORD,
+#                            ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, read by gen/android/app/build.gradle.kts)
+#                            a release APK signed with that key is built; without it a debug APK signed
+#                            with the Android debug keystore, which cannot update an app signed with another key.
 set -euo pipefail
-: "${OPENJARVIS_GUEST_DOOR:?set OPENJARVIS_GUEST_DOOR}"
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
@@ -34,12 +37,22 @@ version="${OPENJARVIS_APP_VERSION:-$(python3 -c 'import json;print(json.load(ope
 export VITE_APP_VERSION="$version"
 export VITE_REMOTE_AGENT=1
 export VITE_GUEST_MODE="${OPENJARVIS_FULL_APP:+0}"
-export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
+if [ -n "${OPENJARVIS_GUEST_DOOR:-}" ]; then
+  export VITE_API_URL="${OPENJARVIS_GUEST_DOOR%/}/agent"
+else
+  unset VITE_API_URL
+fi
 export TAURI_APP_PATH=src-tauri-android
 cd "$root/frontend"
 [ -d node_modules ] || npm ci
 # Packaging over a previous APK left it 251 MB for 137 MB of entries (1.0.13, 1.0.17); a fresh one is 129 MB.
 rm -f "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk
-args=(--apk --target aarch64 --debug --config "{\"version\":\"$version\"}")
+args=(--apk --target aarch64 --config "{\"version\":\"$version\"}")
+if [ -n "${ANDROID_KEYSTORE_FILE:-}" ]; then
+  : "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_KEY_PASSWORD:?}"
+  [ -f "$ANDROID_KEYSTORE_FILE" ] || { echo "FAIL: ANDROID_KEYSTORE_FILE is not a file" >&2; exit 1; }
+else
+  args+=(--debug)
+fi
 npx tauri android build "${args[@]}"
 ls -l "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk

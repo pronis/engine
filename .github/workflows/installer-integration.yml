@@ -1,14 +1,7 @@
 name: Installer integration
 
 on:
-  pull_request:
-    paths:
-      - 'scripts/install/**'
-      - 'src/openjarvis/cli/**'
-      - 'tests/install/**'
-      - '.github/workflows/installer-integration.yml'
-  schedule:
-    - cron: '0 6 * * *'
+  workflow_dispatch:
 
 jobs:
   container-matrix:

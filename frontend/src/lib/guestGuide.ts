@@ -2,7 +2,7 @@
  * Text of the guest guide (the Getting started page in guest mode), in both
  * languages. Kept apart from the page so the words can be read and changed
  * without touching the layout. No name, address or account belongs here: the
- * door's address is set when the app is built.
+ * door's address is either set when the app is built or typed by the person.
  */
 export type Lang = 'en' | 'fr';
 export type TabId = 'guide' | 'technical';
@@ -120,6 +120,17 @@ const EN: GuideText = {
         note: 'If a task needs such a document, remove the names first, or do it without AI.',
       },
       {
+        id: 'source',
+        title: 'Choosing where the AI comes from',
+        paragraphs: [
+          'The first time you open the app on a computer, it asks where the AI should come from. There are three choices, and nothing is installed or downloaded until you confirm one.',
+          'A friend’s Pronis: the AI runs on a friend’s computer, and your app talks to it. You need their address, which is shown on their Sharing panel and starts with “https”, and Tailscale signed in with the account they added. Nothing is downloaded on your computer.',
+          'Local Ollama: the AI runs on your own computer. You must install Ollama first, from the ollama.com website; the app does not install it for you. It then downloads one model chosen for your computer, which can take several gigabytes.',
+          'Your own server: if you already run an OpenAI-compatible server (LM Studio, vLLM, llama.cpp and similar), enter its address and model name.',
+          'On an Android phone there is no choice to make: the phone has no AI of its own, so the app asks for your friend’s address the first time you open it. To change it later, open Settings and edit the friend’s Pronis address.',
+        ],
+      },
+      {
         id: 'connect',
         title: 'Connect your notes and files',
         paragraphs: [
@@ -169,7 +180,7 @@ const EN: GuideText = {
       {
         id: 'update',
         title: 'Updating the app',
-        paragraphs: ['When a new version is ready, a banner says so, and Settings → Updates offers it. On a laptop the app installs it itself. On an Android phone one tap downloads it and checks that it is exactly the file the host published, then Android asks you to confirm the install. The first time, Android asks whether this app may install updates: allow it, come back, and tap Update again. A download that does not match is refused and nothing is installed.'],
+        paragraphs: ['When a new version is ready, a banner says so, and Settings → Updates offers it. On a laptop the app installs it itself. On an Android phone one tap downloads it and checks that it is exactly the file that was published (by the host, or on the project’s GitHub releases for the public app), then Android asks you to confirm the install. The first time, Android asks whether this app may install updates: allow it, come back, and tap Update again. A download that does not match is refused and nothing is installed.'],
       },
       {
         id: 'help',
@@ -182,7 +193,7 @@ const EN: GuideText = {
         id: 'door',
         title: 'How the app reaches the AI: the door',
         paragraphs: [
-          'The model does not run on your laptop. The host runs a small gateway on their computer, called the door, and publishes it on a private Tailscale network. Your app sends its chat requests to the door over an encrypted tunnel, and the door passes them to the host’s model server. The door’s address was set when your app was built; you never type it.',
+          'The model does not run on your laptop. The host runs a small gateway on their computer, called the door, and publishes it on a private Tailscale network. Your app sends its chat requests to the door over an encrypted tunnel, and the door passes them to the host’s model server. In an app made for one host, the door’s address was set when it was built and you never type it; in the public app you type it once, on first start (or, on a phone, when you open the app).',
           'The door knows who you are from your Tailscale account, and only accepts accounts on the host’s list. Each person has a daily token limit and a daily number of web searches. The host’s own requests go first: while the host is using the model, the door makes you wait or, if the host chose that setting, stops your answer and asks you to retry.',
           'To use it you need Tailscale signed in with the account that accepted the host’s sharing link. The host’s computer should appear in the list of devices (on Linux, run “tailscale status”).',
         ],
@@ -338,6 +349,17 @@ const FR: GuideText = {
         note: 'Si une tâche demande un tel document, retirez d’abord les noms, ou faites-la sans IA.',
       },
       {
+        id: 'source',
+        title: 'Choisir d’où vient l’IA',
+        paragraphs: [
+          'La première fois que vous ouvrez l’application sur un ordinateur, elle demande d’où l’IA doit venir. Il y a trois choix, et rien n’est installé ni téléchargé avant que vous en confirmiez un.',
+          'Le Pronis d’un ami : l’IA tourne sur l’ordinateur d’un ami et votre application lui parle. Il vous faut son adresse, affichée sur son panneau de partage (Sharing) et qui commence par « https », et Tailscale connecté avec le compte qu’il a ajouté. Rien n’est téléchargé sur votre ordinateur.',
+          'Ollama en local : l’IA tourne sur votre propre ordinateur. Vous devez d’abord installer Ollama, depuis le site ollama.com ; l’application ne l’installe pas pour vous. Elle télécharge ensuite un modèle choisi pour votre ordinateur, ce qui peut représenter plusieurs gigaoctets.',
+          'Votre propre serveur : si vous faites déjà tourner un serveur compatible OpenAI (LM Studio, vLLM, llama.cpp et autres), indiquez son adresse et le nom du modèle.',
+          'Sur un téléphone Android, il n’y a rien à choisir : le téléphone n’a pas d’IA propre, donc l’application demande l’adresse de votre ami à la première ouverture. Pour la changer plus tard, ouvrez les réglages et modifiez l’adresse du Pronis de votre ami.',
+        ],
+      },
+      {
         id: 'connect',
         title: 'Brancher vos notes et vos fichiers',
         paragraphs: [
@@ -387,7 +409,7 @@ const FR: GuideText = {
       {
         id: 'update',
         title: 'Mettre l’application à jour',
-        paragraphs: ['Quand une nouvelle version est prête, un bandeau l’annonce et les réglages la proposent. Sur un ordinateur portable, l’application l’installe elle-même. Sur un téléphone Android, un toucher la télécharge et vérifie que c’est exactement le fichier publié par l’hôte, puis Android vous demande de confirmer l’installation. La première fois, Android demande si cette application peut installer des mises à jour : autorisez-la, revenez et touchez à nouveau le bouton de mise à jour. Un téléchargement qui ne correspond pas est refusé et rien n’est installé.'],
+        paragraphs: ['Quand une nouvelle version est prête, un bandeau l’annonce et les réglages la proposent. Sur un ordinateur portable, l’application l’installe elle-même. Sur un téléphone Android, un toucher la télécharge et vérifie que c’est exactement le fichier publié (par l’hôte, ou sur les versions GitHub du projet pour l’application publique), puis Android vous demande de confirmer l’installation. La première fois, Android demande si cette application peut installer des mises à jour : autorisez-la, revenez et touchez à nouveau le bouton de mise à jour. Un téléchargement qui ne correspond pas est refusé et rien n’est installé.'],
       },
       {
         id: 'help',
@@ -400,7 +422,7 @@ const FR: GuideText = {
         id: 'door',
         title: 'Comment l’application joint l’IA : la porte',
         paragraphs: [
-          'Le modèle ne tourne pas sur votre portable. L’hôte fait tourner une petite passerelle sur son ordinateur, la porte, publiée sur un réseau privé Tailscale. Votre application envoie ses demandes de discussion à la porte par un tunnel chiffré, et la porte les transmet au serveur de modèle de l’hôte. L’adresse de la porte a été fixée à la construction de votre application ; vous ne la tapez jamais.',
+          'Le modèle ne tourne pas sur votre portable. L’hôte fait tourner une petite passerelle sur son ordinateur, la porte, publiée sur un réseau privé Tailscale. Votre application envoie ses demandes de discussion à la porte par un tunnel chiffré, et la porte les transmet au serveur de modèle de l’hôte. Dans une application faite pour un hôte, l’adresse de la porte a été fixée à la construction et vous ne la tapez jamais ; dans l’application publique, vous la tapez une fois, au premier démarrage (ou, sur téléphone, à l’ouverture).',
           'La porte vous reconnaît par votre compte Tailscale et n’accepte que les comptes de la liste de l’hôte. Chaque personne a une limite quotidienne de jetons et un nombre quotidien de recherches web. Les demandes de l’hôte passent d’abord : tant que l’hôte utilise le modèle, la porte vous fait attendre ou, si l’hôte a choisi ce réglage, interrompt votre réponse et vous demande de réessayer.',
           'Pour l’utiliser, il faut Tailscale connecté avec le compte qui a accepté le lien de partage de l’hôte. L’ordinateur de l’hôte doit figurer dans la liste des appareils (sous Linux, lancez « tailscale status »).',
         ],

@@ -1,0 +1,301 @@
+# Builds the Pronis apps (Linux AppImage + .deb, Windows setup.exe, Android APK) and
+# leaves them in a DRAFT GitHub release. Runs only on an `app-v*` tag or by hand.
+#
+# Cut a release:
+#   1. One-time, repo Settings > Secrets and variables > Actions (all optional; a run
+#      without them still builds, unsigned, and says so in each job's summary):
+#        secrets TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD  desktop updater key
+#        variable TAURI_SIGNING_PUBLIC_KEY                                      its public key (not secret)
+#        secrets ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+#                ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD                        Android release keystore
+#      Without the updater key the desktop app builds with its updater off (no latest.json);
+#      without the keystore the APK is debug-signed and cannot update a release-signed install.
+#   2. `git tag app-v1.2.3 && git push origin app-v1.2.3` (or Actions > Release > Run workflow
+#      with version 1.2.3). The tag's commit is built and its engine is bundled into the apps.
+#   3. When all jobs are green, open Releases, check the draft's files, then Publish. Only a
+#      published, non-prerelease release answers /releases/latest/download/latest.json, which
+#      is what installed apps poll for updates.
+name: Release
+
+on:
+  push:
+    tags: ['app-v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version x.y.z (the release tag is app-vX.Y.Z)'
+        required: true
+        type: string
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # A public build: no OPENJARVIS_GUEST_DOOR anywhere.
+  VITE_UPDATES: github
+  OPENJARVIS_UPDATES_URL: https://github.com/pronis/engine/releases/latest/download/latest.json
+  OPENJARVIS_ENGINE_REPO: https://github.com/pronis/engine.git
+  OPENJARVIS_ENGINE_BRANCH: ${{ github.ref_name }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - id: v
+        env:
+          INPUT: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF_TYPE" = tag ]; then v="${REF_NAME#app-v}"; else v="$INPUT"; fi
+          [[ "$v" =~ ^[0-9]+\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || { echo "version '$v' is not x.y.z (minor and patch under 1000, for Android's versionCode)" >&2; exit 1; }
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: version
+    # The oldest runner image: the AppImage needs a glibc as new as the box that built it.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      OPENJARVIS_APP_VERSION: ${{ needs.version.outputs.version }}
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libdbus-1-dev patchelf pkg-config libfuse2 file curl unzip
+      # The manifest script needs Python 3.11 or later; this image ships 3.10.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm install --global npm@11.19.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            frontend/src-tauri -> target
+            rust -> target
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: Updater key
+        id: key
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUB: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          if [ -n "$KEY" ] && [ -n "$PUB" ]; then
+            umask 077
+            printf '%s' "$KEY" > "$RUNNER_TEMP/updater.key"
+            printf '%s\n' "$PUB" > "$RUNNER_TEMP/updater.key.pub"
+            echo "OPENJARVIS_UPDATE_KEY=$RUNNER_TEMP/updater.key" >> "$GITHUB_ENV"
+            echo "Linux: updater artifacts signed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Linux: UNSIGNED, no TAURI_SIGNING_PRIVATE_KEY secret or TAURI_SIGNING_PUBLIC_KEY variable: the app's updater is off." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "A tagged release needs the updater key (TAURI_SIGNING_PRIVATE_KEY secret, TAURI_SIGNING_PUBLIC_KEY variable): without it installed apps never update." >&2; exit 1; fi
+          fi
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/linux/build-installer.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux
+          if-no-files-found: error
+          path: |
+            frontend/src-tauri/target/release/bundle/appimage/*.AppImage
+            frontend/src-tauri/target/release/bundle/appimage/*.AppImage.sig
+            frontend/src-tauri/target/release/bundle/deb/*.deb
+            frontend/src-tauri/target/release/bundle/deb/*.deb.sig
+
+  windows:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      OPENJARVIS_APP_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis llvm clang lld curl unzip
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm install --global npm@11.19.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            frontend/src-tauri -> target
+            rust -> target
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+      - name: cargo-xwin and maturin
+        run: |
+          cargo install cargo-xwin --locked
+          uv tool install maturin
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Updater key
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          PUB: ${{ vars.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          if [ -n "$KEY" ] && [ -n "$PUB" ]; then
+            umask 077
+            printf '%s' "$KEY" > "$RUNNER_TEMP/updater.key"
+            printf '%s\n' "$PUB" > "$RUNNER_TEMP/updater.key.pub"
+            echo "OPENJARVIS_UPDATE_KEY=$RUNNER_TEMP/updater.key" >> "$GITHUB_ENV"
+            echo "Windows: installer signed for the updater." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Windows: UNSIGNED, no TAURI_SIGNING_PRIVATE_KEY secret or TAURI_SIGNING_PUBLIC_KEY variable: the app's updater is off. (Authenticode signing is not done either way: SmartScreen will warn.)" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "A tagged release needs the updater key (TAURI_SIGNING_PRIVATE_KEY secret, TAURI_SIGNING_PUBLIC_KEY variable): without it installed apps never update." >&2; exit 1; fi
+          fi
+      - name: Build
+        env:
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: scripts/windows/build-installer.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+            frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe.sig
+
+  android:
+    needs: version
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OPENJARVIS_APP_VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+      - name: SDK and NDK
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm install --global npm@11.19.0
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-linux-android
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            frontend/src-tauri-android -> target
+            rust -> target
+      - name: Release keystore
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KS" ] && [ -n "$KS_PASS" ] && [ -n "$KS_ALIAS" ] && [ -n "$KS_KEY_PASS" ]; then
+            umask 077
+            printf '%s' "$KS" | base64 -d > "$RUNNER_TEMP/release.jks"
+            {
+              echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/release.jks"
+              echo "ANDROID_KEYSTORE_PASSWORD=$KS_PASS"
+              echo "ANDROID_KEY_ALIAS=$KS_ALIAS"
+              echo "ANDROID_KEY_PASSWORD=$KS_KEY_PASS"
+            } >> "$GITHUB_ENV"
+            echo "Android: release APK signed with the release keystore." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "A tagged release needs the ANDROID_KEYSTORE_* secrets: a debug-signed APK could never be updated by a release-signed one." >&2
+            exit 1
+          else
+            echo "Android: DEBUG-SIGNED APK, an ANDROID_KEYSTORE_* secret is missing. It cannot be updated by a release-signed build later." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build
+        run: scripts/android/build-apk.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: android
+          if-no-files-found: error
+          path: frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk
+
+  release:
+    needs: [version, linux, windows, android]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: parts
+      - name: Manifests, stable names, checksums
+        run: |
+          set -euo pipefail
+          out=dist/release; mkdir -p "$out"
+          find parts -type f | sort
+          # An artifact keeps the folders under its paths' common root (appimage/, deb/, universal/release/).
+          one() { find "parts/$1" -type f -name "$2" | sort | head -1; }
+          appimage="$(one linux '*.AppImage')"; deb="$(one linux '*.deb')"
+          exe="$(one windows '*-setup.exe')"; apk="$(one android '*.apk')"
+          for f in "$appimage" "$deb" "$exe" "$apk"; do [ -n "$f" ] || { echo "a build left no file" >&2; exit 1; }; done
+          if [ -f "$appimage.sig" ] && [ -f "$deb.sig" ] && [ -f "$exe.sig" ]; then
+            python3 scripts/guest-updates.py manifest "$VERSION" "" windows-x86_64 "$exe" "$out"
+            python3 scripts/guest-updates.py manifest "$VERSION" "" linux-x86_64 "$appimage" "$out"
+            python3 scripts/guest-updates.py manifest "$VERSION" "" linux-x86_64-deb "$deb" "$out"
+            signed=1
+          else
+            cp "$appimage" "$deb" "$exe" "$out"
+            signed=0
+            echo "No updater signatures: latest.json is not published, installed apps will not self-update." >> "$GITHUB_STEP_SUMMARY"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then echo "A tagged release needs every updater signature: a build left no .sig." >&2; exit 1; fi
+          fi
+          python3 scripts/guest-updates.py android "$VERSION" "" "$apk" "$out"
+          cp "$appimage" "$out/Pronis_latest_amd64.AppImage"
+          cp "$deb" "$out/Pronis_latest_amd64.deb"
+          cp "$exe" "$out/Pronis_latest_x64-setup.exe"
+          cp "$apk" "$out/Pronis_latest.apk"
+          (cd "$out" && sha256sum -- *.AppImage *.deb *.exe *.apk > SHA256SUMS)
+          echo "signed=$signed" >> "$GITHUB_ENV"
+          cat "$out"/*.json
+      - name: Draft release
+        run: |
+          set -euo pipefail
+          # A re-run replaces the files of the draft it made; a published release is never touched.
+          draft="$(gh release view "app-v$VERSION" --json isDraft -q .isDraft 2>/dev/null || echo none)"
+          if [ "$draft" = true ]; then
+            gh release upload "app-v$VERSION" dist/release/* --clobber
+          elif [ "$draft" = none ]; then
+            gh release create "app-v$VERSION" --draft --target "$GITHUB_SHA" \
+              --title "Pronis $VERSION" \
+              --notes "Pronis $VERSION. Draft: check the files, then publish (installed apps update from the published latest release). Checksums in SHA256SUMS." \
+              dist/release/*
+          else
+            echo "app-v$VERSION is already published; raise the version." >&2
+            exit 1
+          fi
+          {
+            echo "Draft release app-v$VERSION created with $(ls dist/release | wc -l) files."
+            [ "$signed" = 1 ] || echo "No latest.json: the desktop build was unsigned."
+          } >> "$GITHUB_STEP_SUMMARY"

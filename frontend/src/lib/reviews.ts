@@ -1,4 +1,5 @@
 import { doorOf } from './androidUpdate';
+import { engineUrl } from './door';
 import { isTauri } from './api';
 import { remoteGuestMode } from './guest';
 import type { Lang } from './guestGuide';
@@ -19,7 +20,7 @@ export const NOTE_MAX = 2000;
 /** The build's door, or null when this is not a guest build (the feature is then absent). */
 export async function reviewDoor(): Promise<string | null> {
   if (import.meta.env.VITE_REMOTE_AGENT) {
-    const url = import.meta.env.VITE_API_URL ?? '';
+    const url = engineUrl();
     return remoteGuestMode(import.meta.env) && url ? doorOf(url) : null;
   }
   if (!isTauri()) return null;

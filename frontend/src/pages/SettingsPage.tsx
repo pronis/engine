@@ -1,4 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { engineUrl, savedDoor } from '../lib/door';
+import { DoorForm } from '../components/DoorForm';
 import {
   Palette,
   Globe,
@@ -499,7 +501,7 @@ export function SettingsPage() {
       if (isAndroidApp()) {
         // Tauri's updater is desktop only: the phone reads the door's android.json, as UpdateChecker does.
         const found = await checkAndroidUpdate(
-          doorOf(import.meta.env.VITE_API_URL ?? ''), import.meta.env.VITE_APP_VERSION ?? '');
+          doorOf(engineUrl()), import.meta.env.VITE_APP_VERSION ?? '');
         setApk(found);
         setUpdateCheckState(found ? 'available' : 'latest');
         if (!found) setTimeout(() => setUpdateCheckState('idle'), 4000);
@@ -772,6 +774,13 @@ export function SettingsPage() {
                 </span>
               </div>
             </SettingRow>
+            {phone && !import.meta.env.VITE_API_URL && (
+              <SettingRow label="Friend’s Pronis" description="The address on their Sharing panel. Changing it restarts the app’s connection.">
+                <div className="w-56">
+                  <DoorForm initial={savedDoor()} submitLabel="Save" onSaved={() => window.location.reload()} />
+                </div>
+              </SettingRow>
+            )}
             {!phone && (<>
             <SettingRow label="API URL" description="Set if backend runs on a different port or host">
               <input

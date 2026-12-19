@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { engineUrl } from '../../lib/door';
 import { isTauri } from '../../lib/api';
 import { checkAndroidUpdate, doorOf, installAndroidUpdate, isAndroidApp } from '../../lib/androidUpdate';
 import { updateCheckReady, updaterToggleShown, useGuestMode } from '../../lib/guest';
@@ -41,7 +42,7 @@ export function UpdateChecker() {
     try {
       if (isAndroidApp()) {
         const found = await checkAndroidUpdate(
-          doorOf(import.meta.env.VITE_API_URL ?? ''), import.meta.env.VITE_APP_VERSION ?? '');
+          doorOf(engineUrl()), import.meta.env.VITE_APP_VERSION ?? '');
         if (found) {
           updateRef.current = found;
           setVersion(found.version);

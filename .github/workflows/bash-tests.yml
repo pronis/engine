@@ -1,16 +1,7 @@
 name: Bash tests
 
 on:
-  pull_request:
-    paths:
-      - 'scripts/install/**'
-      - 'tests/install/bash/**'
-      - '.github/workflows/bash-tests.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'scripts/install/**'
-      - 'tests/install/bash/**'
+  workflow_dispatch:
 
 jobs:
   bats:

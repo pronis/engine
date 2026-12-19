@@ -2,6 +2,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CustomEndpointSetup,
+  FriendDoorSetup,
+  friendSource,
   InferenceRecoveryButton,
   InferenceSourceChooser,
   OllamaConsent,
@@ -129,5 +131,60 @@ describe('first-run inference source persistence', () => {
       ),
     ).rejects.toThrow('endpoint unavailable');
     expect(calls).toEqual(['persist', 'start', 'rollback']);
+  });
+});
+
+describe('a friend\'s Pronis as a first-run choice', () => {
+  it('is a third card, and the local card says Ollama must be installed first', () => {
+    const html = renderToStaticMarkup(<InferenceSourceChooser onChoose={vi.fn()} />);
+    expect(html).toContain('A friend&#x27;s Pronis');
+    expect(html).toContain('install Ollama first');
+    expect(html).toContain('https://ollama.com');
+  });
+
+  it('navigates to the friend step and back', () => {
+    expect(inferenceSetupReducer('choose', 'choose_friend')).toBe('friend');
+    expect(inferenceSetupReducer('friend', 'back')).toBe('choose');
+  });
+
+  it('asks for the address and says nothing is installed', () => {
+    const html = renderToStaticMarkup(<FriendDoorSetup onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    expect(html).toMatch(/aria-label="Friend(&#x27;|')s address"[^>]*required/);
+    expect(html).toContain('Sharing panel');
+    expect(html).toContain('Nothing is installed or downloaded');
+    expect(html).toContain('Cancel');
+  });
+
+  it('reads the model from the door and saves a door source with the generic engine', async () => {
+    const readModel = vi.fn(async () => 'friend-model');
+    expect(await friendSource('https://friend-box.example:18710/', readModel)).toEqual({
+      source: { kind: 'custom', host: 'https://friend-box.example:18710', model: 'friend-model', engine: 'lmstudio', door: true },
+    });
+    expect(readModel).toHaveBeenCalledWith('https://friend-box.example:18710');
+  });
+
+  it('says why in plain words when the door cannot be read, and saves nothing', async () => {
+    const result = await friendSource('https://friend-box.example:18710', async () => {
+      throw new Error("This computer is not on your friend's list yet.");
+    });
+    expect(result).toEqual({ problem: "This computer is not on your friend's list yet." });
+  });
+
+  it('refuses a plain-http or malformed address before asking anyone', async () => {
+    const readModel = vi.fn(async () => 'm');
+    for (const bad of ['http://friend-box.example:18710', 'not an address', 'https://friend-box.example:18710/some/path']) {
+      const result = await friendSource(bad, readModel);
+      expect('problem' in result && result.problem).toContain('does not look like an address');
+    }
+    expect(readModel).not.toHaveBeenCalled();
+  });
+
+  it('stages the door source through the one persist path, with the door flag', async () => {
+    const persist = vi.fn(async () => {});
+    const start = vi.fn(async () => {});
+    const result = await friendSource('https://friend-box.example:18710', async () => 'm');
+    await persistAndStartInferenceSource('source' in result ? result.source : ({} as InferenceSourceSubmission), persist, start);
+    expect(persist).toHaveBeenCalledWith(expect.objectContaining({ door: true, kind: 'custom' }));
+    expect(start).toHaveBeenCalled();
   });
 });

@@ -122,3 +122,76 @@ describe('one-tap Android update', () => {
     expect(openUrl).toHaveBeenCalledTimes(2);
   });
 });
+
+// A public build (VITE_UPDATES=github) updates from the project's releases, never from a door:
+// an app that connected to a friend's Pronis must still take only what the project published.
+describe('public build updates from GitHub', () => {
+  const RELEASES = 'https://github.com/pronis/engine/releases';
+  const apk = `${RELEASES}/download/app-v1.0.9/Pronis_1.0.9.apk`;
+  const sha256 = 'ab'.repeat(32);
+
+  it('reads the latest release manifest, whatever door is saved', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    const get = vi.fn(answer({ version: '1.0.9', url: apk, size: 1234, sha256 }));
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', get)).toEqual({ version: '1.0.9', url: apk, size: 1234, sha256 });
+    expect(get).toHaveBeenCalledWith(`${RELEASES}/latest/download/android.json`, { cache: 'no-store' });
+  });
+
+  it('reads it with no door at all', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    const get = vi.fn(answer({ version: '1.0.9', url: apk }));
+    expect(await checkAndroidUpdate('', '1.0.8', get)).toEqual({ version: '1.0.9', url: apk });
+  });
+
+  it('refuses an APK from anywhere but the project releases, the door included', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    for (const url of [`${DOOR}/updates/Pronis_1.0.9.apk`, 'https://evil.example/a.apk', 'https://github.com/someone-else/engine/releases/download/v1/a.apk', `${RELEASES}/downloads/a.apk`]) {
+      expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9', url }))).toBeNull();
+    }
+  });
+
+  it('reads the manifest through the shell when it has one, since GitHub sends no CORS headers', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    const manifest = vi.fn(() => JSON.stringify({ version: '1.0.9', url: apk, size: 1234, sha256 }));
+    vi.stubGlobal('window', { HaiUpdate: { install: vi.fn(), manifest } });
+    const get = vi.fn(answer({}));
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', get)).toEqual({ version: '1.0.9', url: apk, size: 1234, sha256 });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('gives no update when the shell could not read the manifest, and refuses a foreign APK it names', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    vi.stubGlobal('window', { HaiUpdate: { install: vi.fn(), manifest: () => '' } });
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({}))).toBeNull();
+    vi.stubGlobal('window', { HaiUpdate: { install: vi.fn(), manifest: () => JSON.stringify({ version: '1.0.9', url: 'https://evil.example/a.apk' }) } });
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({}))).toBeNull();
+  });
+
+  it('still refuses a GitHub APK on a door build', async () => {
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9', url: apk }))).toBeNull();
+  });
+
+  it('leaves the owner build on its door', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    vi.stubEnv('VITE_OWNER_TALK', '1');
+    const get = vi.fn(answer({ version: '1.0.9', url: `${DOOR}/updates/Pronis-owner_1.0.9.apk` }));
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', get)).not.toBeNull();
+    expect(get).toHaveBeenCalledWith(`${DOOR}/updates/android-owner.json?current=1.0.8`, { cache: 'no-store' });
+  });
+
+  it('hands the size and checksum to the shell, and a hash mismatch it reports stays a refusal', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    const listeners: ((e: Event) => void)[] = [];
+    const install = vi.fn();
+    vi.stubGlobal('window', {
+      HaiUpdate: { install },
+      addEventListener: (_: string, f: (e: Event) => void) => listeners.push(f),
+      removeEventListener: () => {},
+    });
+    const heard: string[] = [];
+    await installAndroidUpdate({ version: '1.0.9', url: apk, size: 1234, sha256 }, (p) => heard.push(`${p.state}:${p.detail}`));
+    expect(install).toHaveBeenCalledWith(apk, sha256, 1234);
+    listeners[0]({ detail: { state: 'failed', detail: 'checksum mismatch' } } as unknown as Event);
+    expect(heard).toEqual(['failed:checksum mismatch']);
+  });
+});

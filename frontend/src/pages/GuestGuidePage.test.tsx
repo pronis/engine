@@ -31,6 +31,19 @@ describe('the Getting started page', () => {
 });
 
 describe('the guest guide', () => {
+  it('explains the three first-run choices, that Ollama must be installed first, and the phone, in both languages', () => {
+    const en = guide('guide', 'en');
+    expect(en).toContain('Choosing where the AI comes from');
+    expect(en).toContain('A friend’s Pronis');
+    expect(en).toContain('install Ollama first');
+    expect(en).toContain('ollama.com');
+    expect(en).toContain('Android phone');
+    const fr = guide('guide', 'fr');
+    expect(fr).toContain('Choisir d’où vient l’IA');
+    expect(fr).toContain('installer Ollama');
+    expect(fr).toContain('ollama.com');
+  });
+
   it('shows the Guide tab with its sections, and the Technical tab with its own', () => {
     const basic = guide('guide', 'en');
     expect(basic).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>(?:<svg.*?<\/svg>)?Guide/);
