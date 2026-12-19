@@ -75,7 +75,7 @@ referenced via these GitHub Actions secrets:
 | `TAURI_SIGNING_PRIVATE_KEY` | Private key (PEM-formatted minisign) |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Passphrase for the private key |
 
-`release.yml` (the `app-v*` tag build) also reads the variable `TAURI_SIGNING_PUBLIC_KEY` and the Android secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. `scripts/release/make-signing-secrets.sh [owner/repo]` makes both keys, keeps them in `~/.config/pronis/release-keys/` and sets all seven with `gh`; back that folder up, since a lost key means installed apps can no longer update in place.
+`release.yml` (the `app-v*` tag build) also reads the variable `TAURI_SIGNING_PUBLIC_KEY` and the Android secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. `scripts/release/make-signing-secrets.sh [owner/repo]` makes both keys, keeps them in `~/.config/pronis/release-keys/` and sets all seven with `gh` in the `release` environment, which only `app-v*` tags and `main` may use (it removes any repo-wide copies); back that folder up, since a lost key means installed apps can no longer update in place.
 
 The matching public key is baked into the app at
 `tauri.conf.json:plugins.updater.pubkey`. If you ever need to rotate

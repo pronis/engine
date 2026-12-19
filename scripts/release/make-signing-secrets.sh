@@ -3,7 +3,7 @@
 #
 # What: generates the desktop updater key pair (Tauri minisign) and the Android release keystore,
 # keeps both under ~/.config/pronis/release-keys/ (owner-only), then sets the secrets and the one
-# variable .github/workflows/release.yml reads. No key or password is printed.
+# variable .github/workflows/release.yml reads, in its `release` environment. No key or password is printed.
 # Run: bash scripts/release/make-signing-secrets.sh [owner/repo]   (default pronis/engine; needs gh logged in)
 # Why: release.yml refuses to tag a release without the Android keys and ships desktop builds that
 # cannot update themselves without the updater key. Losing either key later means installed apps can
@@ -14,6 +14,7 @@ set -euo pipefail
 REPO="${1:-pronis/engine}"
 DIR="${PRONIS_RELEASE_KEYS:-$HOME/.config/pronis/release-keys}"
 ALIAS=pronis-release
+ENV=release
 HERE="$(cd "$(dirname "$0")/../.." && pwd)"
 
 for tool in gh keytool openssl base64; do
@@ -44,17 +45,40 @@ if [ ! -s "$DIR/release.jks" ]; then
     -storepass:file "$DIR/android.password" -keypass:file "$DIR/android.password" >/dev/null 2>&1
 fi
 
+# The secrets live in an environment only `app-v*` tags and `main` may deploy to, so a
+# workflow run from any other branch or tag never sees them. An `app-v*` tag admits whatever
+# commit it points at: that holds only while the "release tags" ruleset lets admins alone push one.
+gh api -X PUT "repos/$REPO/environments/$ENV" --input - >/dev/null <<'JSON'
+{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}
+JSON
+policies="$(gh api "repos/$REPO/environments/$ENV/deployment-branch-policies" --jq '.branch_policies[] | .type + " " + .name')"
+for p in "tag app-v*" "branch main"; do
+  grep -qxF "$p" <<<"$policies" || gh api -X POST "repos/$REPO/environments/$ENV/deployment-branch-policies" \
+    -f type="${p%% *}" -f name="${p#* }" >/dev/null
+done
+
 # Values go to gh on stdin, never as arguments.
-set_secret() { gh secret set "$1" --repo "$REPO" >/dev/null; echo "  secret $1"; }
-echo "Setting on $REPO:"
+set_secret() { gh secret set "$1" --repo "$REPO" --env "$ENV" >/dev/null; echo "  secret $1"; }
+echo "Setting in the $ENV environment of $REPO (only app-v* tags and main may use it):"
 set_secret TAURI_SIGNING_PRIVATE_KEY          < "$DIR/updater.key"
 set_secret TAURI_SIGNING_PRIVATE_KEY_PASSWORD < "$DIR/updater.password"
 base64 -w0 "$DIR/release.jks" | set_secret ANDROID_KEYSTORE_BASE64
 set_secret ANDROID_KEYSTORE_PASSWORD          < "$DIR/android.password"
 printf '%s' "$ALIAS"                    | set_secret ANDROID_KEY_ALIAS
 set_secret ANDROID_KEY_PASSWORD               < "$DIR/android.password"
-gh variable set TAURI_SIGNING_PUBLIC_KEY --repo "$REPO" < "$DIR/updater.key.pub" >/dev/null
+gh variable set TAURI_SIGNING_PUBLIC_KEY --repo "$REPO" --env "$ENV" < "$DIR/updater.key.pub" >/dev/null
 echo "  variable TAURI_SIGNING_PUBLIC_KEY"
+
+# Repo-wide copies (set by an earlier version of this script) would reach every workflow run.
+repo_secrets="$(gh secret list --repo "$REPO" --json name --jq '.[].name')"
+for n in TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD ANDROID_KEYSTORE_BASE64 \
+         ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+  grep -qxF "$n" <<<"$repo_secrets" && { gh secret delete "$n" --repo "$REPO" >/dev/null; echo "  removed the repo-wide copy of $n"; }
+done
+repo_vars="$(gh variable list --repo "$REPO" --json name --jq '.[].name')"
+grep -qxF TAURI_SIGNING_PUBLIC_KEY <<<"$repo_vars" \
+  && { gh variable delete TAURI_SIGNING_PUBLIC_KEY --repo "$REPO" >/dev/null; echo "  removed the repo-wide copy of TAURI_SIGNING_PUBLIC_KEY"; }
+true
 
 cat <<EOF
 
