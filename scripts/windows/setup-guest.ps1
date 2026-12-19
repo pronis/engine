@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Sets up a Windows 11 laptop to use a shared OpenJarvis guest build, or undoes it.
+    Sets up a Windows 11 laptop to use a shared Pronis guest build, or undoes it.
 
 .DESCRIPTION
     Installs what the guest build needs, each step skipped when already present,
@@ -8,7 +8,7 @@
 
       1. Tailscale (winget), the private network the owner's model is reached on.
       2. uv (Astral's installer, pinned), which the app uses to install the engine.
-      3. The OpenJarvis installer found next to this script (OpenJarvis_*-setup.exe).
+      3. The Pronis installer found next to this script (Pronis_*-setup.exe).
       4. Tailscale sign-in, in the browser.
 
     Git and Rust are not needed: the installer carries the engine source and a
@@ -44,8 +44,10 @@ $UvVersion = '0.13.1'
 $UvDir = Join-Path $HOME '.local\bin'
 $TailscaleExe = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'
 $UvExe = Join-Path $UvDir 'uv.exe'
-$AppDir = Join-Path $env:LOCALAPPDATA 'OpenJarvis'
+$AppDir = Join-Path $env:LOCALAPPDATA 'Pronis'
 $AppUninstaller = Join-Path $AppDir 'uninstall.exe'
+# Builds before the rename installed as OpenJarvis; uninstalling still removes that copy.
+$OldAppUninstaller = Join-Path $env:LOCALAPPDATA 'OpenJarvis\uninstall.exe'
 $StateFile = Join-Path $env:LOCALAPPDATA 'openjarvis-guest-setup.json'
 
 function Step([string]$Text) { Write-Host "`n== $Text" -ForegroundColor Cyan }
@@ -92,16 +94,16 @@ function Install-Guest {
         Done "installed $UvVersion"
     }
 
-    Step 'OpenJarvis'
+    Step 'Pronis'
     if (Test-Path $AppUninstaller) {
         Done "already installed ($AppDir)"
     } else {
-        $setup = Get-ChildItem -Path $PSScriptRoot -Filter 'OpenJarvis_*-setup.exe' |
+        $setup = Get-ChildItem -Path $PSScriptRoot -Filter 'Pronis_*-setup.exe' |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
-        if (-not $setup) { throw "no OpenJarvis_*-setup.exe next to this script in $PSScriptRoot" }
+        if (-not $setup) { throw "no Pronis_*-setup.exe next to this script in $PSScriptRoot" }
         Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait
         if (-not (Test-Path $AppUninstaller)) { throw "the installer ran but $AppUninstaller is missing" }
-        Add-State 'OpenJarvis'
+        Add-State 'Pronis'
         Done "installed from $($setup.Name)"
     }
 
@@ -117,17 +119,24 @@ function Install-Guest {
         Done 'signed in'
     }
 
-    Write-Host "`nReady. Open OpenJarvis from the Start menu; the first start takes a few minutes." -ForegroundColor Green
+    Write-Host "`nReady. Open Pronis from the Start menu; the first start takes a few minutes." -ForegroundColor Green
 }
 
 function Uninstall-Guest {
     $state = @(Read-State)
 
-    Step 'OpenJarvis'
-    if ($state -contains 'OpenJarvis' -and (Test-Path $AppUninstaller)) {
+    Step 'Pronis'
+    $removed = $false
+    # An OpenJarvis install this script made updates itself into the Pronis folder, so that copy is ours too.
+    if (($state -contains 'Pronis' -or $state -contains 'OpenJarvis') -and (Test-Path $AppUninstaller)) {
         Start-Process -FilePath $AppUninstaller -ArgumentList '/S' -Wait
-        Done 'removed'
-    } else { Done 'not installed by this script, left alone' }
+        $removed = $true
+    }
+    if ($state -contains 'OpenJarvis' -and (Test-Path $OldAppUninstaller)) {
+        Start-Process -FilePath $OldAppUninstaller -ArgumentList '/S' -Wait
+        $removed = $true
+    }
+    if ($removed) { Done 'removed' } else { Done 'not installed by this script, left alone' }
 
     Step 'App data'
     foreach ($dir in @((Join-Path $HOME '.openjarvis'),

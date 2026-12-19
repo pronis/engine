@@ -588,7 +588,7 @@ export function CommandPalette() {
               {tooBig > 0 && ` · ${tooBig} too big for this computer (about ${memoryGb} GB for a model) are hidden`}
             </span>
           ) : (
-            <span>API keys are stored locally and never sent to OpenJarvis servers</span>
+            <span>API keys are stored locally and never sent to Pronis servers</span>
           )}
         </div>
       </div>

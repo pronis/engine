@@ -297,9 +297,12 @@ jobs:
           if [ "$draft" = true ]; then
             gh release upload "app-v$VERSION" dist/release/* --clobber
           elif [ "$draft" = none ]; then
+            notes="docs/releases/app-v$VERSION.md"
+            if [ -f "$notes" ]; then notes_args=(--notes-file "$notes"); else
+              notes_args=(--notes "Pronis $VERSION. Draft: write docs/releases/app-v$VERSION.md, or edit this text, then publish. Checksums in SHA256SUMS.")
+            fi
             gh release create "app-v$VERSION" --draft --target "$GITHUB_SHA" \
-              --title "Pronis $VERSION" \
-              --notes "Pronis $VERSION. Draft: check the files, then publish (installed apps update from the published latest release). Checksums in SHA256SUMS." \
+              --title "Pronis $VERSION" "${notes_args[@]}" \
               dist/release/*
           else
             echo "app-v$VERSION is already published; raise the version." >&2

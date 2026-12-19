@@ -99,7 +99,7 @@ if [ -e dist/sw.js ] || grep -q registerSW dist/index.html; then
   exit 1
 fi
 nsis="$root/frontend/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
-exe="$nsis/OpenJarvis_${OPENJARVIS_APP_VERSION}_x64-setup.exe"
+exe="$nsis/Pronis_${OPENJARVIS_APP_VERSION}_x64-setup.exe"
 if [ -n "$updates" ]; then
   # What the app reads at <door>/updates/latest.json; publishing is copying dist/guest-updates
   # into the door's updates folder (docs/desktop-auto-update.md).
