@@ -73,6 +73,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
             librsvg2-dev libxdo-dev libdbus-1-dev patchelf pkg-config libfuse2 file curl unzip
+      # The manifest script needs Python 3.11 or later; this image ships 3.10.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
@@ -216,6 +220,9 @@ jobs:
               echo "ANDROID_KEY_PASSWORD=$KS_KEY_PASS"
             } >> "$GITHUB_ENV"
             echo "Android: release APK signed with the release keystore." >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "A tagged release needs the ANDROID_KEYSTORE_* secrets: a debug-signed APK could never be updated by a release-signed one." >&2
+            exit 1
           else
             echo "Android: DEBUG-SIGNED APK, an ANDROID_KEYSTORE_* secret is missing. It cannot be updated by a release-signed build later." >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -246,9 +253,10 @@ jobs:
           set -euo pipefail
           out=dist/release; mkdir -p "$out"
           find parts -type f | sort
-          one() { ls "$@" 2>/dev/null | head -1; }
-          appimage="$(one parts/linux/*.AppImage)"; deb="$(one parts/linux/*.deb)"
-          exe="$(one parts/windows/*-setup.exe)"; apk="$(one parts/android/*.apk)"
+          # An artifact keeps the folders under its paths' common root (appimage/, deb/, universal/release/).
+          one() { find "parts/$1" -type f -name "$2" | sort | head -1; }
+          appimage="$(one linux '*.AppImage')"; deb="$(one linux '*.deb')"
+          exe="$(one windows '*-setup.exe')"; apk="$(one android '*.apk')"
           for f in "$appimage" "$deb" "$exe" "$apk"; do [ -n "$f" ] || { echo "a build left no file" >&2; exit 1; }; done
           if [ -f "$appimage.sig" ] && [ -f "$deb.sig" ] && [ -f "$exe.sig" ]; then
             python3 scripts/guest-updates.py manifest "$VERSION" "" windows-x86_64 "$exe" "$out"
@@ -271,10 +279,19 @@ jobs:
       - name: Draft release
         run: |
           set -euo pipefail
-          gh release create "app-v$VERSION" --draft --target "$GITHUB_SHA" \
-            --title "Pronis $VERSION" \
-            --notes "Pronis $VERSION. Draft: check the files, then publish (installed apps update from the published latest release). Checksums in SHA256SUMS." \
-            dist/release/*
+          # A re-run replaces the files of the draft it made; a published release is never touched.
+          draft="$(gh release view "app-v$VERSION" --json isDraft -q .isDraft 2>/dev/null || echo none)"
+          if [ "$draft" = true ]; then
+            gh release upload "app-v$VERSION" dist/release/* --clobber
+          elif [ "$draft" = none ]; then
+            gh release create "app-v$VERSION" --draft --target "$GITHUB_SHA" \
+              --title "Pronis $VERSION" \
+              --notes "Pronis $VERSION. Draft: check the files, then publish (installed apps update from the published latest release). Checksums in SHA256SUMS." \
+              dist/release/*
+          else
+            echo "app-v$VERSION is already published; raise the version." >&2
+            exit 1
+          fi
           {
             echo "Draft release app-v$VERSION created with $(ls dist/release | wc -l) files."
             [ "$signed" = 1 ] || echo "No latest.json: the desktop build was unsigned."

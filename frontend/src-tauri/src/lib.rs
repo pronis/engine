@@ -3132,11 +3132,24 @@ async fn set_inference_source(
         }
     }
 
-    // Leaving a friend's door (for another door, a local model or a key): what names that door goes,
-    // so searches, speech and pages stop reaching it. The new door's values are written just below.
     let previous = read_inference_config();
-    if previous.kind == SourceKind::Custom && previous.host != cfg.host {
-        if let Some(old) = previous.host.as_deref() {
+    if cfg.door {
+        // A friend's Pronis: the same tool restrictions a guest build starts with.
+        let profile = saved_door_profile(&cfg).ok_or("The door address or model is missing.")?;
+        write_guest_tools_at(&profile, &config_toml_path())?;
+    }
+    let store = SystemInferenceCredentialStore;
+    if cfg.confirmed {
+        persist_confirmed_inference_config(&cfg, api_key.as_deref(), &store)?;
+    } else {
+        stage_pending_inference_config(&cfg, api_key.as_deref(), &store)?;
+    }
+    // Leaving a friend's door (for another door, a local model or a key): what names that door goes,
+    // so searches, speech and pages stop reaching it. Done only once the new choice is saved, and
+    // never for the door a build was made for, whose seed is not written again.
+    let baked = build_guest_profile().map(|p| p.door);
+    if let Some(old) = previous.host.as_deref().filter(|_| previous.kind == SourceKind::Custom && previous.host != cfg.host) {
+        if baked.as_deref() != Some(normalize_host(old).as_str()) {
             let path = config_toml_path();
             if let Ok(existing) = std::fs::read_to_string(&path) {
                 let updated = leave_door_config(&existing, old)?;
@@ -3146,17 +3159,7 @@ async fn set_inference_source(
             }
         }
     }
-    if cfg.door {
-        // A friend's Pronis: the same tool restrictions a guest build starts with.
-        let profile = saved_door_profile(&cfg).ok_or("The door address or model is missing.")?;
-        write_guest_tools_at(&profile, &config_toml_path())?;
-    }
-    let store = SystemInferenceCredentialStore;
-    if cfg.confirmed {
-        persist_confirmed_inference_config(&cfg, api_key.as_deref(), &store)
-    } else {
-        stage_pending_inference_config(&cfg, api_key.as_deref(), &store)
-    }
+    Ok(())
 }
 
 /// The first model a door lists on `/v1/models`, or a plain-English reason it could not be read.
@@ -4093,6 +4096,12 @@ fn leave_door_config(existing: &str, old_door: &str) -> Result<String, String> {
             ws.remove("searxng_url");
             if ws.get("engine").and_then(|v| v.as_str()) == Some("searxng") {
                 ws.remove("engine");
+            }
+            // Deep Research's `research` tool runs at the door; without it the local agent does the work.
+            if let Some(dr) = doc.get_mut("deep_research").and_then(|t| t.as_table_mut()) {
+                if dr.get("tool").and_then(|v| v.as_str()) == Some("research") {
+                    dr.remove("tool");
+                }
             }
         }
     }
@@ -6303,6 +6312,7 @@ mod tests {
         assert!(doc["tools"]["web_search"].get("engine").is_none());
         assert!(doc["speech"].get("api_base").is_none());
         assert!(doc["speech"].get("backend").is_none());
+        assert!(doc["deep_research"].get("tool").is_none());
         let kept: serde_json::Value = serde_json::from_str(doc["tools"]["mcp"]["servers"].as_str().unwrap()).unwrap();
         assert_eq!(kept, serde_json::json!([mine]));
         // Unrelated keys the door wrote stay (the tool list, the speech model).
