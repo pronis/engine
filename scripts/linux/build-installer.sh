@@ -2,7 +2,7 @@
 # Builds the unsigned Linux x86_64 app (AppImage and .deb) on Linux, configured like
 # scripts/windows/build-installer.sh: same environment variables, same bundled engine
 # (engine/ with a .engine-bundle stamp), abi3 wheel (wheels/) and pinned uv (bin/uv).
-# Tauri puts those resources in <prefix>/lib/OpenJarvis, which the app's bundle_dir() finds.
+# Tauri puts those resources in <prefix>/lib/Pronis, which the app's bundle_dir() finds.
 #
 # Build-time settings come from the environment (nothing is tracked):
 #   OPENJARVIS_ENGINE_REPO   git URL of the engine, pinned into the app   (required)

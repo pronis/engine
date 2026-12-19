@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenJarvis",
+  "productName": "Pronis",
   "version": "1.0.1",
   "identifier": "com.openjarvis.desktop",
   "build": {
@@ -40,8 +40,9 @@
       "icons/icon.png"
     ],
     "category": "Utility",
-    "shortDescription": "On-device AI assistant with energy monitoring and trace debugging",
-    "longDescription": "OpenJarvis Desktop wraps the OpenJarvis research framework in a native desktop application with real-time energy monitoring, trace debugging, learning curve visualization, and memory browsing.",
+    "publisher": "Pronis",
+    "shortDescription": "Your own AI assistant, on your computer",
+    "longDescription": "Pronis is your own AI assistant: a chat with a model on your computer, your own API key, or a friend's Pronis, built on the OpenJarvis engine.",
     "macOS": {
       "entitlements": "Entitlements.plist",
       "minimumSystemVersion": "10.15",

@@ -217,7 +217,7 @@ fn bundle_dir() -> Option<std::path::PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     #[cfg(target_os = "linux")]
-    if let Some(lib) = dir.parent().map(|p| p.join("lib/OpenJarvis")).filter(|p| p.is_dir()) {
+    if let Some(lib) = dir.parent().map(|p| p.join("lib/Pronis")).filter(|p| p.is_dir()) {
         return Some(lib);
     }
     Some(dir.to_path_buf())

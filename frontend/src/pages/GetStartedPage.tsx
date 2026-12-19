@@ -21,7 +21,7 @@ import { useGuestMode } from '../lib/guest';
 import { GuestGuidePage } from './GuestGuidePage';
 
 const GITHUB_BASE =
-  'https://github.com/open-jarvis/OpenJarvis/releases/latest/download';
+  'https://github.com/pronis/engine/releases/latest/download';
 
 interface Platform {
   id: string;
@@ -31,40 +31,27 @@ interface Platform {
   icon: typeof Apple;
 }
 
+// Only what the Pronis release builds; a Mac visitor falls back to the first entry.
 const PLATFORMS: Platform[] = [
-  {
-    id: 'mac-arm',
-    label: 'macOS (Apple Silicon)',
-    shortLabel: 'macOS (Apple Silicon)',
-    file: 'OpenJarvis_universal.dmg',
-    icon: Apple,
-  },
-  {
-    id: 'mac-intel',
-    label: 'macOS (Intel)',
-    shortLabel: 'macOS (Intel)',
-    file: 'OpenJarvis_universal.dmg',
-    icon: Apple,
-  },
   {
     id: 'windows',
     label: 'Windows (64-bit)',
     shortLabel: 'Windows (64-bit)',
-    file: 'OpenJarvis_x64-setup.exe',
+    file: 'Pronis_latest_x64-setup.exe',
     icon: Monitor,
   },
   {
     id: 'linux-deb',
     label: 'Linux (DEB)',
     shortLabel: 'Linux (DEB)',
-    file: 'OpenJarvis_amd64.deb',
+    file: 'Pronis_latest_amd64.deb',
     icon: Terminal,
   },
   {
-    id: 'linux-rpm',
-    label: 'Linux (RPM)',
-    shortLabel: 'Linux (RPM)',
-    file: 'OpenJarvis_x86_64.rpm',
+    id: 'linux-appimage',
+    label: 'Linux (AppImage)',
+    shortLabel: 'Linux (AppImage)',
+    file: 'Pronis_latest_amd64.AppImage',
     icon: Terminal,
   },
 ];
@@ -201,7 +188,7 @@ function HostedView() {
         <Sparkles size={32} />
       </div>
       <h1 className="text-3xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
-        OpenJarvis
+        Pronis
       </h1>
       <p
         className="text-sm mb-6 leading-relaxed max-w-md mx-auto"
@@ -265,7 +252,7 @@ function DesktopView() {
           <Sparkles size={32} />
         </div>
         <h1 className="text-3xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
-          OpenJarvis Desktop
+          Pronis
         </h1>
         <p
           className="text-sm mb-4 leading-relaxed max-w-md mx-auto"
@@ -338,7 +325,7 @@ function SelfHostedView() {
           <Sparkles size={32} />
         </div>
         <h1 className="text-3xl font-bold mb-2" style={{ color: 'var(--color-text)' }}>
-          OpenJarvis
+          Pronis
         </h1>
         <p
           className="text-sm mb-4 leading-relaxed max-w-md mx-auto"
