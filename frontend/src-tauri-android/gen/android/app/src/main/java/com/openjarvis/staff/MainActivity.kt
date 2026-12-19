@@ -94,6 +94,10 @@ class MainActivity : TauriActivity() {
     fun install(url: String, sha256: String, size: Double) {
       runOnUiThread { UpdateInstaller(this@MainActivity) { tellPage(it) }.install(url, sha256, size.toLong()) }
     }
+
+    // Called on the WebView's bridge thread, never the main one, so the blocking read is allowed.
+    @JavascriptInterface
+    fun manifest(): String = UpdateInstaller.manifest()
   }
 
   // The page saves a picture into the phone's gallery (Pictures/<app name>); a WebView ignores <a download>.

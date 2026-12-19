@@ -26,7 +26,7 @@ class UpdateInstaller(private val activity: Activity, private val tell: (JSONObj
   private val client = OkHttpClient()
 
   fun install(url: String, sha256: String, size: Long) {
-    if (!url.contains("/updates/") || !url.endsWith(".apk") || size <= 0 || !Apk.isSha256(sha256)) {
+    if (!(url.contains("/updates/") || url.startsWith(RELEASE_FILES)) || !url.endsWith(".apk") || size <= 0 || !Apk.isSha256(sha256)) {
       return fail("The update is not one this app installs.")
     }
     // Android 8 and later ask once, in the system settings, before an app may install anything.
@@ -85,6 +85,20 @@ class UpdateInstaller(private val activity: Activity, private val tell: (JSONObj
   private fun fail(detail: String) = say("failed", detail)
 
   companion object {
+    // A public build's updates: the project's GitHub releases (src/lib/androidUpdate.ts).
+    const val RELEASE_FILES = "https://github.com/pronis/engine/releases/download/"
+    const val RELEASE_MANIFEST = "https://github.com/pronis/engine/releases/latest/download/android.json"
+
+    // GitHub sends release files without CORS headers, so the page cannot fetch the manifest itself.
+    // Only that one URL is read; the answer is the body, or "" when it fails.
+    fun manifest(): String = try {
+      OkHttpClient().newCall(Request.Builder().url(RELEASE_MANIFEST).header("Cache-Control", "no-cache").build()).execute().use { res ->
+        if (res.isSuccessful) res.body?.string()?.take(65536) ?: "" else ""
+      }
+    } catch (e: IOException) {
+      ""
+    }
+
     // The page of the running app, to hear how the install ended (UpdateReceiver).
     @Volatile var listener: ((JSONObject) -> Unit)? = null
   }

@@ -16,8 +16,9 @@ export interface UpdateProgress {
   detail: string;
 }
 
-type Bridge = { install(url: string, sha256: string, size: number): void };
-const bridge = (): Bridge | undefined => (window as unknown as { HaiUpdate?: Bridge }).HaiUpdate;
+type Bridge = { install(url: string, sha256: string, size: number): void; manifest?(): string };
+const bridge = (): Bridge | undefined =>
+  typeof window === 'undefined' ? undefined : (window as unknown as { HaiUpdate?: Bridge }).HaiUpdate;
 
 /** The phone app: a Tauri webview built with a remote engine (VITE_REMOTE_AGENT). */
 export function isAndroidApp(): boolean {
@@ -72,9 +73,18 @@ export async function checkAndroidUpdate(
     // no-store: the URL is the same on every check, and the door's manifest has no Cache-Control,
     // so the WebView's heuristic cache kept showing an old release for days.
     const source = updateSource(door);
-    const res = await get(source.manifest(current), { cache: 'no-store' });
-    if (!res.ok) return null;
-    const m = await res.json();
+    // GitHub serves release files without CORS headers, so a public build reads the manifest through the shell.
+    const shell = updatesFromGithub() ? bridge() : undefined;
+    let m;
+    if (shell?.manifest) {
+      const text = shell.manifest();
+      if (!text) return null;
+      m = JSON.parse(text);
+    } else {
+      const res = await get(source.manifest(current), { cache: 'no-store' });
+      if (!res.ok) return null;
+      m = await res.json();
+    }
     if (typeof m?.version !== 'string' || typeof m?.url !== 'string') return null;
     // The APK is only ever fetched from the update source itself, whatever the manifest says.
     if (!m.url.startsWith(source.apkPrefix)) return null;

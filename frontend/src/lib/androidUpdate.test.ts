@@ -150,6 +150,23 @@ describe('public build updates from GitHub', () => {
     }
   });
 
+  it('reads the manifest through the shell when it has one, since GitHub sends no CORS headers', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    const manifest = vi.fn(() => JSON.stringify({ version: '1.0.9', url: apk, size: 1234, sha256 }));
+    vi.stubGlobal('window', { HaiUpdate: { install: vi.fn(), manifest } });
+    const get = vi.fn(answer({}));
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', get)).toEqual({ version: '1.0.9', url: apk, size: 1234, sha256 });
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it('gives no update when the shell could not read the manifest, and refuses a foreign APK it names', async () => {
+    vi.stubEnv('VITE_UPDATES', 'github');
+    vi.stubGlobal('window', { HaiUpdate: { install: vi.fn(), manifest: () => '' } });
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({}))).toBeNull();
+    vi.stubGlobal('window', { HaiUpdate: { install: vi.fn(), manifest: () => JSON.stringify({ version: '1.0.9', url: 'https://evil.example/a.apk' }) } });
+    expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({}))).toBeNull();
+  });
+
   it('still refuses a GitHub APK on a door build', async () => {
     expect(await checkAndroidUpdate(DOOR, '1.0.8', answer({ version: '1.0.9', url: apk }))).toBeNull();
   });
