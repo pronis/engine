@@ -12,7 +12,10 @@
 #                            with the door's android.json (publish: guest-updates.py android).
 #   OPENJARVIS_FULL_APP=1    the owner's full app instead of the simplified staff one (optional)
 #   ANDROID_HOME / NDK_HOME  SDK and NDK                           (default: ~/Android/Sdk, newest ndk)
-# Debug build: Gradle signs it with the Android debug keystore; the owner has not named a release key yet.
+#   ANDROID_KEYSTORE_FILE    release keystore path (optional): with it (and ANDROID_KEYSTORE_PASSWORD,
+#                            ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, read by gen/android/app/build.gradle.kts)
+#                            a release APK signed with that key is built; without it a debug APK signed
+#                            with the Android debug keystore, which cannot update an app signed with another key.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$HOME/.local/bin:$PATH"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -44,6 +47,12 @@ cd "$root/frontend"
 [ -d node_modules ] || npm ci
 # Packaging over a previous APK left it 251 MB for 137 MB of entries (1.0.13, 1.0.17); a fresh one is 129 MB.
 rm -f "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk
-args=(--apk --target aarch64 --debug --config "{\"version\":\"$version\"}")
+args=(--apk --target aarch64 --config "{\"version\":\"$version\"}")
+if [ -n "${ANDROID_KEYSTORE_FILE:-}" ]; then
+  : "${ANDROID_KEYSTORE_PASSWORD:?}" "${ANDROID_KEY_ALIAS:?}" "${ANDROID_KEY_PASSWORD:?}"
+  [ -f "$ANDROID_KEYSTORE_FILE" ] || { echo "FAIL: ANDROID_KEYSTORE_FILE is not a file" >&2; exit 1; }
+else
+  args+=(--debug)
+fi
 npx tauri android build "${args[@]}"
 ls -l "$root"/frontend/src-tauri-android/gen/android/app/build/outputs/apk/*/*/*.apk
