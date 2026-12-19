@@ -5157,7 +5157,7 @@ mod tests {
         std::fs::write(bundled_checkout.join("pyproject.toml"), "[project]\n").unwrap();
         std::fs::write(unrelated_clone.join("pyproject.toml"), "[project]\n").unwrap();
 
-        let exe = install_dir.join("pronis.exe");
+        let exe = install_dir.join("pronis-app.exe");
         assert_eq!(project_root_near_executable(&exe), Some(bundled_checkout));
 
         std::fs::remove_dir_all(root).unwrap();
@@ -5170,7 +5170,7 @@ mod tests {
         std::fs::create_dir_all(&exe_dir).unwrap();
         std::fs::write(root.join("pyproject.toml"), "[project]\n").unwrap();
 
-        let exe = exe_dir.join("pronis");
+        let exe = exe_dir.join("pronis-app");
         assert_eq!(project_root_near_executable(&exe), Some(root.clone()));
 
         std::fs::remove_dir_all(root).unwrap();
