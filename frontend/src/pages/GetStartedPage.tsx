@@ -71,24 +71,10 @@ function detectPlatform(): string {
   const ua = navigator.userAgent.toLowerCase();
   const platform = navigator.platform?.toLowerCase() || '';
 
-  if (platform.includes('mac') || ua.includes('macintosh')) {
-    try {
-      const canvas = document.createElement('canvas');
-      const gl = canvas.getContext('webgl');
-      if (gl) {
-        const ext = gl.getExtension('WEBGL_debug_renderer_info');
-        if (ext) {
-          const renderer = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
-          if (renderer && /apple m/i.test(renderer)) return 'mac-arm';
-        }
-      }
-    } catch {}
-    return 'mac-arm';
-  }
   if (platform.includes('win') || ua.includes('windows')) return 'windows';
   if (ua.includes('ubuntu') || ua.includes('debian')) return 'linux-deb';
   if (ua.includes('linux')) return 'linux-deb';
-  return 'mac-arm';
+  return 'windows';
 }
 
 function CodeBlock({ code }: { code: string }) {

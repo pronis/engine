@@ -426,8 +426,8 @@ fn project_root_near_executable(exe: &std::path::Path) -> Option<std::path::Path
         return Some(exe_dir.to_path_buf());
     }
 
-    // The Windows installer places the desktop executable in OpenJarvis/ and
-    // clones the matching Python backend into OpenJarvis/src/.
+    // The Windows installer places the desktop executable in Pronis/ and
+    // clones the matching Python backend into Pronis/src/.
     let installed_checkout = exe_dir.join("src");
     if installed_checkout.join("pyproject.toml").is_file() {
         return Some(installed_checkout);

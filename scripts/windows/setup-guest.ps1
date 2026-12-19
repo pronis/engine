@@ -127,7 +127,8 @@ function Uninstall-Guest {
 
     Step 'Pronis'
     $removed = $false
-    if ($state -contains 'Pronis' -and (Test-Path $AppUninstaller)) {
+    # An OpenJarvis install this script made updates itself into the Pronis folder, so that copy is ours too.
+    if (($state -contains 'Pronis' -or $state -contains 'OpenJarvis') -and (Test-Path $AppUninstaller)) {
         Start-Process -FilePath $AppUninstaller -ArgumentList '/S' -Wait
         $removed = $true
     }

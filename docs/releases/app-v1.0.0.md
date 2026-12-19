@@ -24,6 +24,6 @@ The other files are the same apps with the version in their name, the update man
 
 - **Windows** shows a SmartScreen warning because the installer is not code-signed yet. Choose "More info", then "Run anyway".
 - **Android** asks you to allow installs from your browser or file manager, once.
-- If a friend sent you an earlier Pronis or OpenJarvis build, this release is signed with a new key. On Android, uninstall the old app first. On the desktop, install this one and remove the old entry.
+- If a friend sent you an earlier Pronis or OpenJarvis build, this release is signed with a new key. On Android, uninstall the old app first. On the desktop, install this one, close the old app and uninstall it, leaving its "delete the application data" box unticked: your settings and chats carry over.
 
 Pronis is built on [OpenJarvis](https://github.com/open-jarvis/OpenJarvis), an open-source, local-first agent framework, forked in [pronis/engine](https://github.com/pronis/engine). It is an unofficial fork, not endorsed by the OpenJarvis authors.
