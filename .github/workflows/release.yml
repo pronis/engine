@@ -132,7 +132,8 @@ jobs:
       - name: System packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y nsis llvm clang lld curl unzip
+          # tauri-cli looks for a Linux tray library on the build host even for a Windows target.
+          sudo apt-get install -y nsis llvm clang lld curl unzip libayatana-appindicator3-dev
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
