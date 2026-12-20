@@ -73,6 +73,7 @@ case "$TARGET" in
 esac
 # The Ollama release the app was tested with; a build with another one sets OLLAMA_VERSION.
 OLLAMA_VERSION="${OLLAMA_VERSION:-v0.40.25}"
+OLLAMA_VERSION="v${OLLAMA_VERSION#v}"
 STAMP="$OUT_FILE.version"
 if [ -f "$OUT_FILE" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$OLLAMA_VERSION" ] && { [ "$NEEDS_RUNTIME" = 0 ] || [ -d "$RUNTIME_DIR/lib/ollama" ]; }; then
     echo "Already exists: $OUT_FILE ($OLLAMA_VERSION)"
@@ -179,6 +180,8 @@ if [ "$NEEDS_RUNTIME" = 1 ]; then
     # release config maps this directory beside the installed ollama.exe; on
     # Linux it is bundled whole (bin/ollama, lib/ollama), as Ollama looks for
     # its runners at <exe dir>/../lib/ollama.
+    # A run cut off while copying must not leave a stamp vouching for half a runtime.
+    rm -f "$STAMP"
     rm -rf "$RUNTIME_DIR"
     mkdir -p "$RUNTIME_DIR"
     for resource in "$OLLAMA_TMP_DIR"/*; do
