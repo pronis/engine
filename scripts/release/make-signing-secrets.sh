@@ -3,15 +3,15 @@
 #
 # What: generates the desktop updater key pair (Tauri minisign) and the Android release keystore,
 # keeps both under ~/.config/pronis/release-keys/ (owner-only), then sets the secrets and the one
-# variable .github/workflows/release.yml reads, in its `release` environment. No key or password is printed.
-# Run: bash scripts/release/make-signing-secrets.sh [owner/repo]   (default pronis/engine; needs gh logged in)
-# Why: release.yml refuses to tag a release without the Android keys and ships desktop builds that
+# variable pronis/pronis's .github/workflows/app-release.yml reads, in its `release` environment. No key or password is printed.
+# Run: bash scripts/release/make-signing-secrets.sh [owner/repo]   (default pronis/pronis, where releases are made; needs gh logged in)
+# Why: app-release.yml refuses to tag a release without the Android keys and ships desktop builds that
 # cannot update themselves without the updater key. Losing either key later means installed apps can
 # no longer update in place: back up the folder this prints.
 # Re-running reuses the stored keys (never regenerates them) and sets the secrets again.
 set -euo pipefail
 
-REPO="${1:-pronis/engine}"
+REPO="${1:-pronis/pronis}"
 DIR="${PRONIS_RELEASE_KEYS:-$HOME/.config/pronis/release-keys}"
 ALIAS=pronis-release
 ENV=release
