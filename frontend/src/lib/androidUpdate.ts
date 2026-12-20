@@ -47,7 +47,7 @@ export function doorOf(apiUrl: string): string {
 /** The owner's build (Talk) follows its own manifest, so a friend's release never replaces it. */
 export const updateManifest = (): string => (import.meta.env.VITE_OWNER_TALK === '1' ? 'android-owner.json' : 'android.json');
 
-const RELEASES = 'https://github.com/pronis/engine/releases';
+const RELEASES = 'https://github.com/pronis/pronis/releases';
 
 /** A public build (VITE_UPDATES=github) updates from the project's releases, never from a door, so an app that later connects to a friend's door still takes only what the project published. The owner's build is unchanged. */
 export const updatesFromGithub = (): boolean => import.meta.env.VITE_UPDATES === 'github' && import.meta.env.VITE_OWNER_TALK !== '1';

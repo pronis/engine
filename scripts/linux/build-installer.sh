@@ -89,6 +89,11 @@ if [ ! -f "$uv_dir/uv" ]; then
   rm "$uv_dir/uv.tar.gz"
 fi
 
+# Ollama runs "a model on this computer" with nothing else installed: its binary and its
+# CPU and Vulkan runners (lib/ollama), as frontend/src-tauri/scripts/download-ollama.sh stages them.
+"$root/frontend/src-tauri/scripts/download-ollama.sh" x86_64-unknown-linux-gnu >/dev/null
+ollama="$root/frontend/src-tauri/binaries/ollama-runtime-x86_64-unknown-linux-gnu"
+
 # The updater as in the Windows script: off without a key, the door and the owner's key with one.
 updates=""
 if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then  # never set in a plain build
@@ -102,7 +107,7 @@ if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then  # never set in a plain build
   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
 fi
 config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
-  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv=bin/uv")"
+  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv=bin/uv" "$ollama=ollama")"
 if [ -z "${OPENJARVIS_GUEST_DOOR:-}" ] && [ -z "$updates" ]; then
   # `active: false` alone leaves tauri.conf.json's upstream endpoint in the embedded config.
   config="$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["plugins"]["updater"]={"active": False, "endpoints": [], "pubkey": ""}; print(json.dumps(c))' "$config")"

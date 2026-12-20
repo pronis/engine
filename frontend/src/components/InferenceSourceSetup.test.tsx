@@ -135,11 +135,11 @@ describe('first-run inference source persistence', () => {
 });
 
 describe('a friend\'s Pronis as a first-run choice', () => {
-  it('is a third card, and the local card says Ollama must be installed first', () => {
+  it('is a third card, and the local card asks for no Ollama install: the app carries its own', () => {
     const html = renderToStaticMarkup(<InferenceSourceChooser onChoose={vi.fn()} />);
     expect(html).toContain('A friend&#x27;s Pronis');
-    expect(html).toContain('install Ollama first');
-    expect(html).toContain('https://ollama.com');
+    expect(html).not.toContain('install Ollama');
+    expect(html).not.toContain('ollama.com');
   });
 
   it('navigates to the friend step and back', () => {

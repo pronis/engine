@@ -125,7 +125,7 @@ const EN: GuideText = {
         paragraphs: [
           'The first time you open the app on a computer, it asks where the AI should come from. There are three choices, and nothing is installed or downloaded until you confirm one.',
           'A friend’s Pronis: the AI runs on a friend’s computer, and your app talks to it. You need their address, which is shown on their Sharing panel and starts with “https”, and Tailscale signed in with the account they added. Nothing is downloaded on your computer.',
-          'Local Ollama: the AI runs on your own computer. You must install Ollama first, from the ollama.com website; the app does not install it for you. It then downloads one model chosen for your computer, which can take several gigabytes.',
+          'Local Ollama: the AI runs on your own computer. Ollama comes with the app, so there is nothing else to install. The app downloads one model chosen for your computer, which can take several gigabytes.',
           'Your own server: if you already run an OpenAI-compatible server (LM Studio, vLLM, llama.cpp and similar), enter its address and model name.',
           'On an Android phone there is no choice to make: the phone has no AI of its own, so the app asks for your friend’s address the first time you open it. To change it later, open Settings and edit the friend’s Pronis address.',
         ],
@@ -354,7 +354,7 @@ const FR: GuideText = {
         paragraphs: [
           'La première fois que vous ouvrez l’application sur un ordinateur, elle demande d’où l’IA doit venir. Il y a trois choix, et rien n’est installé ni téléchargé avant que vous en confirmiez un.',
           'Le Pronis d’un ami : l’IA tourne sur l’ordinateur d’un ami et votre application lui parle. Il vous faut son adresse, affichée sur son panneau de partage (Sharing) et qui commence par « https », et Tailscale connecté avec le compte qu’il a ajouté. Rien n’est téléchargé sur votre ordinateur.',
-          'Ollama en local : l’IA tourne sur votre propre ordinateur. Vous devez d’abord installer Ollama, depuis le site ollama.com ; l’application ne l’installe pas pour vous. Elle télécharge ensuite un modèle choisi pour votre ordinateur, ce qui peut représenter plusieurs gigaoctets.',
+          'Ollama en local : l’IA tourne sur votre propre ordinateur. Ollama est fourni avec l’application, il n’y a donc rien d’autre à installer. L’application télécharge un modèle choisi pour votre ordinateur, ce qui peut représenter plusieurs gigaoctets.',
           'Votre propre serveur : si vous faites déjà tourner un serveur compatible OpenAI (LM Studio, vLLM, llama.cpp et autres), indiquez son adresse et le nom du modèle.',
           'Sur un téléphone Android, il n’y a rien à choisir : le téléphone n’a pas d’IA propre, donc l’application demande l’adresse de votre ami à la première ouverture. Pour la changer plus tard, ouvrez les réglages et modifiez l’adresse du Pronis de votre ami.',
         ],

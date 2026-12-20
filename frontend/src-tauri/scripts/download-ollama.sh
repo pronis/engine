@@ -65,8 +65,13 @@ esac
 OUT_FILE="$BINARIES_DIR/ollama-${TARGET}${SUFFIX}"
 RUNTIME_DIR="$BINARIES_DIR/ollama-runtime-${TARGET}"
 
-# ARM64 inference also needs the archive's DLLs and lib/ollama runners.
-if [ -f "$OUT_FILE" ] && { [ "$TARGET" != "aarch64-pc-windows-msvc" ] || [ -d "$RUNTIME_DIR/lib/ollama" ]; }; then
+# Windows and x86_64 Linux inference also need the archive's lib/ollama runners:
+# the ollama binary alone starts but cannot load a model.
+case "$TARGET" in
+    *windows*|x86_64-unknown-linux-gnu) NEEDS_RUNTIME=1 ;;
+    *) NEEDS_RUNTIME=0 ;;
+esac
+if [ -f "$OUT_FILE" ] && { [ "$NEEDS_RUNTIME" = 0 ] || [ -d "$RUNTIME_DIR/lib/ollama" ]; }; then
     echo "Already exists: $OUT_FILE"
     echo "Delete it first to re-download."
     exit 0
@@ -160,18 +165,22 @@ if [ "$TARGET" = "universal-apple-darwin" ]; then
     fi
 fi
 
-if [ "$TARGET" = "aarch64-pc-windows-msvc" ]; then
+if [ "$NEEDS_RUNTIME" = 1 ]; then
     if [ ! -d "$OLLAMA_TMP_DIR/lib/ollama" ]; then
-        echo "Windows Ollama archive is missing its lib/ollama inference runtime"
+        echo "Ollama archive is missing its lib/ollama inference runtime"
         exit 1
     fi
-    # Preserve the release layout beside the renamed sidecar. The release
-    # config maps this directory beside the installed ollama.exe.
+    # CUDA and ROCm add about 1.5 GB; CPU and Vulkan cover every machine in about 100 MB.
+    rm -rf "$OLLAMA_TMP_DIR"/lib/ollama/cuda* "$OLLAMA_TMP_DIR"/lib/ollama/rocm* "$OLLAMA_TMP_DIR"/lib/ollama/mlx*
+    # Preserve the release layout beside the renamed sidecar. On Windows the
+    # release config maps this directory beside the installed ollama.exe; on
+    # Linux it is bundled whole (bin/ollama, lib/ollama), as Ollama looks for
+    # its runners at <exe dir>/../lib/ollama.
     rm -rf "$RUNTIME_DIR"
     mkdir -p "$RUNTIME_DIR"
     for resource in "$OLLAMA_TMP_DIR"/*; do
         case "$(basename "$resource")" in
-            ollama.exe|ollama-archive) continue ;;
+            ollama.exe|ollama-archive|ollama.tar) continue ;;
         esac
         cp -R "$resource" "$RUNTIME_DIR/"
     done

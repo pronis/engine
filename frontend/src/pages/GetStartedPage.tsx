@@ -21,7 +21,7 @@ import { useGuestMode } from '../lib/guest';
 import { GuestGuidePage } from './GuestGuidePage';
 
 const GITHUB_BASE =
-  'https://github.com/pronis/engine/releases/latest/download';
+  'https://github.com/pronis/pronis/releases/latest/download';
 
 interface Platform {
   id: string;

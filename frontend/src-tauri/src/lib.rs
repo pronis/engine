@@ -234,20 +234,25 @@ fn bundled_bin(name: &str) -> Option<String> {
     path.exists().then(|| path.to_string_lossy().into_owned())
 }
 
+/// The Ollama shipped in the installer. Tauri puts the Windows sidecar beside the
+/// desktop executable with its lib/ollama runners; Linux carries Ollama's own
+/// bin/ + lib/ollama tree as `ollama/` in the bundle.
+fn bundled_ollama() -> Option<String> {
+    #[cfg(target_os = "windows")]
+    let path = std::env::current_exe().ok()?.parent()?.join("ollama.exe");
+    #[cfg(not(target_os = "windows"))]
+    let path = bundle_dir()?.join("ollama").join("bin").join("ollama");
+    path.is_file().then(|| path.to_string_lossy().into_owned())
+}
+
 fn resolve_bin(name: &str) -> String {
     let home = home_dir();
 
-    // Tauri installs the Windows ARM64 sidecar beside the desktop executable.
-    // Prefer the bundled runtime over an unrelated Ollama install on PATH.
-    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    // Prefer the bundled Ollama over an unrelated install on PATH: a laptop that ran
+    // only the installer has no other, and its runners are the ones bundled with it.
     if name == "ollama" {
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(dir) = exe.parent() {
-                let sidecar = dir.join("ollama.exe");
-                if sidecar.is_file() {
-                    return sidecar.to_string_lossy().into_owned();
-                }
-            }
+        if let Some(bundled) = bundled_ollama() {
+            return bundled;
         }
     }
 
@@ -4905,6 +4910,19 @@ mod tests {
         let found = resolve_bin(&name);
         std::fs::remove_file(&file).unwrap();
         assert_eq!(found, file.to_string_lossy());
+    }
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn resolve_bin_prefers_the_bundled_ollama() {
+        use crate::resolve_bin;
+        let dir = crate::bundle_dir().unwrap().join("ollama").join("bin");
+        let file = dir.join("ollama");
+        assert!(!file.exists(), "a leftover bundled ollama from an earlier run");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, b"").unwrap();
+        let found = resolve_bin("ollama");
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+        assert_eq!(found, file.to_string_lossy(), "the bundled ollama beats one on PATH");
     }
     use super::{
         bundle_action, bundled_wheel_args, google_client_env, install_bundle, read_stamp,

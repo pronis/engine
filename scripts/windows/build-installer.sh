@@ -73,6 +73,11 @@ if [ ! -f "$uv_dir/uv.exe" ]; then
   rm "$uv_dir/uv.zip"
 fi
 
+# Ollama runs "a model on this computer" with nothing else installed: its binary and its
+# CPU and Vulkan runners (lib/ollama), as frontend/src-tauri/scripts/download-ollama.sh stages them.
+"$root/frontend/src-tauri/scripts/download-ollama.sh" x86_64-pc-windows-msvc >/dev/null
+ollama="$root/frontend/src-tauri/binaries/ollama-runtime-x86_64-pc-windows-msvc"
+
 # Without a key the updater is off: the engine-repo pin drops the plugin and nothing is signed.
 # With one it is on, pointed only at the door and trusting only the owner's key, never
 # upstream's endpoint or key. The key is passed by path; it never enters the environment.
@@ -88,7 +93,9 @@ if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then
   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
 fi
 config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
-  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv.exe=bin/uv.exe")"
+  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv.exe=bin/uv.exe" "$ollama/lib=lib")"
+# Tauri installs the sidecar binaries/ollama-<triple>.exe as ollama.exe beside the app, its runners at lib/ollama.
+config="$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["bundle"]["externalBin"]=["binaries/ollama"]; print(json.dumps(c))' "$config")"
 
 cd "$root/frontend"
 [ -d node_modules ] || npm ci

@@ -43,7 +43,7 @@ import tempfile
 
 
 # A build with no door (the public app) updates from the project's GitHub releases.
-RELEASES = "https://github.com/pronis/engine/releases"
+RELEASES = "https://github.com/pronis/pronis/releases"
 
 
 def endpoint(door: str, explicit: str = "") -> str:
@@ -211,10 +211,10 @@ def _selfcheck() -> None:
         with open(os.path.join(out, "android-owner.json")) as f:
             assert json.load(f) == owner
         pub = android("2.0.0", "", apk, out)
-        assert pub["url"] == "https://github.com/pronis/engine/releases/download/app-v2.0.0/Pronis_2.0.0.apk", pub
+        assert pub["url"] == "https://github.com/pronis/pronis/releases/download/app-v2.0.0/Pronis_2.0.0.apk", pub
         gh = manifest("2.0.0", "", "linux-x86_64", exe, out)
         assert gh["platforms"]["linux-x86_64"]["url"] == (
-            "https://github.com/pronis/engine/releases/download/app-v2.0.0/App_1.0.6_x64-setup.exe"), gh
+            "https://github.com/pronis/pronis/releases/download/app-v2.0.0/App_1.0.6_x64-setup.exe"), gh
         assert endpoint("https://door:1") == "https://door:1/updates/latest.json?current={{current_version}}"
         assert endpoint("https://door:1", "https://x/latest.json") == "https://x/latest.json"
         assert endpoint("") == "" and endpoint("", "https://x/l.json") == "https://x/l.json"
