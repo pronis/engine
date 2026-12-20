@@ -105,9 +105,6 @@ export function InferenceSourceChooser({
             <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
               Run models on this computer. Requires a separate confirmation before Ollama starts or a model downloads.
             </span>
-            <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              You need to install Ollama first, from https://ollama.com. Without it, this choice cannot start.
-            </span>
           </span>
         </button>
         <button

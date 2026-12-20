@@ -126,7 +126,7 @@ describe('one-tap Android update', () => {
 // A public build (VITE_UPDATES=github) updates from the project's releases, never from a door:
 // an app that connected to a friend's Pronis must still take only what the project published.
 describe('public build updates from GitHub', () => {
-  const RELEASES = 'https://github.com/pronis/engine/releases';
+  const RELEASES = 'https://github.com/pronis/pronis/releases';
   const apk = `${RELEASES}/download/app-v1.0.9/Pronis_1.0.9.apk`;
   const sha256 = 'ab'.repeat(32);
 

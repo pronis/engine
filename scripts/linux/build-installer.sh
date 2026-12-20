@@ -89,6 +89,11 @@ if [ ! -f "$uv_dir/uv" ]; then
   rm "$uv_dir/uv.tar.gz"
 fi
 
+# Ollama runs "a model on this computer" with nothing else installed: its binary and its
+# CPU and Vulkan runners (lib/ollama), as frontend/src-tauri/scripts/download-ollama.sh stages them.
+"$root/frontend/src-tauri/scripts/download-ollama.sh" x86_64-unknown-linux-gnu >&2
+ollama="$root/frontend/src-tauri/binaries/ollama-runtime-x86_64-unknown-linux-gnu"
+
 # The updater as in the Windows script: off without a key, the door and the owner's key with one.
 updates=""
 if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then  # never set in a plain build
@@ -102,7 +107,7 @@ if [ -n "${OPENJARVIS_UPDATE_KEY:-}" ]; then  # never set in a plain build
   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD-}"
 fi
 config="$(python3 "$root/scripts/guest-updates.py" config "$OPENJARVIS_APP_VERSION" "$updates" \
-  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv=bin/uv")"
+  "${OPENJARVIS_UPDATE_KEY:-}" "$wheel=wheels/$(basename "$wheel")" "$engine=engine" "$uv_dir/uv=bin/uv" "$ollama=ollama")"
 if [ -z "${OPENJARVIS_GUEST_DOOR:-}" ] && [ -z "$updates" ]; then
   # `active: false` alone leaves tauri.conf.json's upstream endpoint in the embedded config.
   config="$(python3 -c 'import json,sys; c=json.loads(sys.argv[1]); c["plugins"]["updater"]={"active": False, "endpoints": [], "pubkey": ""}; print(json.dumps(c))' "$config")"
@@ -111,7 +116,10 @@ fi
 cd "$root/frontend"
 [ -d node_modules ] || npm ci
 # NO_STRIP: linuxdeploy's own strip is known to fail on newer toolchains (.relr.dyn); this build did not test without it.
-NO_STRIP=1 npx tauri build --bundles appimage deb --config "$config"
+# linuxdeploy resolves every ELF in the AppDir, Ollama's runners included: they find each other
+# through $ORIGIN/.., which it does not read, so their folder goes on its library path.
+LD_LIBRARY_PATH="$ollama/lib/ollama${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
+  NO_STRIP=1 npx tauri build --bundles appimage deb --config "$config"
 if [ -e dist/sw.js ] || grep -q registerSW dist/index.html; then
   echo "FAIL: the app's frontend ships a service worker (vite.config.ts VitePWA disable)" >&2
   exit 1
