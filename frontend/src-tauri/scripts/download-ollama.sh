@@ -71,14 +71,17 @@ case "$TARGET" in
     *windows*|x86_64-unknown-linux-gnu) NEEDS_RUNTIME=1 ;;
     *) NEEDS_RUNTIME=0 ;;
 esac
-if [ -f "$OUT_FILE" ] && { [ "$NEEDS_RUNTIME" = 0 ] || [ -d "$RUNTIME_DIR/lib/ollama" ]; }; then
-    echo "Already exists: $OUT_FILE"
+# The Ollama release the app was tested with; a build with another one sets OLLAMA_VERSION.
+OLLAMA_VERSION="${OLLAMA_VERSION:-v0.40.25}"
+STAMP="$OUT_FILE.version"
+if [ -f "$OUT_FILE" ] && [ "$(cat "$STAMP" 2>/dev/null)" = "$OLLAMA_VERSION" ] && { [ "$NEEDS_RUNTIME" = 0 ] || [ -d "$RUNTIME_DIR/lib/ollama" ]; }; then
+    echo "Already exists: $OUT_FILE ($OLLAMA_VERSION)"
     echo "Delete it first to re-download."
     exit 0
 fi
 
 # Map target triple to Ollama release asset
-RELEASE_URL="https://github.com/ollama/ollama/releases/latest/download"
+RELEASE_URL="https://github.com/ollama/ollama/releases/download/${OLLAMA_VERSION}"
 
 case "$TARGET" in
     *apple-darwin)
@@ -188,6 +191,7 @@ fi
 
 cp "$OLLAMA_BIN" "$OUT_FILE"
 chmod +x "$OUT_FILE"
+echo "$OLLAMA_VERSION" > "$STAMP"
 
 echo "Saved to: $OUT_FILE"
 ls -lh "$OUT_FILE"

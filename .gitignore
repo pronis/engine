@@ -144,6 +144,3 @@ frontend/bun.lockb
 
 # the leak word list for .conductor-check — the names must never be tracked
 .leak-words
-
-# Ollama sidecar and runners, downloaded by frontend/src-tauri/scripts/download-ollama.sh
-frontend/src-tauri/binaries/

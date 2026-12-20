@@ -86,8 +86,8 @@ class UpdateInstaller(private val activity: Activity, private val tell: (JSONObj
 
   companion object {
     // A public build's updates: the project's GitHub releases (src/lib/androidUpdate.ts).
-    const val RELEASE_FILES = "https://github.com/pronis/engine/releases/download/"
-    const val RELEASE_MANIFEST = "https://github.com/pronis/engine/releases/latest/download/android.json"
+    const val RELEASE_FILES = "https://github.com/pronis/pronis/releases/download/"
+    const val RELEASE_MANIFEST = "https://github.com/pronis/pronis/releases/latest/download/android.json"
 
     // GitHub sends release files without CORS headers, so the page cannot fetch the manifest itself.
     // Only that one URL is read; the answer is the body, or "" when it fails.

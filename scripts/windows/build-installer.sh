@@ -75,7 +75,7 @@ fi
 
 # Ollama runs "a model on this computer" with nothing else installed: its binary and its
 # CPU and Vulkan runners (lib/ollama), as frontend/src-tauri/scripts/download-ollama.sh stages them.
-"$root/frontend/src-tauri/scripts/download-ollama.sh" x86_64-pc-windows-msvc >/dev/null
+"$root/frontend/src-tauri/scripts/download-ollama.sh" x86_64-pc-windows-msvc >&2
 ollama="$root/frontend/src-tauri/binaries/ollama-runtime-x86_64-pc-windows-msvc"
 
 # Without a key the updater is off: the engine-repo pin drops the plugin and nothing is signed.

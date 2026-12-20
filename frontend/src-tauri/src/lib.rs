@@ -1348,7 +1348,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         let ollama_url = format!("http://127.0.0.1:{}/api/tags", OLLAMA_PORT);
         if !wait_for_url(&ollama_url, Duration::from_secs(30)).await {
             let mut s = status.lock().await;
-            s.error = Some("Could not start Ollama. Install it from https://ollama.com".into());
+            s.error = Some("Could not start Ollama. Restart the app; if it fails again, another program may be using port 11434.".into());
             return;
         }
 
