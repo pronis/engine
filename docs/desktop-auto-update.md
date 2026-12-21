@@ -87,9 +87,7 @@ curl -fsSL https://github.com/pronis/pronis/releases/latest/download/latest.json
 #                   each entry has { signature: "...", url: "..." }
 ```
 
-A 404 on the manifest URL means the most recent `app-v*` release run
-didn't complete or didn't have signing secrets: check the `app-release.yml`
-run logs in `pronis/pronis`.
+A 404 on the manifest URL means the most recent `app-v*` release run didn't complete or didn't have signing secrets: check the `app-release.yml` run logs in `pronis/pronis`.
 
 ## Building against a private engine fork
 

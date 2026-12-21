@@ -3,6 +3,7 @@
 // then work from every page. Reached only through dynamic imports once the door has said the
 // person is the box's owner (ownerGate.ts), so a guest's app never opens it.
 import { useSyncExternalStore } from 'react';
+import { approvalsOverTalk } from './ownerGate';
 import { getApiKey, getBase } from './api';
 import type { PendingApproval } from './api';
 import { ANSWER_READY_TITLE, notifyWhenAway } from './answer-notify';
@@ -74,11 +75,12 @@ function set(next: TalkLive): void {
     tellAnswer(next.talk);
   }
   if (next.talk.pending !== before) {
-    if (!keepAlive()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
+    // Only where Talk feeds the bell: a desktop owner's bell reads the computer's own engine.
+    if (!keepAlive() && approvalsOverTalk()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
     // The bell and the dock read the approvals source; it re-reads from here at once.
     void registry.refresh('approvals');
   }
-  if (next.talk.questions !== questions && !keepAlive()) {
+  if (next.talk.questions !== questions && !keepAlive() && approvalsOverTalk()) {
     // A session's question id is the same every time it asks: an answered one must ring again.
     for (const id of toldQuestions) if (!next.talk.questions.some((q) => q.id === id)) toldQuestions.delete(id);
     for (const n of untoldQuestions(next.talk.questions, toldQuestions)) void notifyWhenAway(n.title, n.body);

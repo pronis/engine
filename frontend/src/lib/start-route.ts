@@ -4,3 +4,8 @@
 export function startPath(ownerTalk: boolean, path: string): string | null {
   return ownerTalk && path === '/' ? '/talk' : null;
 }
+
+/** The Talk page is part of the owner view: when that view turns off while Talk is on screen, the app leaves it. */
+export function leavesTalk(wasOwner: boolean, owner: boolean, path: string): boolean {
+  return wasOwner && !owner && path === '/talk';
+}

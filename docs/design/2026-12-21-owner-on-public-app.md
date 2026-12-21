@@ -10,7 +10,8 @@ The Talk page, owner approvals over the Talk socket and the Talk sidebar entry e
 4. A desktop app on a model on this computer or an own API key: no door, no question asked, owner features stay off.
 5. An older door without the endpoint (404), a door that is down, slow or answers garbage: not owner, shown nowhere.
 6. The owner's existing owner APK (`VITE_OWNER_TALK=1`, updates from `android-owner.json`): behaves as today, no question asked.
-7. The door answer flips (a different Tailscale login on a reconnect): the UI follows the latest answer; the door refuses the socket regardless.
+7. The door answer flips (a different Tailscale login on a reconnect): the UI follows the latest answer; the door refuses the socket regardless. The door is asked again when the app comes back to the foreground, when the network returns, or on a retry after no answer, not on a timer: a door that stops saying yes takes Talk away only at the next of those.
+8. The app opens on Talk by itself only when the first door question of the run says yes; a yes that arrives after a wait or a no leaves the person on the page they began on.
 
 ## How it breaks
 
@@ -20,9 +21,9 @@ The Talk page, owner approvals over the Talk socket and the Talk sidebar entry e
 - Non-JSON, `owner: "true"` (a string), any 4xx: not owner. A timeout, a network error or a 5xx is no answer: a phone the same door already called its owner stays owner (it resumed before its network came back), every other phone stays not owner (vitest).
 - No answer at cold start (Tailscale still connecting; `online` never fires for a VPN): the app asks again after 5 s, doubling to 60 s, until the door answers; the retry stops when the app unmounts (vitest, fake timers).
 - A yes from door A followed by no answer from door B is not owner: the kept yes is for the same door only (vitest).
-- The owner turns off or the door changes while Talk is open: `stopTalk` closes the socket, forgets the told ids and the asked flag, and on Android stops the background listener and clears its saved address (`HaiKeepAlive.stop`), which since sticky restarts would otherwise reconnect to the old door until uninstall. A different door closes the old socket first. Not compiled or run on a device here.
+- The owner view turns off while Talk is open: `stopTalk` closes the socket, forgets the told ids and the asked flag, and on Android stops the background listener, clears its saved address and its approval and question notifications (`HaiKeepAlive.stop`, an `ACTION_STOP` intent, so a start sent a moment earlier still reaches `startForeground`); sticky restarts would otherwise reconnect to the old door until uninstall, and a card's button would restart the service. A service started with no address ends at once and is not sticky. The door changes while the person stays owner: `startTalk(newBase)` closes the old socket, clears the session and hands the new address to the listener (`keepAlive.start`); `stopTalk` does not run. Not compiled or run on a device here.
 - On the Talk page when the owner view turns off: the app goes to `/`, never a blank page.
-- A desktop owner keeps the computer's own engine approvals (`fetchPendingApprovals`); only the phone build reads approvals over the Talk socket (`approvalsOverTalk`).
+- A desktop owner keeps the computer's own engine approvals (`fetchPendingApprovals`); only the phone build reads approvals over the Talk socket (`approvalsOverTalk`), and only the phone build notifies Talk's approvals and questions (the bell cannot show them on desktop).
 - Talk must not start before a positive answer: no `startTalk()`, no socket (vitest).
 - Build flag forces owner on and asks nothing (vitest).
 - Public builds keep updating from GitHub; the owner update channel is untouched (existing `androidUpdate` tests).

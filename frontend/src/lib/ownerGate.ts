@@ -19,12 +19,18 @@ let confirmed = false;
 let confirmedBase: string | undefined;
 // Each question gets a number, so a slow answer never overrides a newer one.
 let asks = 0;
+// How many door questions have finished (an answer or none), and whether the yes came from the first.
+let finished = 0;
+let yesOnFirst = false;
 const listeners = new Set<() => void>();
 
 const forced = (): boolean => import.meta.env.VITE_OWNER_TALK === '1';
 
 /** Owner features are shown: the build says so, or the door said so. */
 export const isOwner = (): boolean => forced() || confirmed;
+
+/** The app opens on Talk only when the very first door question of the run said yes (or the build is the owner's): a yes that comes later, after a wait or a no, never moves a person off the page they began on. */
+export const yesWasFirstAnswer = (): boolean => forced() || yesOnFirst;
 
 /** The door's address the Talk socket opens on, when the door (not the build) made this app an owner's. */
 export const ownerBase = (): string | undefined => (forced() ? undefined : confirmedBase);
@@ -95,7 +101,11 @@ export async function refreshOwner(get: typeof fetch = fetch): Promise<boolean |
   // No answer (a phone resuming before its network is back) keeps what the same door last said;
   // the door still checks the login on every owner route.
   const yes = answer ?? (confirmed && confirmedBase === base);
-  if (mine === asks) setOwner(yes, base);
+  if (mine === asks) {
+    if (finished === 0) yesOnFirst = yes;
+    setOwner(yes, base);
+  }
+  finished++;
   if (mine !== asks) return isOwner();
   return answer === null ? null : yes;
 }

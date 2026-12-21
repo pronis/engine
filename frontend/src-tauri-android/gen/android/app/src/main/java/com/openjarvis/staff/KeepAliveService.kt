@@ -89,14 +89,24 @@ class KeepAliveService : Service() {
       stopSelf()
       return START_NOT_STICKY
     }
-    if (intent?.action == ACTION_ANSWER) {
-      answer(intent.getStringExtra(EXTRA_ID).orEmpty(), intent.getStringExtra(EXTRA_DECISION).orEmpty())
-    }
     // A restart after the system killed the process carries no intent: the last address is kept.
     val saved = getSharedPreferences(PREFS, MODE_PRIVATE)
     val next = intent?.getStringExtra(EXTRA_URL)?.also { saved.edit().putString(EXTRA_URL, it).apply() }
       ?: saved.getString(EXTRA_URL, null)
-    if (next != null && next != url) {
+    // Stopped by the page, or started with no address to listen on (a card pressed after the stop):
+    // startForeground has been called, as Android requires, so it can end now. Not sticky.
+    if (intent?.action == ACTION_STOP || next == null) {
+      // A start queued before the stop has just saved its address again.
+      if (intent?.action == ACTION_STOP) saved.edit().remove(EXTRA_URL).apply()
+      NotificationManagerCompat.from(this).cancelAll()
+      ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    if (intent?.action == ACTION_ANSWER) {
+      answer(intent.getStringExtra(EXTRA_ID).orEmpty(), intent.getStringExtra(EXTRA_DECISION).orEmpty())
+    }
+    if (next != url) {
       url = next
       socket?.close(1000, null)
       socket = null
@@ -410,6 +420,7 @@ class KeepAliveService : Service() {
     private const val ANSWER_ID = 4209
     private const val QUESTION_ID = 4210
     private const val ACTION_ANSWER = "com.openjarvis.staff.ANSWER"
+    private const val ACTION_STOP = "com.openjarvis.staff.STOP"
     private const val EXTRA_ID = "id"
     private const val EXTRA_DECISION = "decision"
     private const val NAME_WAIT_MS = 3_000L
@@ -437,11 +448,21 @@ class KeepAliveService : Service() {
       else context.startService(intent)
     }
 
-    // Sticky would restart the service with the saved address: clear it before stopping.
+    // Sticky would restart the service with the saved address: clear it before stopping. The stop is
+    // an intent, not stopService: a start the page sent a moment ago must reach startForeground
+    // first, or Android kills the app for a startForegroundService that never did. The service
+    // also clears its approval and question notifications, whose buttons would restart it.
     fun stop(context: Context) {
       context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(EXTRA_URL).apply()
       awaiting = false
-      context.stopService(Intent(context, KeepAliveService::class.java))
+      val intent = Intent(context, KeepAliveService::class.java).setAction(ACTION_STOP)
+      try {
+        context.startService(intent)
+      } catch (e: IllegalStateException) {
+        // The app is not in front, so the system refuses a start; nothing then waits on startForeground.
+        context.stopService(Intent(context, KeepAliveService::class.java))
+        NotificationManagerCompat.from(context).cancelAll()
+      }
     }
   }
 }

@@ -291,6 +291,34 @@ describe('watchOwner: a door that does not answer is asked again', () => {
     stop();
   });
 
+  it('an ask in flight when the app unmounts schedules no retry', async () => {
+    const g = await gate();
+    let fail: (e: Error) => void = () => {};
+    const get = vi.fn(() => new Promise<Response>((_, reject) => { fail = reject; }));
+    const stop = g.watchOwner(get as never);
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    fail(new TypeError('offline'));
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('the app coming back while a retry waits leaves one timer, not two', async () => {
+    const g = await gate();
+    const get = nothing();
+    const stop = g.watchOwner(get as never);
+    await vi.advanceTimersByTimeAsync(0);
+    listening.online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get).toHaveBeenCalledTimes(2);
+    // the first retry (5 s) was replaced by one 10 s after the second no-answer
+    await vi.advanceTimersByTimeAsync(9999);
+    expect(get).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(get).toHaveBeenCalledTimes(3);
+    stop();
+  });
+
   it('stops retrying and listening when the app unmounts', async () => {
     const g = await gate();
     const get = nothing();
@@ -300,5 +328,37 @@ describe('watchOwner: a door that does not answer is asked again', () => {
     await vi.advanceTimersByTimeAsync(300000);
     expect(get).toHaveBeenCalledTimes(1);
     expect(listening.online).toBeUndefined();
+  });
+});
+
+describe('yesWasFirstAnswer: only the first question of the run opens Talk by itself', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    engine = `${DOOR}/agent`;
+    vi.stubEnv('VITE_REMOTE_AGENT', '1');
+  });
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('a yes to the first question is the first answer', async () => {
+    const g = await gate();
+    await g.refreshOwner(answer({ owner: true }) as never);
+    expect(g.yesWasFirstAnswer()).toBe(true);
+  });
+
+  it.each([
+    ['no answer', vi.fn(async () => { throw new TypeError('offline'); })],
+    ['a no', answer({ owner: false })],
+  ])('a yes after %s is not', async (_name, first) => {
+    const g = await gate();
+    await g.refreshOwner(first as never);
+    await g.refreshOwner(answer({ owner: true }) as never);
+    expect(g.isOwner()).toBe(true);
+    expect(g.yesWasFirstAnswer()).toBe(false);
+  });
+
+  it('the owner build never waits for an answer', async () => {
+    vi.stubEnv('VITE_OWNER_TALK', '1');
+    const g = await gate();
+    expect(g.yesWasFirstAnswer()).toBe(true);
   });
 });

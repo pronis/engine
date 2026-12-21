@@ -8,6 +8,7 @@ let onFrame: (f: object) => void = () => {};
 const sent: object[] = [];
 vi.mock('./answer-notify', () => ({ notifyWhenAway, ANSWER_READY_TITLE: 'Answer ready' }));
 vi.mock('./api', () => ({ getBase: () => 'https://door.example:18710', getApiKey: () => 'token-one' }));
+vi.mock('./ownerGate', () => ({ approvalsOverTalk: () => true }));
 vi.mock('./sources', () => ({ registry: { refresh: async () => {} } }));
 const pushNotification = vi.fn();
 vi.mock('./store', () => ({ useAppStore: { getState: () => ({ pushNotification }) } }));

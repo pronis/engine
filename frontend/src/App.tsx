@@ -23,8 +23,8 @@ import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
-import { startPath } from './lib/start-route';
-import { followOwner, useOwner, useOwnerBase, watchOwner } from './lib/ownerGate';
+import { leavesTalk, startPath } from './lib/start-route';
+import { followOwner, useOwner, useOwnerBase, watchOwner, yesWasFirstAnswer } from './lib/ownerGate';
 
 // The Talk code ships in every build but loads only for the box's owner (the route below is mounted only then).
 const TalkPage = lazy(() => import('./pages/TalkPage'));
@@ -43,7 +43,7 @@ export default function App() {
   const wasOwner = useRef(owner);
   useEffect(() => {
     // The Talk route goes with the owner view: leave it rather than show a blank page.
-    if (wasOwner.current && !owner && window.location.pathname === '/talk') navigate('/', { replace: true });
+    if (leavesTalk(wasOwner.current, owner, window.location.pathname)) navigate('/', { replace: true });
     wasOwner.current = owner;
   }, [owner, navigate]);
   const opened = useRef(false);
@@ -52,7 +52,7 @@ export default function App() {
     // Once per run: a later `/` reached from the sidebar's Chat would bounce back to Talk.
     if (!opened.current) {
       opened.current = true;
-      const to = startPath(true, window.location.pathname);
+      const to = startPath(yesWasFirstAnswer(), window.location.pathname);
       if (to) navigate(to, { replace: true });
     }
     // An "Answer ready" notification tapped while the app runs (MainActivity.onNewIntent).
