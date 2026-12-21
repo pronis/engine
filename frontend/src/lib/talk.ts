@@ -1,8 +1,8 @@
 // The owner's phone build reads the cockpit's Talk thread over the door's /talk socket. The frames
 // are surface's AG-UI frames, reduced the way cockpit/app.js reduces them; this module is
-// reached only from pages/TalkPage.tsx, which only the VITE_OWNER_TALK build imports.
+// reached only for the box's owner: the door says so (lib/ownerGate.ts), or the build is the owner's own.
 
-/** Unique to this module: the bundle check greps for it to prove a friend's build carries no Talk code. */
+/** Unique to this module: marks the Talk page in the DOM. */
 export const TALK_MARK = 'pronis-owner-talk';
 
 export interface TalkTool {

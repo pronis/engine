@@ -149,7 +149,7 @@ uv run ruff check src/ tests/ --fix
 
 ## Building Documentation
 
-The documentation site uses [MkDocs Material](https://squidfunnel.com/mkdocs-material/).
+The documentation site uses [MkDocs Material](https://squidfunnel.com/mkdocs-material/). It is built locally; no workflow in this repository publishes it.
 
 ```bash
 # Install docs dependencies

@@ -1,8 +1,9 @@
 // The owner build's one Talk socket, opened when the app starts rather than when the Talk page
 // mounts: the approvals bell, the dock's approvals list and the "Approval waiting" notification
-// then work from every page. Reached only through dynamic imports behind VITE_OWNER_TALK, so a
-// friend's build carries none of it.
+// then work from every page. Reached only through dynamic imports once the door has said the
+// person is the box's owner (ownerGate.ts), so a guest's app never opens it.
 import { useSyncExternalStore } from 'react';
+import { approvalsOverTalk } from './ownerGate';
 import { getApiKey, getBase } from './api';
 import type { PendingApproval } from './api';
 import { ANSWER_READY_TITLE, notifyWhenAway } from './answer-notify';
@@ -21,6 +22,8 @@ export interface TalkLive {
 
 let live: TalkLive = { talk: initialTalk, status: 'connecting', reason: '' };
 let link: TalkLink | null = null;
+// The door address the open socket was made for.
+let linkBase: string | undefined;
 const listeners = new Set<() => void>();
 // Approval ids already told about: one notification per id for the life of the app.
 const told = new Set<string>();
@@ -28,7 +31,7 @@ const toldQuestions = new Set<string>();
 
 // The Android shell's background listener (MainActivity.KeepAlive); absent elsewhere. Where it
 // exists it tells approvals itself, so the page stays quiet and nothing rings twice.
-const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: string): void; asked?(): void } }).HaiKeepAlive;
+const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: string): void; stop?(): void; asked?(): void } }).HaiKeepAlive;
 // A question asked from this app and not yet answered: only its answer is told, never the turns
 // the owner runs at his desk in the cockpit.
 let asked = false;
@@ -72,11 +75,12 @@ function set(next: TalkLive): void {
     tellAnswer(next.talk);
   }
   if (next.talk.pending !== before) {
-    if (!keepAlive()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
+    // Only where Talk feeds the bell: a desktop owner's bell reads the computer's own engine.
+    if (!keepAlive() && approvalsOverTalk()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
     // The bell and the dock read the approvals source; it re-reads from here at once.
     void registry.refresh('approvals');
   }
-  if (next.talk.questions !== questions && !keepAlive()) {
+  if (next.talk.questions !== questions && !keepAlive() && approvalsOverTalk()) {
     // A session's question id is the same every time it asks: an answered one must ring again.
     for (const id of toldQuestions) if (!next.talk.questions.some((q) => q.id === id)) toldQuestions.delete(id);
     for (const n of untoldQuestions(next.talk.questions, toldQuestions)) void notifyWhenAway(n.title, n.body);
@@ -84,13 +88,19 @@ function set(next: TalkLive): void {
   for (const l of listeners) l();
 }
 
-/** Open the socket once; later calls do nothing. On Android it also hands the address to the
- * shell's background listener, which notifies approvals once the system has frozen this page. */
-export function startTalk(): void {
-  if (link) return;
+/** Open the socket once; a later call for the same door (or none) does nothing, one for another
+ * door closes the old socket first. On Android it also hands the address to the shell's
+ * background listener, which notifies approvals once the system has frozen this page. */
+export function startTalk(given?: string): void {
+  if (link && (given === undefined || given === linkBase)) return;
+  if (link) {
+    clearSession();
+    set({ talk: initialTalk, status: 'connecting', reason: '' });
+  }
+  const base = given ?? getBase();
   let url: string;
   try {
-    url = talkSocketUrl(getBase());
+    url = talkSocketUrl(base);
   } catch {
     set({ ...live, status: 'refused', reason: 'No door address in this build' });
     return;
@@ -102,11 +112,12 @@ export function startTalk(): void {
   }
   const store = storage();
   if (store) {
-    copyAt = copyKey(getBase(), getApiKey());
+    copyAt = copyKey(base, getApiKey());
     copy = loadCopy(store, copyAt);
     dropOtherCopies(store, copyAt);
     set({ ...live, talk: seedTalk(copy) });
   }
+  linkBase = base;
   link = connectTalk(
     url,
     (frame) => {
@@ -126,6 +137,30 @@ export function startTalk(): void {
     },
     (status, reason) => set({ ...live, status, reason }),
   );
+}
+
+// Everything one door's session kept, so the next session (another door, or a later yes) starts clean.
+function clearSession(): void {
+  link?.close();
+  link = null;
+  linkBase = undefined;
+  copy = null;
+  copyAt = null;
+  told.clear();
+  toldQuestions.clear();
+  asked = false;
+  viewedSteps = null;
+}
+
+/** Close the socket and forget the thread: the door no longer says this is the owner's app. The Android shell's background listener is stopped too, and forgets its address, or it would reconnect to the old door until uninstall. */
+export function stopTalk(): void {
+  clearSession();
+  try {
+    keepAlive()?.stop?.();
+  } catch {
+    // a bridge error never stops the page
+  }
+  set({ talk: initialTalk, status: 'connecting', reason: '' });
 }
 
 export function sendTalk(frame: Frame): boolean {
