@@ -17,7 +17,7 @@ The Talk page, owner approvals over the Talk socket and the Talk sidebar entry e
 - Older door lacks `/owner`: 404 reads as not owner (vitest).
 - Door older app: the new route is one more route; no existing route changes (context tests).
 - Stranger without a login header, a guest login, a web-door login: every owner-only route refuses (context tests: `/talk`, `/owner`, the `-owner` update files, `/agent` writes).
-- Timeout, network error, non-JSON, `owner: "true"` (a string): not owner (vitest).
+- Non-JSON, `owner: "true"` (a string), any 4xx: not owner. A timeout, a network error or a 5xx is no answer: a phone the same door already called its owner stays owner (it resumed before its network came back), every other phone stays not owner (vitest).
 - Talk must not start before a positive answer: no `startTalk()`, no socket (vitest).
 - Build flag forces owner on and asks nothing (vitest).
 - Public builds keep updating from GitHub; the owner update channel is untouched (existing `androidUpdate` tests).
@@ -26,6 +26,6 @@ The Talk page, owner approvals over the Talk socket and the Talk sidebar entry e
 ## Chunks
 
 1. Door `GET /owner` (context): answers `{"owner": bool}` for the caller's Tailscale login, app origin only. Done when the tests of every owner-only route refusing a stranger and a guest pass, and the full context suite and `.conductor-check` are green.
-2. App runtime gate (`frontend/src/lib/ownerGate.ts`): asks the door after connecting and on return to the app, fails closed. Done when its vitest cases (yes, no, error, old door, build flag) pass.
+2. App runtime gate (`frontend/src/lib/ownerGate.ts`): asks the door after connecting and on return to the app; only an answer from the door changes the result, and a phone never told yes stays not owner. Done when its vitest cases (yes, no, error, old door, build flag) pass.
 3. Wire the five build-flag sites onto the gate (`App.tsx`, `Sidebar.tsx`, `ApprovalsTab.tsx`, `sources.ts`, `talkLive.ts`); Talk code stays lazily loaded. Done when vitest, `tsc --noEmit` and the production build pass.
 4. Docs: `scripts/phone-check/README.md`; pronis docs named in the report.

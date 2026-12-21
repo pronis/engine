@@ -58,11 +58,17 @@ export async function ownerDoor(): Promise<string | null> {
   }
 }
 
-/** True only when the door answers 200 with `{"owner": true}`; an older door (404), a timeout, a refusal or anything else is false. */
-export async function askDoor(door: string, get: typeof fetch = fetch): Promise<boolean> {
+/** True only when the door answers 200 with `{"owner": true}`; any other answer (an older door's 404, a refusal, a guest) is false. Null when the door gave no answer: a timeout, the network, a 5xx from a door that is starting. */
+export async function askDoor(door: string, get: typeof fetch = fetch): Promise<boolean | null> {
+  let res: Response;
   try {
-    const res = await get(`${door}/owner`, { cache: 'no-store', signal: AbortSignal.timeout(ASK_TIMEOUT_MS) });
-    if (!res.ok) return false;
+    res = await get(`${door}/owner`, { cache: 'no-store', signal: AbortSignal.timeout(ASK_TIMEOUT_MS) });
+  } catch {
+    return null;
+  }
+  if (res.status >= 500) return null;
+  if (!res.ok) return false;
+  try {
     return (await res.json())?.owner === true;
   } catch {
     return false;
@@ -74,8 +80,12 @@ export async function refreshOwner(get: typeof fetch = fetch): Promise<boolean> 
   if (forced()) return true;
   const mine = ++asks;
   const door = await ownerDoor();
-  const yes = door ? await askDoor(door, get) : false;
-  if (mine === asks) setOwner(yes, door ? `${door}/agent` : undefined);
+  const base = door ? `${door}/agent` : undefined;
+  const answer = door ? await askDoor(door, get) : false;
+  // No answer (a phone resuming before its network is back) keeps what the same door last said;
+  // the door still checks the login on every owner route.
+  const yes = answer ?? (confirmed && confirmedBase === base);
+  if (mine === asks) setOwner(yes, base);
   return mine === asks ? yes : isOwner();
 }
 

@@ -44,10 +44,17 @@ describe('ownerGate', () => {
     ['an empty object', answer({})],
     ['null', answer('null')],
     ['not JSON', answer('<html>')],
-    ['a network error', vi.fn(async () => { throw new TypeError('offline'); })],
   ])('says not owner for %s', async (_name, get) => {
     const { askDoor } = await gate();
     expect(await askDoor(DOOR, get as never)).toBe(false);
+  });
+
+  it.each([
+    ['a network error', vi.fn(async () => { throw new TypeError('offline'); })],
+    ['a 502 from a door that is starting', answer({ error: 'x' }, 502)],
+  ])('has no answer for %s', async (_name, get) => {
+    const { askDoor } = await gate();
+    expect(await askDoor(DOOR, get as never)).toBeNull();
   });
 
   it('asks the door at /owner, uncached, with a timeout', async () => {
@@ -77,9 +84,17 @@ describe('ownerGate', () => {
     expect(g.isOwner()).toBe(false);
   });
 
-  it('a failed check after a yes turns the owner view off (fail closed)', async () => {
+  it('a check the door never answered keeps an owner an owner (a phone resuming offline)', async () => {
     const g = await gate();
     await g.refreshOwner(answer({ owner: true }) as never);
+    await g.refreshOwner(vi.fn(async () => { throw new TypeError('offline'); }) as never);
+    expect(g.isOwner()).toBe(true);
+    await g.refreshOwner(answer({ owner: false }) as never);
+    expect(g.isOwner()).toBe(false);
+  });
+
+  it('a phone that was never told yes stays not owner when the door does not answer', async () => {
+    const g = await gate();
     await g.refreshOwner(vi.fn(async () => { throw new TypeError('offline'); }) as never);
     expect(g.isOwner()).toBe(false);
   });
