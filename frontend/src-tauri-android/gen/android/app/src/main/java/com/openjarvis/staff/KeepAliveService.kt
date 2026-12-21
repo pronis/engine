@@ -86,7 +86,8 @@ class KeepAliveService : Service() {
         if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0)
     } catch (e: RuntimeException) {
       // Android 12+ may refuse a restart from the background; the page starts it again when opened.
-      stopSelf()
+      if (intent?.action == ACTION_STOP) clearCards(this)
+      stopSelf(startId)
       return START_NOT_STICKY
     }
     // A restart after the system killed the process carries no intent: the last address is kept.
@@ -98,9 +99,10 @@ class KeepAliveService : Service() {
     if (intent?.action == ACTION_STOP || next == null) {
       // A start queued before the stop has just saved its address again.
       if (intent?.action == ACTION_STOP) saved.edit().remove(EXTRA_URL).apply()
-      NotificationManagerCompat.from(this).cancelAll()
+      clearCards(this)
       ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-      stopSelf()
+      // With its id: a start queued after this stop still runs and reaches startForeground.
+      stopSelf(startId)
       return START_NOT_STICKY
     }
     if (intent?.action == ACTION_ANSWER) {
@@ -461,8 +463,16 @@ class KeepAliveService : Service() {
       } catch (e: IllegalStateException) {
         // The app is not in front, so the system refuses a start; nothing then waits on startForeground.
         context.stopService(Intent(context, KeepAliveService::class.java))
-        NotificationManagerCompat.from(context).cancelAll()
+        clearCards(context)
       }
+    }
+
+    // Only the approval and question cards, whose buttons would restart the service; "Answer ready" stays.
+    private fun clearCards(context: Context) {
+      val manager = NotificationManagerCompat.from(context)
+      context.getSystemService(NotificationManager::class.java).activeNotifications
+        .filter { it.id == APPROVAL_ID || it.id == QUESTION_ID }
+        .forEach { manager.cancel(it.tag, it.id) }
     }
   }
 }
