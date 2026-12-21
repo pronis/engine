@@ -1,0 +1,31 @@
+# Owner features on the public app
+
+The Talk page, owner approvals over the Talk socket and the Talk sidebar entry exist only in a build made with `VITE_OWNER_TALK=1`. Every person who runs their own Pronis box should get them from the one public download: the app shows them when the box it is connected to says the signed-in person is that box's owner. The door (pronis `context`, `guests.py`) decides; the app's flag only decides what to show.
+
+## Usage list
+
+1. The owner on their phone over Tailscale, public app: the door answers `owner: true`, Talk starts, the sidebar shows Talk, approvals come over the Talk socket.
+2. A guest with the same app on the same door: the door answers `owner: false`; nothing of Talk loads or starts, no error is shown.
+3. The owner's desktop app on the box's door (a saved guest door profile): asked through the door of `guest_door`, same answer as the phone.
+4. A desktop app on a model on this computer or an own API key: no door, no question asked, owner features stay off.
+5. An older door without the endpoint (404), a door that is down, slow or answers garbage: not owner, shown nowhere.
+6. The owner's existing owner APK (`VITE_OWNER_TALK=1`, updates from `android-owner.json`): behaves as today, no question asked.
+7. The door answer flips (a different Tailscale login on a reconnect): the UI follows the latest answer; the door refuses the socket regardless.
+
+## How it breaks
+
+- Older door lacks `/owner`: 404 reads as not owner (vitest).
+- Door older app: the new route is one more route; no existing route changes (context tests).
+- Stranger without a login header, a guest login, a web-door login: every owner-only route refuses (context tests: `/talk`, `/owner`, the `-owner` update files, `/agent` writes).
+- Timeout, network error, non-JSON, `owner: "true"` (a string): not owner (vitest).
+- Talk must not start before a positive answer: no `startTalk()`, no socket (vitest).
+- Build flag forces owner on and asks nothing (vitest).
+- Public builds keep updating from GitHub; the owner update channel is untouched (existing `androidUpdate` tests).
+- Skipped, named: no real Android device run, no real Tailscale.
+
+## Chunks
+
+1. Door `GET /owner` (context): answers `{"owner": bool}` for the caller's Tailscale login, app origin only. Done when the tests of every owner-only route refusing a stranger and a guest pass, and the full context suite and `.conductor-check` are green.
+2. App runtime gate (`frontend/src/lib/ownerGate.ts`): asks the door after connecting and on return to the app, fails closed. Done when its vitest cases (yes, no, error, old door, build flag) pass.
+3. Wire the five build-flag sites onto the gate (`App.tsx`, `Sidebar.tsx`, `ApprovalsTab.tsx`, `sources.ts`, `talkLive.ts`); Talk code stays lazily loaded. Done when vitest, `tsc --noEmit` and the production build pass.
+4. Docs: `scripts/phone-check/README.md`; pronis docs named in the report.
