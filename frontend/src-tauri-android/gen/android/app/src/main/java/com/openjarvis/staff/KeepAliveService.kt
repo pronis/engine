@@ -109,6 +109,8 @@ class KeepAliveService : Service() {
       told.clear()
       cards.clear()
       questions.clear()
+      naming = false
+      turn = false
       ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
       // With its id: a start queued after this stop still runs and reaches startForeground.
       stopSelf(startId)
@@ -337,8 +339,12 @@ class KeepAliveService : Service() {
   }
 
   private fun shown(kind: Int): Set<String> =
-    getSystemService(NotificationManager::class.java).activeNotifications
-      .filter { it.id == kind }.mapNotNull { it.tag }.toSet()
+    try {
+      getSystemService(NotificationManager::class.java).activeNotifications
+        .filter { it.id == kind }.mapNotNull { it.tag }.toSet()
+    } catch (e: RuntimeException) {
+      emptySet() // some systems refuse the listing; never crash the listener over it
+    }
 
   // Answered anywhere: its notification has nothing left to ask, and the same session may ask again.
   private fun answeredQuestion(id: String) {
