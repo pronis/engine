@@ -81,13 +81,21 @@ class KeepAliveService : Service() {
       .setPriority(NotificationCompat.PRIORITY_MIN)
       .setCategory(NotificationCompat.CATEGORY_SERVICE)
       .build()
-    ServiceCompat.startForeground(this, ID, notification,
-      if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0)
-    if (intent?.action == ACTION_ANSWER) {
-      answer(intent.getStringExtra(EXTRA_ID).orEmpty(), intent.getStringExtra(EXTRA_DECISION).orEmpty())
+    try {
+      ServiceCompat.startForeground(this, ID, notification,
+        if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0)
+    } catch (e: RuntimeException) {
+      // Android 12+ may refuse a restart from the background; the page starts it again when opened.
+      stopSelf()
       return START_NOT_STICKY
     }
-    val next = intent?.getStringExtra(EXTRA_URL)
+    if (intent?.action == ACTION_ANSWER) {
+      answer(intent.getStringExtra(EXTRA_ID).orEmpty(), intent.getStringExtra(EXTRA_DECISION).orEmpty())
+    }
+    // A restart after the system killed the process carries no intent: the last address is kept.
+    val saved = getSharedPreferences(PREFS, MODE_PRIVATE)
+    val next = intent?.getStringExtra(EXTRA_URL)?.also { saved.edit().putString(EXTRA_URL, it).apply() }
+      ?: saved.getString(EXTRA_URL, null)
     if (next != null && next != url) {
       url = next
       socket?.close(1000, null)
@@ -99,8 +107,9 @@ class KeepAliveService : Service() {
       main.removeCallbacks(connect)
       open()
     }
-    // Not sticky: a restart without the page has no address to connect to.
-    return START_NOT_STICKY
+    // Sticky: killed in the background (2026-12-20, nothing listened for 20 hours), the system
+    // restarts it with the saved address, so approvals reach the phone without opening the app.
+    return START_STICKY
   }
 
   override fun onDestroy() {
@@ -405,6 +414,7 @@ class KeepAliveService : Service() {
     private const val EXTRA_DECISION = "decision"
     private const val NAME_WAIT_MS = 3_000L
     private const val EXTRA_URL = "url"
+    private const val PREFS = "keep_alive"
     private const val RETRY_MIN_MS = 1_000L
     private const val RETRY_MAX_MS = 60_000L
 
