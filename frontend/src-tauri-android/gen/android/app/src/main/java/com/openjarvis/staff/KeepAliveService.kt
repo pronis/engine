@@ -100,6 +100,15 @@ class KeepAliveService : Service() {
       // A start queued before the stop has just saved its address again.
       if (intent?.action == ACTION_STOP) saved.edit().remove(EXTRA_URL).apply()
       clearCards(this)
+      // A start delivered after this one keeps the process: it must reconnect and post its cards afresh.
+      main.removeCallbacksAndMessages(null)
+      socket?.close(1000, null)
+      socket = null
+      url = null
+      pending.clear()
+      told.clear()
+      cards.clear()
+      questions.clear()
       ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
       // With its id: a start queued after this stop still runs and reaches startForeground.
       stopSelf(startId)
@@ -470,9 +479,13 @@ class KeepAliveService : Service() {
     // Only the approval and question cards, whose buttons would restart the service; "Answer ready" stays.
     private fun clearCards(context: Context) {
       val manager = NotificationManagerCompat.from(context)
-      context.getSystemService(NotificationManager::class.java).activeNotifications
-        .filter { it.id == APPROVAL_ID || it.id == QUESTION_ID }
-        .forEach { manager.cancel(it.tag, it.id) }
+      try {
+        context.getSystemService(NotificationManager::class.java).activeNotifications
+          .filter { it.id == APPROVAL_ID || it.id == QUESTION_ID }
+          .forEach { manager.cancel(it.tag, it.id) }
+      } catch (e: RuntimeException) {
+        // Some systems refuse the listing; a stop is best effort and never takes the app down.
+      }
     }
   }
 }
