@@ -4,7 +4,7 @@ import { approveAction, denyAction } from '../../lib/api';
 import type { PendingApproval } from '../../lib/api';
 import { registry, useSource } from '../../lib/sources';
 import { useAppStore } from '../../lib/store';
-import { isOwner } from '../../lib/ownerGate';
+import { approvalsOverTalk } from '../../lib/ownerGate';
 import { SurfaceFrame } from '../SurfaceFrame';
 
 const TIER_STYLES: Record<string, { label: string; color: string; bg: string }> = {
@@ -63,7 +63,7 @@ function ApprovalRow({ action, last }: { action: PendingApproval; last: boolean 
   const decide = async (decision: 'approved' | 'denied') => {
     setBusy(true);
     try {
-      if (isOwner()) {
+      if (approvalsOverTalk()) {
         // The row is the main engine's, relayed by the Talk socket: answered there, as the Talk card is.
         const { answerApproval } = await import('../../lib/talkLive');
         if (!answerApproval(action.id, decision === 'approved' ? 'approve' : 'deny')) throw new Error('Talk is not connected');

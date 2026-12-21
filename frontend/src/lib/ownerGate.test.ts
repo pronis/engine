@@ -99,6 +99,40 @@ describe('ownerGate', () => {
     expect(g.isOwner()).toBe(false);
   });
 
+  it('a yes from door A, then no answer from door B, is not owner (the previous yes is for the same door only)', async () => {
+    const g = await gate();
+    await g.refreshOwner(answer({ owner: true }) as never);
+    expect(g.isOwner()).toBe(true);
+    engine = 'https://other.example/agent';
+    expect(await g.refreshOwner(vi.fn(async () => { throw new TypeError('offline'); }) as never)).toBeNull();
+    expect(g.isOwner()).toBe(false);
+    expect(g.ownerBase()).toBeUndefined();
+  });
+
+  it('reports no answer as null, never as false', async () => {
+    const g = await gate();
+    expect(await g.refreshOwner(vi.fn(async () => { throw new TypeError('offline'); }) as never)).toBeNull();
+    expect(await g.refreshOwner(answer({ owner: false }) as never)).toBe(false);
+    expect(await g.refreshOwner(answer({ owner: true }) as never)).toBe(true);
+  });
+
+  it('approvals come over Talk only on the phone build, for an owner', async () => {
+    const g = await gate();
+    await g.refreshOwner(answer({ owner: true }) as never);
+    expect(g.approvalsOverTalk()).toBe(true);
+    vi.stubEnv('VITE_REMOTE_AGENT', '');
+    expect(g.approvalsOverTalk()).toBe(false);
+    vi.stubEnv('VITE_REMOTE_AGENT', '1');
+    await g.refreshOwner(answer({ owner: false }) as never);
+    expect(g.approvalsOverTalk()).toBe(false);
+  });
+
+  it('the owner build keeps approvals on Talk', async () => {
+    vi.stubEnv('VITE_OWNER_TALK', '1');
+    const g = await gate();
+    expect(g.approvalsOverTalk()).toBe(true);
+  });
+
   it('a slow older answer never overrides a newer one', async () => {
     const g = await gate();
     let release: (r: Response) => void = () => {};
@@ -168,11 +202,103 @@ describe('followOwner: Talk does not start for a non-owner', () => {
     expect(stopTalk).not.toHaveBeenCalled();
   });
 
+  it('follows a door that changes while the person stays owner', async () => {
+    engine = `${DOOR}/agent`;
+    vi.stubEnv('VITE_REMOTE_AGENT', '1');
+    const g = await gate();
+    await g.refreshOwner(answer({ owner: true }) as never);
+    await g.followOwner(true);
+    expect(startTalk).toHaveBeenLastCalledWith(`${DOOR}/agent`);
+    engine = 'https://other.example/agent';
+    await g.refreshOwner(answer({ owner: true }) as never);
+    expect(g.ownerBase()).toBe('https://other.example/agent');
+    await g.followOwner(true);
+    expect(startTalk).toHaveBeenLastCalledWith('https://other.example/agent');
+    vi.unstubAllEnvs();
+  });
+
   it('starts Talk for an owner, and stops it when the door later says no', async () => {
     const { followOwner } = await gate();
     await followOwner(true);
     expect(startTalk).toHaveBeenCalledTimes(1);
     await followOwner(false);
     expect(stopTalk).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('watchOwner: a door that does not answer is asked again', () => {
+  const nothing = () => vi.fn<() => Promise<Response>>(async () => { throw new TypeError('offline'); });
+  const listening: Record<string, () => void> = {};
+
+  beforeEach(() => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    engine = `${DOOR}/agent`;
+    vi.stubEnv('VITE_REMOTE_AGENT', '1');
+    vi.stubGlobal('window', {
+      addEventListener: (k: string, f: () => void) => { listening[k] = f; },
+      removeEventListener: (k: string) => { delete listening[k]; },
+    });
+    vi.stubGlobal('document', {
+      visibilityState: 'visible',
+      addEventListener: (k: string, f: () => void) => { listening[k] = f; },
+      removeEventListener: (k: string) => { delete listening[k]; },
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('retries after 5 s, doubling to a 60 s cap, and becomes owner once the door answers', async () => {
+    const g = await gate();
+    const get = nothing();
+    const stop = g.watchOwner(get as never);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get).toHaveBeenCalledTimes(1);
+    let calls = 1;
+    for (const wait of [5000, 10000, 20000, 40000, 60000, 60000]) {
+      await vi.advanceTimersByTimeAsync(wait - 1);
+      expect(get).toHaveBeenCalledTimes(calls);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(get).toHaveBeenCalledTimes(++calls);
+    }
+    get.mockImplementation(async () => new Response(JSON.stringify({ owner: true })));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(g.isOwner()).toBe(true);
+    const done = get.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(get).toHaveBeenCalledTimes(done);
+    stop();
+  });
+
+  it('an answer of no also ends the retries, and the wait starts over after an answer', async () => {
+    const g = await gate();
+    const get = nothing();
+    const stop = g.watchOwner(get as never);
+    await vi.advanceTimersByTimeAsync(5000 + 10000);
+    expect(get).toHaveBeenCalledTimes(3);
+    get.mockImplementation(async () => new Response(JSON.stringify({ owner: false })));
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(get).toHaveBeenCalledTimes(4);
+    get.mockImplementation(async () => { throw new TypeError('offline'); });
+    listening.online();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(get).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(get).toHaveBeenCalledTimes(6);
+    stop();
+  });
+
+  it('stops retrying and listening when the app unmounts', async () => {
+    const g = await gate();
+    const get = nothing();
+    const stop = g.watchOwner(get as never);
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    await vi.advanceTimersByTimeAsync(300000);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(listening.online).toBeUndefined();
   });
 });

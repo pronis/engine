@@ -24,7 +24,7 @@ import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
 import { startPath } from './lib/start-route';
-import { followOwner, refreshOwner, useOwner } from './lib/ownerGate';
+import { followOwner, useOwner, useOwnerBase, watchOwner } from './lib/ownerGate';
 
 // The Talk code ships in every build but loads only for the box's owner (the route below is mounted only then).
 const TalkPage = lazy(() => import('./pages/TalkPage'));
@@ -33,12 +33,19 @@ export default function App() {
   // The owner's Talk socket opens once the door says this person owns the box (or at once in the
   // owner's own build), so the approvals bell and its notification work from every page.
   const owner = useOwner();
+  const ownerBase = useOwnerBase();
   useEffect(() => {
     void followOwner(owner);
     // The approvals list comes from another place for an owner, so it is read again.
     registry.refresh('approvals');
-  }, [owner]);
+  }, [owner, ownerBase]);
   const navigate = useNavigate();
+  const wasOwner = useRef(owner);
+  useEffect(() => {
+    // The Talk route goes with the owner view: leave it rather than show a blank page.
+    if (wasOwner.current && !owner && window.location.pathname === '/talk') navigate('/', { replace: true });
+    wasOwner.current = owner;
+  }, [owner, navigate]);
   const opened = useRef(false);
   useEffect(() => {
     if (!owner) return;
@@ -57,18 +64,7 @@ export default function App() {
   const [door, setDoor] = useState(engineUrl);
   const [setupDone, setSetupDone] = useState(!isTauri() && (!phoneBuild() || !!engineUrl()));
   // Asked once the app is connected (setup done), and again when the network or the app comes back.
-  useEffect(() => {
-    if (!setupDone) return;
-    const ask = () => { void refreshOwner(); };
-    const seen = () => { if (document.visibilityState === 'visible') ask(); };
-    ask();
-    window.addEventListener('online', ask);
-    document.addEventListener('visibilitychange', seen);
-    return () => {
-      window.removeEventListener('online', ask);
-      document.removeEventListener('visibilitychange', seen);
-    };
-  }, [setupDone]);
+  useEffect(() => (setupDone ? watchOwner() : undefined), [setupDone]);
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);
     // Only fire once per install — guard against setup screen re-appearing

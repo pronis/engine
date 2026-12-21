@@ -11,7 +11,7 @@ import { hiddenInGuestMode, useGuestMode } from './guest';
 import { savedLang, type Lang } from './guestGuide';
 import { MODEL_DOWN } from './chat-error';
 import { watchHidden, whenResumed } from './resume';
-import { isOwner } from './ownerGate';
+import { approvalsOverTalk } from './ownerGate';
 
 /** `starting`: the probe failed before the engine ever answered, so the source is loading, not down. */
 export type SourceState = 'ok' | 'empty' | 'offline' | 'absent' | 'starting';
@@ -260,8 +260,8 @@ export const SOURCES: SourceDef[] = [
     fix: '/settings',
     intervalMs: 10000,
     probe: async () => {
-      // The owner's own approvals come over the Talk socket; `/agent` is his small per-login engine.
-      const pending = isOwner()
+      // The phone owner's approvals come over the Talk socket; `/agent` is his small per-login engine.
+      const pending = approvalsOverTalk()
         ? (await import('./talkLive')).pendingApprovals()
         : await fetchPendingApprovals();
       return { state: pending.length ? 'ok' : 'empty', data: pending };

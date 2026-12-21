@@ -18,6 +18,11 @@ The Talk page, owner approvals over the Talk socket and the Talk sidebar entry e
 - Door older app: the new route is one more route; no existing route changes (context tests).
 - Stranger without a login header, a guest login, a web-door login: every owner-only route refuses (context tests: `/talk`, `/owner`, the `-owner` update files, `/agent` writes).
 - Non-JSON, `owner: "true"` (a string), any 4xx: not owner. A timeout, a network error or a 5xx is no answer: a phone the same door already called its owner stays owner (it resumed before its network came back), every other phone stays not owner (vitest).
+- No answer at cold start (Tailscale still connecting; `online` never fires for a VPN): the app asks again after 5 s, doubling to 60 s, until the door answers; the retry stops when the app unmounts (vitest, fake timers).
+- A yes from door A followed by no answer from door B is not owner: the kept yes is for the same door only (vitest).
+- The owner turns off or the door changes while Talk is open: `stopTalk` closes the socket, forgets the told ids and the asked flag, and on Android stops the background listener and clears its saved address (`HaiKeepAlive.stop`), which since sticky restarts would otherwise reconnect to the old door until uninstall. A different door closes the old socket first. Not compiled or run on a device here.
+- On the Talk page when the owner view turns off: the app goes to `/`, never a blank page.
+- A desktop owner keeps the computer's own engine approvals (`fetchPendingApprovals`); only the phone build reads approvals over the Talk socket (`approvalsOverTalk`).
 - Talk must not start before a positive answer: no `startTalk()`, no socket (vitest).
 - Build flag forces owner on and asks nothing (vitest).
 - Public builds keep updating from GitHub; the owner update channel is untouched (existing `androidUpdate` tests).

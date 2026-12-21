@@ -436,5 +436,12 @@ class KeepAliveService : Service() {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
       else context.startService(intent)
     }
+
+    // Sticky would restart the service with the saved address: clear it before stopping.
+    fun stop(context: Context) {
+      context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(EXTRA_URL).apply()
+      awaiting = false
+      context.stopService(Intent(context, KeepAliveService::class.java))
+    }
   }
 }

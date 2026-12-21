@@ -11,7 +11,7 @@ available, the app prompts the user to download and install it.
 on launch / every 30 min
         │
         ▼
-GET https://github.com/open-jarvis/OpenJarvis/releases/download/desktop-latest/latest.json
+GET https://github.com/pronis/pronis/releases/latest/download/latest.json
         │
         ▼
 Parse manifest: { "version": "X.Y.Z", "platforms": { ... } }
@@ -36,34 +36,7 @@ so an ARM64 app cannot be offered an x64 package by the release manifest.
 
 ## How releases reach the update endpoint
 
-The `Desktop Build & Release` GitHub Action
-([`.github/workflows/desktop.yml`](../.github/workflows/desktop.yml))
-builds signed binaries plus a `latest.json` manifest with the
-`tauri-action` step (`includeUpdaterJson: true` generates the manifest
-automatically). Where it publishes depends on the trigger.
-
-Three release streams exist:
-
-- **`desktop-latest`** (stable auto-update channel): **this is the
-  channel the installed app polls.** It is *not* built directly —
-  instead, when a stable `desktop-vX.Y.Z` release is published, the
-  `refresh-stable-channel` job copies that release's `latest.json`
-  into `desktop-latest`. So the app is only ever offered vetted stable
-  builds, and `latest.json` here points at the current `desktop-v*`
-  assets.
-- **`desktop-vX.Y.Z`** (tagged stable): created when someone pushes a
-  `desktop-v*` git tag. The user-facing stable release with full
-  installers; also the source of truth the stable channel mirrors.
-- **`desktop-edge`** (rolling pre-release): rebuilt on every push to
-  `main` (via the `autotag` → `desktop.yml` dispatch) and on manual
-  `workflow_dispatch`. Carries the most recent CI build for testers.
-  The shipped app does **not** poll this stream, so dev builds never
-  auto-install onto stable users.
-
-This split means security and telemetry-policy fixes reach users on
-the next **stable** `desktop-v*` tag — cut one to ship an update.
-Edge builds are available for anyone who wants to test `main` ahead of
-a stable tag, without risking the stable population.
+Releases are built by `pronis/pronis`'s `.github/workflows/app-release.yml` when an `app-v*` tag is pushed there; it builds this repository at the commit pinned in its `docs/releases/engine-commit`, signs the binaries with `tauri-action` and publishes them with a `latest.json` manifest. This repository no longer has a desktop release workflow, so nothing here builds or publishes a release.
 
 ## Signing
 
@@ -104,7 +77,7 @@ builds (where `import.meta.env.VITE_OPENJARVIS_NO_UPDATER` will be
 
 ```bash
 # Download the latest manifest and confirm it parses cleanly
-curl -fsSL https://github.com/open-jarvis/OpenJarvis/releases/download/desktop-latest/latest.json | jq .
+curl -fsSL https://github.com/pronis/pronis/releases/latest/download/latest.json | jq .
 
 # Fields:
 #   version       — semver string, must match the tag (without leading "v")
@@ -114,9 +87,9 @@ curl -fsSL https://github.com/open-jarvis/OpenJarvis/releases/download/desktop-l
 #                   each entry has { signature: "...", url: "..." }
 ```
 
-A 404 on the manifest URL means the most recent desktop CI run
-didn't complete or didn't have signing secrets — check the
-`Desktop Build & Release` workflow logs.
+A 404 on the manifest URL means the most recent `app-v*` release run
+didn't complete or didn't have signing secrets: check the `app-release.yml`
+run logs in `pronis/pronis`.
 
 ## Building against a private engine fork
 

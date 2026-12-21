@@ -21,6 +21,8 @@ export interface TalkLive {
 
 let live: TalkLive = { talk: initialTalk, status: 'connecting', reason: '' };
 let link: TalkLink | null = null;
+// The door address the open socket was made for.
+let linkBase: string | undefined;
 const listeners = new Set<() => void>();
 // Approval ids already told about: one notification per id for the life of the app.
 const told = new Set<string>();
@@ -28,7 +30,7 @@ const toldQuestions = new Set<string>();
 
 // The Android shell's background listener (MainActivity.KeepAlive); absent elsewhere. Where it
 // exists it tells approvals itself, so the page stays quiet and nothing rings twice.
-const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: string): void; asked?(): void } }).HaiKeepAlive;
+const keepAlive = () => (window as unknown as { HaiKeepAlive?: { start(url: string): void; stop?(): void; asked?(): void } }).HaiKeepAlive;
 // A question asked from this app and not yet answered: only its answer is told, never the turns
 // the owner runs at his desk in the cockpit.
 let asked = false;
@@ -84,10 +86,16 @@ function set(next: TalkLive): void {
   for (const l of listeners) l();
 }
 
-/** Open the socket once; later calls do nothing. On Android it also hands the address to the
- * shell's background listener, which notifies approvals once the system has frozen this page. */
-export function startTalk(base: string = getBase()): void {
-  if (link) return;
+/** Open the socket once; a later call for the same door (or none) does nothing, one for another
+ * door closes the old socket first. On Android it also hands the address to the shell's
+ * background listener, which notifies approvals once the system has frozen this page. */
+export function startTalk(given?: string): void {
+  if (link && (given === undefined || given === linkBase)) return;
+  if (link) {
+    clearSession();
+    set({ talk: initialTalk, status: 'connecting', reason: '' });
+  }
+  const base = given ?? getBase();
   let url: string;
   try {
     url = talkSocketUrl(base);
@@ -107,6 +115,7 @@ export function startTalk(base: string = getBase()): void {
     dropOtherCopies(store, copyAt);
     set({ ...live, talk: seedTalk(copy) });
   }
+  linkBase = base;
   link = connectTalk(
     url,
     (frame) => {
@@ -128,12 +137,27 @@ export function startTalk(base: string = getBase()): void {
   );
 }
 
-/** Close the socket and forget the thread: the door no longer says this is the owner's app. The Android shell's background listener has no stop and ends with the app. */
-export function stopTalk(): void {
+// Everything one door's session kept, so the next session (another door, or a later yes) starts clean.
+function clearSession(): void {
   link?.close();
   link = null;
+  linkBase = undefined;
   copy = null;
   copyAt = null;
+  told.clear();
+  toldQuestions.clear();
+  asked = false;
+  viewedSteps = null;
+}
+
+/** Close the socket and forget the thread: the door no longer says this is the owner's app. The Android shell's background listener is stopped too, and forgets its address, or it would reconnect to the old door until uninstall. */
+export function stopTalk(): void {
+  clearSession();
+  try {
+    keepAlive()?.stop?.();
+  } catch {
+    // a bridge error never stops the page
+  }
   set({ talk: initialTalk, status: 'connecting', reason: '' });
 }
 

@@ -9,6 +9,10 @@ import { isTauri } from './api';
 import { engineUrl } from './door';
 
 const ASK_TIMEOUT_MS = 8000;
+// A check the door never answered (Tailscale still connecting at cold start: `online` never fires
+// for a VPN) is asked again after this wait, doubling up to the cap; an answer starts it over.
+export const RETRY_MIN_MS = 5000;
+export const RETRY_MAX_MS = 60000;
 
 let confirmed = false;
 // The `<door>/agent` address the yes came from: the Talk socket opens on it.
@@ -32,16 +36,22 @@ function setOwner(next: boolean, base?: string): void {
   if (changed) listeners.forEach((l) => l());
 }
 
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
 export function useOwner(): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    isOwner,
-    isOwner,
-  );
+  return useSyncExternalStore(subscribe, isOwner, isOwner);
 }
+
+/** The door address Talk follows, as a hook: a desktop owner whose door changes stays owner, and Talk must move with it. */
+export function useOwnerBase(): string | undefined {
+  return useSyncExternalStore(subscribe, ownerBase, ownerBase);
+}
+
+/** The approvals list comes over the Talk socket only on the phone build: a desktop owner's computer runs its own engine, whose approvals stay on its own list. */
+export const approvalsOverTalk = (): boolean => isOwner() && !!import.meta.env.VITE_REMOTE_AGENT;
 
 /** The door this app is connected to, or null when it has none: the web build, and the desktop app on a model on this computer or an own key. */
 export async function ownerDoor(): Promise<string | null> {
@@ -75,8 +85,8 @@ export async function askDoor(door: string, get: typeof fetch = fetch): Promise<
   }
 }
 
-/** Ask the door now; call it after connecting and again when the app comes back or the network does. */
-export async function refreshOwner(get: typeof fetch = fetch): Promise<boolean> {
+/** Ask the door now. True or false is the door's answer; null is no answer (the caller may ask again). */
+export async function refreshOwner(get: typeof fetch = fetch): Promise<boolean | null> {
   if (forced()) return true;
   const mine = ++asks;
   const door = await ownerDoor();
@@ -86,7 +96,36 @@ export async function refreshOwner(get: typeof fetch = fetch): Promise<boolean> 
   // the door still checks the login on every owner route.
   const yes = answer ?? (confirmed && confirmedBase === base);
   if (mine === asks) setOwner(yes, base);
-  return mine === asks ? yes : isOwner();
+  if (mine !== asks) return isOwner();
+  return answer === null ? null : yes;
+}
+
+/** Ask now, again when the app comes back or the network does, and with a growing wait while the door gives no answer. Returns the stop. */
+export function watchOwner(get: typeof fetch = fetch): () => void {
+  let stopped = false;
+  let delay = RETRY_MIN_MS;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ask = async () => {
+    clearTimeout(timer);
+    const answer = await refreshOwner(get);
+    if (stopped) return;
+    if (answer === null) {
+      timer = setTimeout(() => void ask(), delay);
+      delay = Math.min(delay * 2, RETRY_MAX_MS);
+    } else {
+      delay = RETRY_MIN_MS;
+    }
+  };
+  const seen = () => { if (document.visibilityState === 'visible') void ask(); };
+  void ask();
+  window.addEventListener('online', ask);
+  document.addEventListener('visibilitychange', seen);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    window.removeEventListener('online', ask);
+    document.removeEventListener('visibilitychange', seen);
+  };
 }
 
 let talkOpened = false;

@@ -76,6 +76,12 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    // The door no longer says this is the owner's app: the service ends and forgets its address.
+    @JavascriptInterface
+    fun stop() {
+      runOnUiThread { KeepAliveService.stop(this@MainActivity) }
+    }
+
     // The page sent a question: the service tells its answer if it ends while the app is away.
     @JavascriptInterface
     fun asked() {
