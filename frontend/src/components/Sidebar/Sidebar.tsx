@@ -22,6 +22,7 @@ import { ConversationList } from './ConversationList';
 import { useAppStore } from '../../lib/store';
 import { modelDisplayName } from '../../lib/chat-telemetry';
 import { useGuestMode, visiblePages } from '../../lib/guest';
+import { useOwner } from '../../lib/ownerGate';
 
 export function Sidebar() {
   const navigate = useNavigate();
@@ -56,12 +57,13 @@ export function Sidebar() {
   };
 
   const guestMode = useGuestMode();
+  const owner = useOwner();
   const navGroups = [
     {
       label: 'Work',
       items: [
         { path: '/', icon: MessageSquare, label: 'Chat' },
-        ...(import.meta.env.VITE_OWNER_TALK === '1' ? [{ path: '/talk', icon: MessagesSquare, label: 'Talk' }] : []),
+        ...(owner ? [{ path: '/talk', icon: MessagesSquare, label: 'Talk' }] : []),
         { path: '/agents', icon: Bot, label: 'Agents' },
         { path: '/data-sources', icon: Database, label: 'Data Sources' },
       ],

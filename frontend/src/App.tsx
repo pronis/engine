@@ -24,32 +24,51 @@ import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
 import { startPath } from './lib/start-route';
+import { followOwner, refreshOwner, useOwner } from './lib/ownerGate';
 
-// A constant branch on the build flag, so Vite drops the import (and the Talk code) from every other build.
-const TalkPage = import.meta.env.VITE_OWNER_TALK === '1' ? lazy(() => import('./pages/TalkPage')) : null;
+// The Talk code ships in every build but loads only for the box's owner (the route below is mounted only then).
+const TalkPage = lazy(() => import('./pages/TalkPage'));
 
 export default function App() {
-  // The owner build's Talk socket opens with the app, so the approvals bell and its notification
-  // work from every page, not only while Talk is on screen.
+  // The owner's Talk socket opens once the door says this person owns the box (or at once in the
+  // owner's own build), so the approvals bell and its notification work from every page.
+  const owner = useOwner();
   useEffect(() => {
-    if (import.meta.env.VITE_OWNER_TALK === '1') void import('./lib/talkLive').then((m) => m.startTalk());
-  }, []);
+    void followOwner(owner);
+    // The approvals list comes from another place for an owner, so it is read again.
+    registry.refresh('approvals');
+  }, [owner]);
   const navigate = useNavigate();
+  const opened = useRef(false);
   useEffect(() => {
-    // Behind the build flag, so a friend's build carries none of it.
-    if (import.meta.env.VITE_OWNER_TALK !== '1') return;
-    const to = startPath(true, window.location.pathname);
-    if (to) navigate(to, { replace: true });
+    if (!owner) return;
+    // Once per run: a later `/` reached from the sidebar's Chat would bounce back to Talk.
+    if (!opened.current) {
+      opened.current = true;
+      const to = startPath(true, window.location.pathname);
+      if (to) navigate(to, { replace: true });
+    }
     // An "Answer ready" notification tapped while the app runs (MainActivity.onNewIntent).
     const open = (e: Event) => { if ((e as CustomEvent).detail === '/talk') navigate('/talk'); };
     window.addEventListener('pronis-open', open);
     return () => window.removeEventListener('pronis-open', open);
-    // Once, at start: run again on a later `/`, the sidebar's Chat would bounce back to Talk.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [owner, navigate]);
   // A public phone build has no door until the person enters one; nothing may call the engine before.
   const [door, setDoor] = useState(engineUrl);
   const [setupDone, setSetupDone] = useState(!isTauri() && (!phoneBuild() || !!engineUrl()));
+  // Asked once the app is connected (setup done), and again when the network or the app comes back.
+  useEffect(() => {
+    if (!setupDone) return;
+    const ask = () => { void refreshOwner(); };
+    const seen = () => { if (document.visibilityState === 'visible') ask(); };
+    ask();
+    window.addEventListener('online', ask);
+    document.addEventListener('visibilitychange', seen);
+    return () => {
+      window.removeEventListener('online', ask);
+      document.removeEventListener('visibilitychange', seen);
+    };
+  }, [setupDone]);
   const handleSetupReady = useCallback(() => {
     setSetupDone(true);
     // Only fire once per install — guard against setup screen re-appearing
@@ -276,7 +295,7 @@ export default function App() {
           <Route path="get-started" element={<GetStartedPage />} />
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="agents" element={<AgentsPage />} />
-          {TalkPage && <Route path="talk" element={<Suspense fallback={null}><TalkPage /></Suspense>} />}
+          {owner && <Route path="talk" element={<Suspense fallback={null}><TalkPage /></Suspense>} />}
         </Route>
       </Routes>
       <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} closeButton />

@@ -1,7 +1,7 @@
 // The owner build's one Talk socket, opened when the app starts rather than when the Talk page
 // mounts: the approvals bell, the dock's approvals list and the "Approval waiting" notification
-// then work from every page. Reached only through dynamic imports behind VITE_OWNER_TALK, so a
-// friend's build carries none of it.
+// then work from every page. Reached only through dynamic imports once the door has said the
+// person is the box's owner (ownerGate.ts), so a guest's app never opens it.
 import { useSyncExternalStore } from 'react';
 import { getApiKey, getBase } from './api';
 import type { PendingApproval } from './api';
@@ -86,11 +86,11 @@ function set(next: TalkLive): void {
 
 /** Open the socket once; later calls do nothing. On Android it also hands the address to the
  * shell's background listener, which notifies approvals once the system has frozen this page. */
-export function startTalk(): void {
+export function startTalk(base: string = getBase()): void {
   if (link) return;
   let url: string;
   try {
-    url = talkSocketUrl(getBase());
+    url = talkSocketUrl(base);
   } catch {
     set({ ...live, status: 'refused', reason: 'No door address in this build' });
     return;
@@ -102,7 +102,7 @@ export function startTalk(): void {
   }
   const store = storage();
   if (store) {
-    copyAt = copyKey(getBase(), getApiKey());
+    copyAt = copyKey(base, getApiKey());
     copy = loadCopy(store, copyAt);
     dropOtherCopies(store, copyAt);
     set({ ...live, talk: seedTalk(copy) });
@@ -126,6 +126,15 @@ export function startTalk(): void {
     },
     (status, reason) => set({ ...live, status, reason }),
   );
+}
+
+/** Close the socket and forget the thread: the door no longer says this is the owner's app. The Android shell's background listener has no stop and ends with the app. */
+export function stopTalk(): void {
+  link?.close();
+  link = null;
+  copy = null;
+  copyAt = null;
+  set({ talk: initialTalk, status: 'connecting', reason: '' });
 }
 
 export function sendTalk(frame: Frame): boolean {
