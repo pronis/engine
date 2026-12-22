@@ -437,3 +437,55 @@ class TestRichTraceCollector:
         assert trace.query == "What is 2+2?"
         assert len(trace.messages) == 4
         store.close()
+
+
+class _ParallelToolAgent(BaseAgent):
+    """Two tool calls run at once: both start before either ends."""
+
+    agent_id = "parallel"
+
+    def __init__(self, bus: EventBus) -> None:
+        self._bus = bus
+
+    def run(self, input: str, context: Any = None, **kwargs: Any) -> AgentResult:
+        pub = self._bus.publish
+        pub(
+            EventType.TOOL_CALL_START,
+            {"tool": "research", "tool_call_id": "a", "arguments": {"question": "q"}},
+        )
+        pub(
+            EventType.TOOL_CALL_START,
+            {"tool": "web_search", "tool_call_id": "b", "arguments": {"query": "s"}},
+        )
+        pub(
+            EventType.TOOL_CALL_END,
+            {
+                "tool": "web_search",
+                "tool_call_id": "b",
+                "success": True,
+                "result": "hits",
+            },
+        )
+        pub(
+            EventType.TOOL_CALL_END,
+            {
+                "tool": "research",
+                "tool_call_id": "a",
+                "success": True,
+                "result": "report",
+            },
+        )
+        return AgentResult(content="done", turns=1)
+
+
+def test_parallel_tool_calls_keep_their_own_arguments(tmp_path: Path) -> None:
+    bus = EventBus()
+    store = TraceStore(tmp_path / "test.db")
+    TraceCollector(_ParallelToolAgent(bus), store=store, bus=bus).run("q")
+    steps = [
+        s for s in store.list_traces()[0].steps if s.step_type == StepType.TOOL_CALL
+    ]
+    assert steps, "no tool steps recorded"
+    got = {s.input["tool"]: s.input["arguments"] for s in steps}
+    assert got == {"web_search": {"query": "s"}, "research": {"question": "q"}}
+    store.close()

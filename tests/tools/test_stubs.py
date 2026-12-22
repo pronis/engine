@@ -377,6 +377,8 @@ class TestToolExecutor:
         types = [e.event_type for e in events]
         assert EventType.TOOL_CALL_START in types
         assert EventType.TOOL_CALL_END in types
+        # Parallel calls are paired start-to-end by the call's id.
+        assert {e.data.get("tool_call_id") for e in events} == {"1"}
         # Check start event data
         start = [e for e in events if e.event_type == EventType.TOOL_CALL_START][0]
         assert start.data["tool"] == "echo"

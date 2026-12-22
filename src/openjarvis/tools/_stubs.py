@@ -731,6 +731,7 @@ class ToolExecutor:
                 EventType.TOOL_CALL_START,
                 {
                     "tool": tool_call.name,
+                    "tool_call_id": tool_call.id,
                     "arguments": params,
                     "agent": self._agent_id,
                 },
@@ -900,6 +901,7 @@ class ToolExecutor:
                 EventType.TOOL_CALL_END,
                 {
                     "tool": tool_call.name,
+                    "tool_call_id": tool_call.id,
                     "success": result.success,
                     "latency": latency,
                     "result": result_text,

@@ -41,6 +41,8 @@ class TraceCollector:
         self._store = store
         self._bus = bus
         self._current_steps: list[TraceStep] = []
+        # Parallel calls all start before the first ends: each end finds its own.
+        self._tool_starts: dict[str, tuple[float, dict]] = {}
         self._current_model: str = ""
         self._current_engine: str = ""
         self._last_trace: Optional[Trace] = None
@@ -53,6 +55,7 @@ class TraceCollector:
     ) -> AgentResult:
         """Execute the wrapped agent and record a trace."""
         self._current_steps = []
+        self._tool_starts = {}
         self._current_model = ""
         self._current_engine = ""
 
@@ -183,10 +186,15 @@ class TraceCollector:
     def _on_tool_start(self, event: Any) -> None:
         self._tool_start_time = event.timestamp
         self._tool_start_data = event.data
+        if call_id := event.data.get("tool_call_id"):
+            self._tool_starts[call_id] = (event.timestamp, event.data)
 
     def _on_tool_end(self, event: Any) -> None:
         start = getattr(self, "_tool_start_time", event.timestamp)
         start_data = getattr(self, "_tool_start_data", {})
+        own = self._tool_starts.pop(event.data.get("tool_call_id") or "", None)
+        if own:
+            start, start_data = own
         # Pull through any metadata the tool attached to its ToolResult
         # (e.g. SkillTool's skill/skill_source/skill_kind tags) so the
         # SkillOptimizer can bucket traces by skill name.
