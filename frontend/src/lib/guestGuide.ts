@@ -496,6 +496,54 @@ const FR: GuideText = {
 
 export const GUIDE_TEXT: Record<Lang, GuideText> = { en: EN, fr: FR };
 
+/**
+ * What the website says in place of the app's Tailscale wording: its guests sign in with Google and
+ * never choose a source or type an address. `trouble` replaces steps 0 (Tailscale running), 4 (account
+ * on the list) and drops step 1 (device list) of the "Cannot reach the AI" list.
+ */
+const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleList: string }> = {
+  en: {
+    door: [
+      'The model does not run on your device. The host runs a small gateway on their computer, called the door, and this page sends its chat requests to it over an encrypted connection, which the door passes to the host’s model server. The door’s address is set in this page, so you never type it.',
+      'The door knows who you are from the Google account you signed in with, and only accepts addresses on the host’s list. Each person has a daily token limit and a daily number of web searches. The host’s own requests go first: while the host is using the model, the door makes you wait or, if the host chose that setting, stops your answer and asks you to retry.',
+      'To use it you sign in with Google when the page opens, with the address the host added. If your sign-in expires, reload the page to sign in again.',
+    ],
+    troubleSignIn: 'Does the page say you are signed out? Your sign-in has expired: reload the page and sign in again with Google.',
+    troubleList: 'Is your Google address on the host’s list? If you can sign in but the app is still refused, send the host the Google address you signed in with.',
+  },
+  fr: {
+    door: [
+      'Le modèle ne tourne pas sur votre appareil. L’hôte fait tourner une petite passerelle sur son ordinateur, la porte ; cette page lui envoie ses demandes de discussion par une connexion chiffrée, et la porte les transmet au serveur de modèle de l’hôte. L’adresse de la porte est fixée dans cette page : vous ne la tapez jamais.',
+      'La porte vous reconnaît par le compte Google avec lequel vous vous êtes connecté et n’accepte que les adresses de la liste de l’hôte. Chaque personne a une limite quotidienne de jetons et un nombre quotidien de recherches web. Les demandes de l’hôte passent d’abord : tant que l’hôte utilise le modèle, la porte vous fait attendre ou, si l’hôte a choisi ce réglage, interrompt votre réponse et vous demande de réessayer.',
+      'Pour l’utiliser, vous vous connectez avec Google à l’ouverture de la page, avec l’adresse que l’hôte a ajoutée. Si votre connexion expire, rechargez la page pour vous reconnecter.',
+    ],
+    troubleSignIn: 'La page dit-elle que vous êtes déconnecté ? Votre connexion a expiré : rechargez la page et reconnectez-vous avec Google.',
+    troubleList: 'Votre adresse Google est-elle sur la liste de l’hôte ? Si vous pouvez vous connecter mais que l’application est refusée, envoyez à l’hôte l’adresse Google avec laquelle vous vous êtes connecté.',
+  },
+};
+
+/** The guide as the website shows it: no source choice (nothing to choose there) and no Tailscale. */
+function webGuide(lang: Lang, base: GuideText): GuideText {
+  const w = WEB_WORDS[lang];
+  const sections = {
+    guide: base.sections.guide.filter((s) => s.id !== 'source'),
+    technical: base.sections.technical.map((s) => {
+      if (s.id === 'door') return { ...s, paragraphs: w.door };
+      if (s.id === 'trouble') {
+        const steps = (s.steps ?? []).map((x, i) => (i === 0 ? w.troubleSignIn : i === 4 ? w.troubleList : x));
+        return { ...s, steps: steps.filter((_, i) => i !== 1) };
+      }
+      return s;
+    }),
+  };
+  return { ...base, sections };
+}
+
+/** The guide for this build: `web` is webBuild(); the phone and desktop apps keep GUIDE_TEXT as is. */
+export function guideText(lang: Lang, web: boolean): GuideText {
+  return web ? webGuide(lang, GUIDE_TEXT[lang]) : GUIDE_TEXT[lang];
+}
+
 /** The saved choice, else the browser's language (anything French gives French). */
 export function pickLang(saved: string | null, browser: string | undefined): Lang {
   if (saved === 'en' || saved === 'fr') return saved;

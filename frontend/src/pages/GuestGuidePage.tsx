@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BookOpen, Check, Copy, Wrench } from 'lucide-react';
-import { GUIDE_LANG_KEY, GUIDE_TEXT, savedLang, type Lang, type Section, type TabId } from '../lib/guestGuide';
+import { GUIDE_LANG_KEY, guideText, savedLang, type Lang, type Section, type TabId } from '../lib/guestGuide';
+import { webBuild } from '../lib/guest';
 
 function PromptCard({ title, text, copy, copied }: { title: string; text: string; copy: string; copied: string }) {
   const [done, setDone] = useState(false);
@@ -67,7 +68,7 @@ function SectionCard({ s, copy, copied }: { s: Section; copy: string; copied: st
 export function GuestGuidePage({ initialTab = 'guide', initialLang }: { initialTab?: TabId; initialLang?: Lang }) {
   const [tab, setTab] = useState<TabId>(initialTab);
   const [lang, setLang] = useState<Lang>(initialLang ?? savedLang());
-  const t = GUIDE_TEXT[lang];
+  const t = guideText(lang, webBuild());
   const chooseLang = (l: Lang) => {
     setLang(l);
     try {

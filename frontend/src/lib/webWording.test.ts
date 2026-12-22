@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { webBuild } from './guest';
+import { BY_CODE, ChatError, chatErrorFromBody, describeChatError, waitingOwnerNote } from './chat-error';
+import { GUIDE_TEXT, guideText, type Lang } from './guestGuide';
+
+const LANGS: Lang[] = ['en', 'fr'];
+const door = (status: number, code: string) => chatErrorFromBody(status, { error: { message: 'x', type: code, code } });
+const words = (v: unknown) => JSON.stringify(v);
+
+describe('website wording never names Tailscale', () => {
+  it('guide: every section, step, bullet and paragraph, both languages', () => {
+    for (const lang of LANGS) {
+      const g = guideText(lang, true);
+      expect(g.sections.guide.length).toBeGreaterThan(3);
+      expect(g.sections.technical.length).toBeGreaterThan(3);
+      expect(words(g).length).toBeGreaterThan(5000);
+      expect(words(g).toLowerCase()).not.toContain('tailscale');
+    }
+  });
+
+  it('guide: the website drops the source choice and keeps the same sections otherwise, in step across languages', () => {
+    const ids = (l: Lang) => guideText(l, true).sections.guide.map((s) => s.id);
+    expect(ids('en')).toEqual(ids('fr'));
+    expect(ids('en')).not.toContain('source');
+    expect(GUIDE_TEXT.en.sections.guide.map((s) => s.id)).toContain('source');
+    const tech = (l: Lang) => guideText(l, true).sections.technical.find((s) => s.id === 'trouble')!.steps!;
+    expect(tech('en')).toHaveLength(tech('fr').length);
+    expect(tech('en')).toHaveLength(5);
+    expect(tech('en')[0]).toMatch(/reload the page and sign in again with Google/);
+  });
+
+  it('chat errors: every code the door sends, plus every status, both languages', () => {
+    const codes = Object.keys(BY_CODE);
+    expect(codes.length).toBeGreaterThan(15);
+    for (const lang of LANGS) {
+      for (const code of codes) expect(describeChatError(door(400, code), lang, true).toLowerCase()).not.toContain('tailscale');
+      for (const status of [0, 401, 403, 404, 429, 500, 502, 503, 504]) {
+        expect(describeChatError(new ChatError(status, '', ''), lang, true).toLowerCase()).not.toContain('tailscale');
+      }
+    }
+  });
+
+  it('chat errors: sign-in expired and refusal say Google', () => {
+    expect(describeChatError(door(401, 'unauthenticated'), 'en', true)).toBe('Your sign-in has expired. Reload the page to sign in again with Google, then retry.');
+    expect(describeChatError(new ChatError(401, '', ''), 'fr', true)).toMatch(/Rechargez la page.*Google/);
+    expect(describeChatError(door(403, 'not_a_guest'), 'en', true)).toMatch(/Google address you signed in with/);
+  });
+
+  it('offline note: host computer off or restarting, both languages, with and without a name', () => {
+    for (const lang of LANGS) for (const who of ['Sam', '']) {
+      expect(waitingOwnerNote(lang, who, true).toLowerCase()).not.toContain('tailscale');
+    }
+    expect(waitingOwnerNote('en', 'Sam', true)).toBe('Waiting for Sam’s computer. It may be off or restarting. Messages you send stay on this device and go out when it answers.');
+  });
+});
+
+describe('phone and desktop wording is unchanged', () => {
+  it('guide is the same object, still names Tailscale', () => {
+    for (const lang of LANGS) {
+      expect(guideText(lang, false)).toBe(GUIDE_TEXT[lang]);
+      expect(words(GUIDE_TEXT[lang]).toLowerCase()).toContain('tailscale');
+    }
+  });
+  it('errors and offline note keep the Tailscale texts', () => {
+    expect(describeChatError(door(401, 'unauthenticated'), 'en', false)).toBe('You are signed out. Sign in again (Tailscale) and retry.');
+    expect(describeChatError(door(403, 'not_a_guest'), 'en', false)).toBe('This account is not on the owner’s guest list.');
+    expect(waitingOwnerNote('en', 'Sam', false)).toContain('Check that Tailscale is on');
+  });
+});
+
+describe('webBuild', () => {
+  afterEach(() => vi.unstubAllGlobals().unstubAllEnvs());
+  it('is the phone build outside the Tauri webview only', () => {
+    vi.stubGlobal('window', {});
+    expect(webBuild()).toBe(false);
+    vi.stubEnv('VITE_REMOTE_AGENT', '1');
+    expect(webBuild()).toBe(true);
+    vi.stubGlobal('window', { __TAURI_INTERNALS__: {} });
+    expect(webBuild()).toBe(false);
+  });
+});

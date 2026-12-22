@@ -2,6 +2,7 @@ import { LEADERBOARD_ENABLED } from './supabase';
 import { useSyncExternalStore } from 'react';
 import type { ToasterProps } from 'sonner';
 import type { NotificationInput } from './notifications';
+import { isAndroidApp } from './androidUpdate';
 
 /**
  * Guest mode: the desktop build was made for staff of one owner and starts on
@@ -172,6 +173,14 @@ export function googleTestUserNote(guestMode: boolean | null, env: BuildEnv): st
 
 /** The Android build: one gate for everything that only makes sense on a phone. */
 export const phoneBuild = (): boolean => !!import.meta.env.VITE_REMOTE_AGENT;
+
+/**
+ * The website (cocobrain.eu and any other): built like the phone app (VITE_REMOTE_AGENT) but opened
+ * in a browser, so friends sign in with Google and Tailscale never comes up. Runtime rather than a
+ * second build variable: the phone app and the website share one build recipe, and the phone's
+ * Tauri webview is the one thing that tells them apart (isAndroidApp).
+ */
+export const webBuild = (): boolean => phoneBuild() && !isAndroidApp();
 
 /** A phone or tablet with no mouse or hardware keyboard to expect: the website opened there counts, a desktop browser does not. */
 export const touchOnly = (): boolean => window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false;

@@ -1,4 +1,5 @@
 import { savedLang, type Lang } from './guestGuide';
+import { webBuild } from './guest';
 
 /** A chat request the door refused, or an error frame it sent mid-stream. */
 export class ChatError extends Error {
@@ -45,8 +46,13 @@ export const OFFLINE_NOTE: Record<Lang, string> = {
 
 /** A guest's note while the owner's computer does not answer: Tailscale off on this device and the
  * box off both read as a failed fetch, so it names the one the guest can fix first. */
-export function waitingOwnerNote(lang: Lang, owner: string): string {
+export function waitingOwnerNote(lang: Lang, owner: string, web: boolean = webBuild()): string {
   const who = owner.trim();
+  if (web) {
+    return lang === 'fr'
+      ? `En attente de l’ordinateur de ${who || 'l’hôte'}. Il est peut-être éteint ou en train de redémarrer. Les messages que vous envoyez restent sur cet appareil et partent quand il répond.`
+      : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. It may be off or restarting. Messages you send stay on this device and go out when it answers.`;
+  }
   return lang === 'fr'
     ? `En attente de l’ordinateur de ${who || 'l’hôte'}. Vérifiez que Tailscale est activé sur cet appareil ; sinon il est peut-être éteint ou en train de redémarrer. Les messages que vous envoyez restent sur cet appareil et partent quand il répond.`
     : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. Check that Tailscale is on on this device; otherwise it may be off or restarting. Messages you send stay on this device and go out when it answers.`;
@@ -67,7 +73,7 @@ const GENERIC = (status: number): Text => ({
   en: `The assistant could not answer (error ${status}). Try again.`,
   fr: `L\u2019assistant n\u2019a pas pu r\u00e9pondre (erreur ${status}). R\u00e9essayez.`,
 });
-const BY_CODE: Record<string, Text> = {
+export const BY_CODE: Record<string, Text> = {
   model_not_shared: {
     en: 'The model is not available right now. Try again in a minute.',
     fr: 'Le modèle n’est pas disponible pour le moment. Réessayez dans une minute.',
@@ -145,6 +151,19 @@ const BY_CODE: Record<string, Text> = {
 };
 BY_CODE.box_key = BY_CODE.model_not_shared;
 
+/** The website signs guests in with Google, so its sign-in and refusal texts say that, never Tailscale. */
+const WEB_BY_CODE: Record<string, Text> = {
+  unauthenticated: {
+    en: 'Your sign-in has expired. Reload the page to sign in again with Google, then retry.',
+    fr: 'Votre connexion a expiré. Rechargez la page pour vous reconnecter avec Google, puis réessayez.',
+  },
+  not_a_guest: {
+    en: 'This Google address is not on the owner’s guest list. Send the host the Google address you signed in with.',
+    fr: 'Cette adresse Google n’est pas sur la liste des invités de l’hôte. Envoyez à l’hôte l’adresse Google avec laquelle vous vous êtes connecté.',
+  },
+};
+const WEB_BY_STATUS: Record<number, string> = { 401: 'unauthenticated', 403: 'not_a_guest' };
+
 const BY_STATUS: Record<number, Text> = {
   401: BY_CODE.unauthenticated,
   403: BY_CODE.not_a_guest,
@@ -160,8 +179,12 @@ const BY_STATUS: Record<number, Text> = {
  * message when it is plain text; else the status decides. A fetch TypeError means the door is
  * restarting or unreachable. The raw detail stays out of the message (the log keeps it).
  */
-export function describeChatError(err: unknown, lang: Lang = savedLang()): string {
+export function describeChatError(err: unknown, lang: Lang = savedLang(), web: boolean = webBuild()): string {
   if (err instanceof ChatError) {
+    if (web) {
+      const key = err.code || WEB_BY_STATUS[err.status];
+      if (key && WEB_BY_CODE[key]) return WEB_BY_CODE[key][lang];
+    }
     const known = BY_CODE[err.code] ?? (err.code ? undefined : BY_STATUS[err.status]);
     if (known) return known[lang];
     const msg = err.detail.trim();
