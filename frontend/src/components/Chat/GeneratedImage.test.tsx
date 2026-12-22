@@ -5,7 +5,7 @@ vi.mock('../../lib/api', () => ({ apiFetch: vi.fn() }));
 
 import { apiFetch } from '../../lib/api';
 import { ToolCallCard } from './ToolCallCard';
-import { GeneratedImageView, fetchImageUrl, savePicture } from './GeneratedImage';
+import { GeneratedImageView, fetchImageUrl, imagePrompt, pictureFileName, savePicture } from './GeneratedImage';
 
 const NAME = 'a'.repeat(32) + '.png';
 
@@ -49,6 +49,31 @@ describe('generated image', () => {
     await fetchImageUrl(name);
     expect(await savePicture(name)).toBe('gallery');
     expect(save).toHaveBeenCalledWith('data:image/png;base64,cG5n', name);
+    vi.unstubAllGlobals();
+  });
+
+  it('a saved picture is named after what was asked, with part of its id so two never clash', () => {
+    expect(pictureFileName(NAME, 'A lighthouse on a rocky coast at sunset, golden light')).toBe(
+      'a-lighthouse-on-a-rocky-coast-at-sunset-golden-l-aaaaaa.png',
+    );
+    expect(pictureFileName(NAME, 'Café à Liège!')).toBe('cafe-a-liege-aaaaaa.png');
+    expect(pictureFileName(NAME, '日本の海')).toBe(NAME);
+    expect(pictureFileName(NAME)).toBe(NAME);
+    expect(imagePrompt('{"prompt": "a cat"}')).toBe('a cat');
+    expect(imagePrompt({ prompt: 'a dog' })).toBe('a dog');
+    expect(imagePrompt('not json')).toBeUndefined();
+    expect(imagePrompt({ prompt: 3 })).toBeUndefined();
+  });
+
+  it('the gallery and the file get the readable name', async () => {
+    const name = 'e'.repeat(32) + '.png';
+    const save = vi.fn(() => true);
+    vi.stubGlobal('window', { HaiGallery: { save } });
+    vi.mocked(apiFetch).mockResolvedValue(new Response(new Blob(['png'], { type: 'image/png' }), { status: 200 }));
+    vi.stubGlobal('URL', { createObjectURL: () => 'blob:made', revokeObjectURL: () => {} });
+    await fetchImageUrl(name);
+    expect(await savePicture(name, 'a red boat')).toBe('gallery');
+    expect(save).toHaveBeenCalledWith('data:image/png;base64,cG5n', 'a-red-boat-eeeeee.png');
     vi.unstubAllGlobals();
   });
 

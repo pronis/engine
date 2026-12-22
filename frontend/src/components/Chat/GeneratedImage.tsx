@@ -27,22 +27,49 @@ export async function fetchImageUrl(name: string): Promise<string> {
 
 type Gallery = { save(dataUrl: string, name: string): boolean };
 
-/** Saves a shown picture: into the phone's gallery through the Android app's bridge, else as any made file is saved. */
-export async function savePicture(name: string): Promise<'gallery' | Saved> {
-  const [kept] = picturesOf(name);
-  if (!kept) return null;
-  const gallery = (window as unknown as { HaiGallery?: Gallery }).HaiGallery;
-  if (gallery) return gallery.save(kept.url, name) ? 'gallery' : null;
-  return saveFile(await (await fetch(kept.url)).blob(), name);
+/** The prompt the image tool was called with, from its arguments as the card holds them. */
+export function imagePrompt(args: unknown): string | undefined {
+  let value = args;
+  if (typeof args === 'string') {
+    try {
+      value = JSON.parse(args);
+    } catch {
+      return undefined;
+    }
+  }
+  const prompt = value && typeof value === 'object' ? (value as { prompt?: unknown }).prompt : undefined;
+  return typeof prompt === 'string' ? prompt : undefined;
 }
 
-function SaveButton({ name }: { name: string }) {
+/** A saved picture's file name: the first words of what was asked, then part of its id, so two saves never clash. */
+export function pictureFileName(name: string, prompt?: string): string {
+  const words = (prompt ?? '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 48)
+    .replace(/^-+|-+$/g, '');
+  return words ? `${words}-${name.slice(0, 6)}.png` : name;
+}
+
+/** Saves a shown picture: into the phone's gallery through the Android app's bridge, else as any made file is saved. */
+export async function savePicture(name: string, prompt?: string): Promise<'gallery' | Saved> {
+  const [kept] = picturesOf(name);
+  if (!kept) return null;
+  const fileName = pictureFileName(name, prompt);
+  const gallery = (window as unknown as { HaiGallery?: Gallery }).HaiGallery;
+  if (gallery) return gallery.save(kept.url, fileName) ? 'gallery' : null;
+  return saveFile(await (await fetch(kept.url)).blob(), fileName);
+}
+
+function SaveButton({ name, prompt }: { name: string; prompt?: string }) {
   const [saved, setSaved] = useState<'gallery' | Saved | undefined>(undefined);
   return (
     <button
       type="button"
       data-save-picture
-      onClick={() => { void savePicture(name).then(setSaved); }}
+      onClick={() => { void savePicture(name, prompt).then(setSaved); }}
       className="flex items-center gap-1 text-xs mt-1 px-2 py-1 rounded-md"
       style={{ color: 'var(--color-text-secondary)', background: 'var(--color-bg-secondary)' }}
     >
@@ -52,7 +79,7 @@ function SaveButton({ name }: { name: string }) {
   );
 }
 
-export function GeneratedImageView({ url, failed, name }: { url: string | null; failed: boolean; name?: string }) {
+export function GeneratedImageView({ url, failed, name, prompt }: { url: string | null; failed: boolean; name?: string; prompt?: string }) {
   if (failed) {
     return <div className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>The image is no longer available.</div>;
   }
@@ -62,12 +89,12 @@ export function GeneratedImageView({ url, failed, name }: { url: string | null; 
   return (
     <div>
       <img src={url} alt="Generated image" className="rounded-md" style={{ maxWidth: '100%', maxHeight: 512 }} />
-      {name && <SaveButton name={name} />}
+      {name && <SaveButton name={name} prompt={prompt} />}
     </div>
   );
 }
 
-export function GeneratedImage({ name }: { name: string }) {
+export function GeneratedImage({ name, prompt }: { name: string; prompt?: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -82,5 +109,5 @@ export function GeneratedImage({ name }: { name: string }) {
       if (made) URL.revokeObjectURL(made);
     };
   }, [name]);
-  return <GeneratedImageView url={url} failed={failed} name={name} />;
+  return <GeneratedImageView url={url} failed={failed} name={name} prompt={prompt} />;
 }
