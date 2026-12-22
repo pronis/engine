@@ -15,6 +15,23 @@ const DESKTOP_UV_SYNC_COMMAND: &str =
 const DESKTOP_UV_SYNC_COMMAND: &str =
     "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native --inexact";
 
+/// The context window the engine asks Ollama for (`engine/ollama.py`, `JARVIS_NUM_CTX`).
+const ENGINE_NUM_CTX: u32 = 16384;
+
+/// The environment of the Ollama this app starts. The engine's own calls and any other client
+/// would get the server's default window (about 4k tokens), so the server gets the window the
+/// engine itself uses (research asks for it per request too, see `standalone_research_env`).
+fn ollama_serve_env(port: u16, jarvis_num_ctx: Option<&str>) -> Vec<(&'static str, String)> {
+    let window = jarvis_num_ctx
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(ENGINE_NUM_CTX);
+    vec![
+        ("OLLAMA_HOST", format!("127.0.0.1:{port}")),
+        ("OLLAMA_CONTEXT_LENGTH", window.to_string()),
+    ]
+}
+
 /// Small, fast model used when startup needs a default Ollama tag.
 const STARTUP_MODEL: &str = "qwen3.5:4b";
 
@@ -1107,6 +1124,18 @@ const APPIMAGE_ENV_STRIP: [&str; 9] = [
 ///
 /// On Windows it also sets CREATE_NO_WINDOW: every command here runs headless, and
 /// without it uv and the server each open a black console beside the app.
+/// Whether this process runs inside an AppImage (its runtime sets `APPIMAGE` / `APPDIR`).
+fn in_appimage() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some())
+}
+
+/// The `PYTHONPATH` a child may inherit: inside an AppImage the value is the runtime's own
+/// injection, which `prepare_subprocess_for_appimage` strips, so none is passed on.
+fn inheritable_pythonpath(in_appimage: bool, value: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    if in_appimage { None } else { value }
+}
+
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(unused_variables))]
 fn prepare_subprocess_for_appimage(cmd: &mut tokio::process::Command) {
     #[cfg(target_os = "windows")]
@@ -1330,7 +1359,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             let mut sidecar_cmd = tokio::process::Command::new(&ollama_bin);
             sidecar_cmd
                 .arg("serve")
-                .env("OLLAMA_HOST", format!("127.0.0.1:{}", OLLAMA_PORT))
+                .envs(ollama_serve_env(OLLAMA_PORT, std::env::var("JARVIS_NUM_CTX").ok().as_deref()))
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455).
@@ -1535,10 +1564,12 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         // A checkout found elsewhere (OPENJARVIS_ROOT, a dev tree) is the owner's, not ours.
         if project_root.is_none() || project_root.as_deref() == Some(target_path.as_path()) {
             let nonempty = std::fs::read_dir(&target_path).is_ok_and(|mut rd| rd.next().is_some());
-            let action = bundle_action(
-                bundle_stamp.as_deref(),
-                read_stamp(&target_path).as_deref(),
-                nonempty,
+            let installed_stamp = read_stamp(&target_path);
+            let action = bundle_action_with_research(
+                bundle_action(bundle_stamp.as_deref(), installed_stamp.as_deref(), nonempty),
+                read_research_stamp(bundle).as_deref(),
+                read_research_stamp(&target_path).as_deref(),
+                installed_stamp.is_some(),
             );
             if matches!(action, BundleAction::Copy | BundleAction::Refresh) {
                 {
@@ -1844,6 +1875,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             // output would silently disappear again after each restart.
             "--inexact",
         ])
+        .args(research_sync_args(research_vendor_dir(root).is_some()))
         .args(exe_wheel_args())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -1955,6 +1987,26 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         option_env!("OPENJARVIS_GOOGLE_CLIENT_ID"),
         option_env!("OPENJARVIS_GOOGLE_CLIENT_SECRET"),
     ));
+    // Research on the person's own source (no door): config, then the env its subprocess inherits.
+    let vendor = research_vendor_dir(root);
+    let baked_door = resolve_guest_profile(build_guest_profile(), Some(&cfg)).is_some();
+    let standalone = standalone_research(&cfg, baked_door, vendor.as_deref(), serve_model_override.as_deref());
+    if let Err(e) = apply_research_mode_at(&config_toml_path(), standalone, cfg.door || baked_door) {
+        eprintln!("Warning: could not set up research: {e}");
+    }
+    if let (true, Some(vendor)) = (standalone, vendor.as_deref()) {
+        let keys = cloud_keys_for_inference(&cfg);
+        for (key, value) in standalone_research_env(
+            &cfg,
+            &keys,
+            vendor,
+            OLLAMA_PORT,
+            serve_model_override.as_deref(),
+            inheritable_pythonpath(in_appimage(), std::env::var_os("PYTHONPATH")),
+        ) {
+            cmd.env(&key, &value);
+        }
+    }
     let jarvis_child = spawn_owned_child(&mut cmd);
 
     match jarvis_child {
@@ -2880,6 +2932,29 @@ fn bundle_action(
 }
 
 const ENGINE_STAMP: &str = ".engine-bundle";
+const RESEARCH_STAMP: &str = "vendor/research/.research-commit";
+
+/// The research commit an engine folder carries (`scripts/bundle-research.sh`), if any.
+fn read_research_stamp(dir: &std::path::Path) -> Option<String> {
+    let s = std::fs::read_to_string(dir.join(RESEARCH_STAMP)).ok()?;
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// An installed engine with the bundle's own stamp still refreshes when the bundle carries
+/// another research commit (or one where the install had none, or the reverse): a new pin
+/// reaches an installed app though the engine stamp did not change.
+fn bundle_action_with_research(
+    action: BundleAction,
+    bundle_research: Option<&str>,
+    installed_research: Option<&str>,
+    installed_is_ours: bool,
+) -> BundleAction {
+    if action == BundleAction::Leave && installed_is_ours && bundle_research != installed_research {
+        BundleAction::Refresh
+    } else {
+        action
+    }
+}
 
 fn read_stamp(dir: &std::path::Path) -> Option<String> {
     let s = std::fs::read_to_string(dir.join(ENGINE_STAMP)).ok()?;
@@ -4134,6 +4209,168 @@ fn leave_door_config(existing: &str, old_door: &str) -> Result<String, String> {
         }
     }
     Ok(doc.to_string())
+}
+
+/// The module the app on its own loads so Deep Research can run Pronis's research (bundled
+/// under `vendor/research` by `scripts/bundle-research.sh`).
+const RESEARCH_PLUGIN: &str = "research.plugin";
+
+/// The extra `uv sync` pulls for research's one missing dependency, only when the bundle carries research.
+fn research_sync_args(bundled: bool) -> Vec<String> {
+    if bundled { vec!["--extra".into(), "research".into()] } else { Vec::new() }
+}
+
+/// The folder holding the bundled `research` package, when this install carries it.
+fn research_vendor_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let dir = root.join("vendor").join("research");
+    dir.join("research").join("plugin.py").is_file().then_some(dir)
+}
+
+/// With no door, load the research plugin and point Deep Research at its `research` tool, which
+/// the engine runs in the shape a friend's box lends it (web only, nothing saved, no critic).
+/// `tools.enabled` stays as it is: setting it would shrink the chat's default tools. Deep Research
+/// finds the tool in-process (`serve` adds it), and the chat reaches it as it does through a door.
+/// A tool the person already chose is kept. Pure.
+fn standalone_research_config(existing: &str) -> Result<String, String> {
+    let doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    let mut modules: Vec<String> = doc
+        .get("plugins")
+        .and_then(|p| p.get("modules"))
+        .and_then(|m| m.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        .unwrap_or_default();
+    if !modules.iter().any(|m| m == RESEARCH_PLUGIN) {
+        modules.push(RESEARCH_PLUGIN.into());
+    }
+    let list: toml_edit::Array = modules.iter().map(String::as_str).collect();
+    let out = upsert_toml_value(&doc.to_string(), &["plugins", "modules"], list.into(), true)?;
+    upsert_toml_value(&out, &["deep_research", "tool"], RESEARCH_PLUGIN_TOOL.into(), false)
+}
+
+const RESEARCH_PLUGIN_TOOL: &str = "research";
+
+/// Undo `standalone_research_config` once the person uses a door or the install carries no
+/// research: the plugin module goes. The tool name stays for a door (its MCP server lends the
+/// tool of that name) and goes otherwise, only when this plugin's presence shows we wrote it.
+fn leave_standalone_research_config(existing: &str, door: bool) -> Result<String, String> {
+    let mut doc = existing
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("Invalid config.toml: {}", e))?;
+    let mut ours = false;
+    if let Some(modules) = doc
+        .get_mut("plugins")
+        .and_then(|p| p.get_mut("modules"))
+        .and_then(|m| m.as_array_mut())
+    {
+        let before = modules.len();
+        modules.retain(|v| v.as_str() != Some(RESEARCH_PLUGIN));
+        ours = modules.len() != before;
+        if modules.is_empty() {
+            if let Some(plugins) = doc.get_mut("plugins").and_then(|p| p.as_table_mut()) {
+                plugins.remove("modules");
+            }
+        }
+    }
+    if ours && !door {
+        if let Some(dr) = doc.get_mut("deep_research").and_then(|t| t.as_table_mut()) {
+            if dr.get("tool").and_then(|v| v.as_str()) == Some(RESEARCH_PLUGIN_TOOL) {
+                dr.remove("tool");
+            }
+        }
+    }
+    Ok(doc.to_string())
+}
+
+/// Whether this launch runs research itself: no door (chosen or built in), a bundle that
+/// carries it, and an endpoint to run it against.
+fn standalone_research(
+    cfg: &InferenceConfig,
+    baked_door: bool,
+    vendor: Option<&std::path::Path>,
+    served_model: Option<&str>,
+) -> bool {
+    // No endpoint (an old custom config with no host) has nowhere to send the key; no model
+    // would make research ask for a name the endpoint does not serve. Either way the stock agent runs.
+    let set = |v: Option<&str>| v.is_some_and(|v| !v.trim().is_empty());
+    let has_endpoint = match cfg.kind {
+        SourceKind::Ollama => true,
+        SourceKind::Custom => set(cfg.host.as_deref()),
+    };
+    let has_model = set(served_model) || set(cfg.model.as_deref());
+    !cfg.door && !baked_door && vendor.is_some() && has_endpoint && has_model
+}
+
+/// Write the config of the launch's research mode (`config.toml`, only when it changes).
+fn apply_research_mode_at(
+    config_toml: &std::path::Path,
+    standalone: bool,
+    door: bool,
+) -> Result<(), String> {
+    let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
+    let updated = if standalone {
+        standalone_research_config(&existing)?
+    } else {
+        leave_standalone_research_config(&existing, door)?
+    };
+    if updated == existing {
+        return Ok(());
+    }
+    if let Some(parent) = config_toml.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(config_toml, updated).map_err(|e| format!("Failed to write config.toml: {}", e))
+}
+
+/// The environment the research subprocess inherits from the engine, from the person's own source:
+/// base URL, model and key as the app already holds them (the key never reaches a file). Ollama
+/// takes no key, so a placeholder makes research send a bearer instead of looking for a token file.
+fn standalone_research_env(
+    cfg: &InferenceConfig,
+    keys: &[(String, String)],
+    vendor: &std::path::Path,
+    ollama_port: u16,
+    served_model: Option<&str>,
+    inherited_pythonpath: Option<std::ffi::OsString>,
+) -> Vec<(String, String)> {
+    let (base, key) = match cfg.kind {
+        SourceKind::Ollama => (format!("http://127.0.0.1:{ollama_port}"), "ollama".to_string()),
+        SourceKind::Custom => {
+            let name = engine_api_key_name(cfg.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE));
+            let key = keys
+                .iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| v.clone())
+                .unwrap_or_else(|| "none".into());
+            (cfg.host.clone().unwrap_or_default(), key)
+        }
+    };
+    let mut paths = vec![vendor.to_path_buf()];
+    if let Some(existing) = inherited_pythonpath {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    // Ollama's OpenAI endpoint takes no per-request window, so research asks the native chat
+    // for one; a system Ollama on this port would otherwise answer with its small default.
+    let num_ctx = (cfg.kind == SourceKind::Ollama).then(|| ENGINE_NUM_CTX.to_string());
+    let mut env = vec![
+        ("PRONIS_RESEARCH_STANDALONE".to_string(), "1".to_string()),
+        ("PRONIS_RESEARCH_PROXY".to_string(), base),
+        ("PRONIS_RESEARCH_API_KEY".to_string(), key),
+        // Where research finds its NAME file (the bundle writes one there).
+        ("PRONIS_RESEARCH_ROOT".to_string(), vendor.to_string_lossy().into_owned()),
+        (
+            "PYTHONPATH".to_string(),
+            std::env::join_paths(paths).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
+        ),
+    ];
+    if let Some(model) = served_model.or(cfg.model.as_deref()) {
+        env.push(("PRONIS_RESEARCH_MODEL".to_string(), model.to_string()));
+    }
+    if let Some(window) = num_ctx {
+        env.push(("PRONIS_RESEARCH_NUM_CTX".to_string(), window));
+    }
+    env
 }
 
 fn write_guest_tools_at(profile: &GuestProfile, config_toml: &std::path::Path) -> Result<(), String> {
@@ -6175,6 +6412,226 @@ mod tests {
         std::fs::write(&toml, "").unwrap();
         super::ensure_guest_speech_at(&toml, &profile(), &elsewhere).unwrap();
         assert_eq!(std::fs::read_to_string(&toml).unwrap(), "");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn own_source(kind: super::SourceKind, host: Option<&str>, model: &str) -> super::InferenceConfig {
+        super::InferenceConfig {
+            kind,
+            confirmed: true,
+            model: Some(model.into()),
+            host: host.map(String::from),
+            engine: Some("openrouter".into()),
+            door: false,
+        }
+    }
+
+    fn modules_of(text: &str) -> Vec<String> {
+        let doc: toml_edit::DocumentMut = text.parse().unwrap();
+        doc.get("plugins")
+            .and_then(|p| p.get("modules"))
+            .and_then(|m| m.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn own_source_loads_the_research_plugin_and_names_the_tool() {
+        let out = super::standalone_research_config("[plugins]\nmodules = [\"other.mod\"]\n").unwrap();
+        assert_eq!(modules_of(&out), ["other.mod", "research.plugin"]);
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        assert_eq!(doc["deep_research"]["tool"].as_str(), Some("research"));
+        // `tools.enabled` is not touched: the chat keeps its default tools.
+        assert!(doc.get("tools").is_none());
+        // Idempotent, and a tool the person chose stays.
+        assert_eq!(super::standalone_research_config(&out).unwrap(), out);
+        let chosen = super::standalone_research_config("[deep_research]\ntool = \"mine\"\n").unwrap();
+        assert!(chosen.contains("tool = \"mine\""));
+    }
+
+    #[test]
+    fn a_launch_is_standalone_only_without_a_door_and_with_research_bundled() {
+        let own = own_source(super::SourceKind::Custom, Some("https://api.example"), "m");
+        let vendor = std::path::Path::new("/v");
+        assert!(super::standalone_research(&own, false, Some(vendor), None));
+        assert!(!super::standalone_research(&own, true, Some(vendor), None), "a door");
+        assert!(!super::standalone_research(&own, false, None, None), "research not bundled");
+        let mut door = own.clone();
+        door.door = true;
+        assert!(!super::standalone_research(&door, false, Some(vendor), None));
+    }
+
+    #[test]
+    fn a_vendor_dir_counts_only_with_the_plugin_in_it() {
+        let root = unique_test_root("research-vendor");
+        assert!(super::research_vendor_dir(&root).is_none());
+        std::fs::create_dir_all(root.join("vendor/research/research")).unwrap();
+        assert!(super::research_vendor_dir(&root).is_none(), "folder without plugin.py");
+        std::fs::write(root.join("vendor/research/research/plugin.py"), "").unwrap();
+        assert_eq!(super::research_vendor_dir(&root), Some(root.join("vendor/research")));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn research_env_comes_from_the_source_and_keeps_the_key_out_of_files() {
+        let vendor = std::path::Path::new("/app/vendor/research");
+        let keys = vec![("OPENROUTER_API_KEY".to_string(), "sk-test".to_string())];
+        let own = own_source(super::SourceKind::Custom, Some("https://openrouter.example/api"), "vendor/model");
+        let env: std::collections::HashMap<_, _> =
+            super::standalone_research_env(&own, &keys, vendor, 11434, None, None).into_iter().collect();
+        assert_eq!(env["PRONIS_RESEARCH_PROXY"], "https://openrouter.example/api");
+        assert_eq!(env["PRONIS_RESEARCH_MODEL"], "vendor/model");
+        assert_eq!(env["PRONIS_RESEARCH_API_KEY"], "sk-test");
+        assert_eq!(env["PRONIS_RESEARCH_STANDALONE"], "1");
+        assert_eq!(env["PRONIS_RESEARCH_ROOT"], "/app/vendor/research");
+        assert_eq!(env["PYTHONPATH"], "/app/vendor/research");
+        // No stored key (a local server): a placeholder, never an empty bearer.
+        let none = super::standalone_research_env(&own, &[], vendor, 11434, None, None);
+        assert!(none.contains(&("PRONIS_RESEARCH_API_KEY".to_string(), "none".to_string())));
+        // Ollama: its local OpenAI endpoint, the tag actually served, and the old PYTHONPATH kept.
+        let ollama = own_source(super::SourceKind::Ollama, None, "planned");
+        let env: std::collections::HashMap<_, _> = super::standalone_research_env(
+            &ollama, &keys, vendor, 11434, Some("served:latest"), Some("/x".into()),
+        )
+        .into_iter()
+        .collect();
+        assert_eq!(env["PRONIS_RESEARCH_PROXY"], "http://127.0.0.1:11434");
+        assert_eq!(env["PRONIS_RESEARCH_MODEL"], "served:latest");
+        assert_eq!(env["PRONIS_RESEARCH_API_KEY"], "ollama");
+        assert_eq!(env["PRONIS_RESEARCH_NUM_CTX"], "16384");
+        // A custom endpoint is sent no window: only Ollama's native chat takes one.
+        assert!(!super::standalone_research_env(&own, &keys, vendor, 11434, None, None)
+            .iter()
+            .any(|(k, _)| k == "PRONIS_RESEARCH_NUM_CTX"));
+        assert_eq!(env["PYTHONPATH"], format!("/app/vendor/research{}/x", if cfg!(windows) { ';' } else { ':' }));
+    }
+
+    #[test]
+    fn a_custom_source_with_no_host_wires_no_research() {
+        let vendor = std::path::Path::new("/app/vendor/research");
+        for host in [None, Some(""), Some("   ")] {
+            let own = own_source(super::SourceKind::Custom, host, "m");
+            assert!(!super::standalone_research(&own, false, Some(vendor), None), "host {host:?}");
+        }
+        let ok = own_source(super::SourceKind::Custom, Some("https://api.example"), "m");
+        assert!(super::standalone_research(&ok, false, Some(vendor), None));
+        let ollama = own_source(super::SourceKind::Ollama, None, "m");
+        assert!(super::standalone_research(&ollama, false, Some(vendor), None));
+    }
+
+    #[test]
+    fn a_source_with_no_model_wires_no_research() {
+        let vendor = std::path::Path::new("/app/vendor/research");
+        for model in ["", "  "] {
+            let custom = own_source(super::SourceKind::Custom, Some("https://api.example"), model);
+            assert!(!super::standalone_research(&custom, false, Some(vendor), None), "custom {model:?}");
+            let ollama = own_source(super::SourceKind::Ollama, None, model);
+            assert!(!super::standalone_research(&ollama, false, Some(vendor), None), "ollama {model:?}");
+            // The tag Ollama actually serves stands in for a model the config never named.
+            assert!(super::standalone_research(&ollama, false, Some(vendor), Some("served:latest")));
+        }
+        let mut no_model = own_source(super::SourceKind::Custom, Some("https://api.example"), "m");
+        no_model.model = None;
+        assert!(!super::standalone_research(&no_model, false, Some(vendor), None));
+    }
+
+    #[test]
+    fn a_bundle_with_another_research_commit_refreshes_an_installed_engine() {
+        use super::{bundle_action_with_research as f, BundleAction as A};
+        // Same engine stamp, but a new pin, or research arriving, or leaving: refresh.
+        assert_eq!(f(A::Leave, Some("new"), Some("old"), true), A::Refresh);
+        assert_eq!(f(A::Leave, Some("new"), None, true), A::Refresh);
+        assert_eq!(f(A::Leave, None, Some("old"), true), A::Refresh);
+        // Same pin, or both without: left alone.
+        assert_eq!(f(A::Leave, Some("a"), Some("a"), true), A::Leave);
+        assert_eq!(f(A::Leave, None, None, true), A::Leave);
+        // A folder the bundle did not make is not ours to replace; other actions pass through.
+        assert_eq!(f(A::Leave, Some("a"), None, false), A::Leave);
+        assert_eq!(f(A::Copy, Some("a"), None, false), A::Copy);
+        assert_eq!(f(A::Refresh, Some("a"), Some("a"), true), A::Refresh);
+    }
+
+    #[test]
+    fn the_research_stamp_is_read_from_the_vendor_folder() {
+        let d = unique_test_root("research-stamp");
+        assert_eq!(super::read_research_stamp(&d), None);
+        std::fs::create_dir_all(d.join("vendor/research")).unwrap();
+        std::fs::write(d.join("vendor/research/.research-commit"), "abc123\n").unwrap();
+        assert_eq!(super::read_research_stamp(&d).as_deref(), Some("abc123"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn inside_an_appimage_the_injected_pythonpath_is_not_passed_on() {
+        let v = Some(std::ffi::OsString::from("/tmp/.mount_x/usr/lib/python"));
+        assert_eq!(super::inheritable_pythonpath(true, v.clone()), None);
+        assert_eq!(super::inheritable_pythonpath(false, v.clone()), v);
+        assert_eq!(super::inheritable_pythonpath(false, None), None);
+    }
+
+    #[test]
+    fn the_ollama_this_app_starts_gets_the_engines_window() {
+        let env: std::collections::HashMap<_, _> = super::ollama_serve_env(11434, None).into_iter().collect();
+        assert_eq!(env["OLLAMA_HOST"], "127.0.0.1:11434");
+        assert_eq!(env["OLLAMA_CONTEXT_LENGTH"], "16384");
+        // The engine's own override (JARVIS_NUM_CTX) is followed; junk falls back.
+        let env: std::collections::HashMap<_, _> = super::ollama_serve_env(11434, Some("32768")).into_iter().collect();
+        assert_eq!(env["OLLAMA_CONTEXT_LENGTH"], "32768");
+        for junk in ["abc", "0", ""] {
+            let env: std::collections::HashMap<_, _> = super::ollama_serve_env(11434, Some(junk)).into_iter().collect();
+            assert_eq!(env["OLLAMA_CONTEXT_LENGTH"], "16384", "{junk:?}");
+        }
+    }
+
+    #[test]
+    fn the_research_extra_is_synced_only_with_a_bundle() {
+        assert_eq!(super::research_sync_args(true), ["--extra", "research"]);
+        assert!(super::research_sync_args(false).is_empty());
+    }
+
+    #[test]
+    fn switching_between_a_door_and_an_own_key_leaves_each_clean() {
+        // An installed 1.0.0-pre app: a door config, no research plugin.
+        let door_cfg = super::guest_tools_config("", &profile()).unwrap();
+        assert!(modules_of(&door_cfg).is_empty());
+        assert!(door_cfg.contains("tool = \"research\""));
+        // Door -> own key: the door's names go, then the plugin comes in.
+        let left = super::leave_door_config(&door_cfg, DOOR).unwrap();
+        let own = super::standalone_research_config(&left).unwrap();
+        assert_eq!(modules_of(&own), ["research.plugin"]);
+        assert!(own.contains("tool = \"research\""));
+        assert!(!own.contains(&format!("{DOOR}/mcp")), "the door's MCP server is gone");
+        // Own key -> door: the plugin goes, the door's server and the tool name are back.
+        let back = super::leave_standalone_research_config(&own, true).unwrap();
+        assert!(modules_of(&back).is_empty());
+        let on_door = super::guest_tools_config(&back, &profile()).unwrap();
+        assert!(on_door.contains(&format!("{DOOR}/mcp")));
+        assert!(on_door.contains("tool = \"research\""));
+        // Own key, then research missing from a newer bundle: the plugin and the tool go.
+        let missing = super::leave_standalone_research_config(&own, false).unwrap();
+        assert!(modules_of(&missing).is_empty());
+        assert!(!missing.contains("tool = \"research\""));
+        // A plugin list the person keeps for other modules survives both ways.
+        let mixed = super::standalone_research_config("[plugins]\nmodules = [\"other.mod\"]\n").unwrap();
+        let cleaned = super::leave_standalone_research_config(&mixed, false).unwrap();
+        assert_eq!(modules_of(&cleaned), ["other.mod"]);
+        // Nothing of ours present: nothing removed (a person's own tool setting stays).
+        let untouched = "[deep_research]\ntool = \"research\"\n";
+        assert_eq!(super::leave_standalone_research_config(untouched, false).unwrap(), untouched);
+    }
+
+    #[test]
+    fn apply_research_mode_writes_only_changes() {
+        let dir = unique_test_root("research-mode");
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml = dir.join("config.toml");
+        super::apply_research_mode_at(&toml, true, false).unwrap();
+        let first = std::fs::read_to_string(&toml).unwrap();
+        assert_eq!(modules_of(&first), ["research.plugin"]);
+        super::apply_research_mode_at(&toml, true, false).unwrap();
+        assert_eq!(std::fs::read_to_string(&toml).unwrap(), first);
+        super::apply_research_mode_at(&toml, false, false).unwrap();
+        assert!(modules_of(&std::fs::read_to_string(&toml).unwrap()).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

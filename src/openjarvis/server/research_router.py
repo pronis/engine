@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -48,6 +49,18 @@ from openjarvis.server.chat_taint import mark_external
 from openjarvis.telemetry.store import TelemetryStore
 
 logger = logging.getLogger(__name__)
+_missing_warned = False
+
+
+def _warn_research_missing_once(name: str) -> None:
+    global _missing_warned
+    if not _missing_warned:
+        _missing_warned = True
+        logger.warning(
+            "[deep_research] tool %r is not registered (research failed to load): "
+            "Deep Research runs the local agent instead",
+            name,
+        )
 
 router = APIRouter(prefix="/api", tags=["research"])
 
@@ -727,12 +740,17 @@ async def research(req: ResearchRequest, request: Request) -> StreamingResponse:
             ),
             None,
         )
-        stream = (
-            _stream_tool_research(tool, req.query, req.first_message or req.query)
-            if tool is not None
-            else _no_tool(tool_name)
-        )
-    else:
+        if tool is None and os.environ.get("PRONIS_RESEARCH_STANDALONE") == "1":
+            # App on its own: research did not load (import failed, or none bundled).
+            _warn_research_missing_once(tool_name)
+            tool_name = ""
+        else:
+            stream = (
+                _stream_tool_research(tool, req.query, req.first_message or req.query)
+                if tool is not None
+                else _no_tool(tool_name)
+            )
+    if not tool_name:
         stream = _stream_research(
             req.query,
             active_engine=active_engine,

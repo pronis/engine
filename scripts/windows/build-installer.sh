@@ -11,6 +11,9 @@
 # Without a door this is the public build: no door, Gmail client or engine token embedded, the
 # person picks a source at first run, and the files the manifest names are in the GitHub release
 # app-v<version>.
+#   OPENJARVIS_RESEARCH_REPO   git URL or path of pronis-research, bundled so the app on its own
+#   OPENJARVIS_RESEARCH_COMMIT runs Pronis research (full 40-hex commit of its main, never a branch;
+#                              both unset: no research, a warning, Deep Research keeps the stock agent)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_APP_VERSION   installer version, above the one installed   (required)
 #                            on the laptops: the installer then replaces it as an update
@@ -57,6 +60,8 @@ mkdir -p "$engine"
 git -C "$root" archive "$OPENJARVIS_ENGINE_BRANCH" \
   src pyproject.toml uv.lock README.md LICENSE scripts/install deploy/windows | tar -x -C "$engine"
 git -C "$root" rev-parse "$OPENJARVIS_ENGINE_BRANCH" > "$engine/.engine-bundle"
+# Research for the app on its own, pinned by commit (OPENJARVIS_RESEARCH_REPO / _COMMIT).
+"$root/scripts/bundle-research.sh" "$engine"
 
 # uv installs the engine on first start. It rides in the installer as bin/uv.exe so a
 # laptop that ran only this installer needs nothing else. Same pin as setup-guest.ps1;

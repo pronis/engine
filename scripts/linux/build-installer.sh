@@ -9,6 +9,9 @@
 #   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (guest build; unset = plain build)
 #   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required with a door)
 #   OPENJARVIS_APP_VERSION   bundle version                              (required)
+#   OPENJARVIS_RESEARCH_REPO   git URL or path of pronis-research, bundled so the app on its own
+#   OPENJARVIS_RESEARCH_COMMIT runs Pronis research (full 40-hex commit of its main, never a branch;
+#                              both unset: no research, a warning, Deep Research keeps the stock agent)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_UV_VERSION    uv to bundle                                (default: 0.13.1)
 #   OPENJARVIS_UPDATE_KEY    the owner's updater key, as in the Windows script (optional): the
@@ -75,6 +78,8 @@ mkdir -p "$engine"
 git -C "$root" archive "$OPENJARVIS_ENGINE_BRANCH" \
   src pyproject.toml uv.lock README.md LICENSE scripts/install deploy/windows | tar -x -C "$engine"
 git -C "$root" rev-parse "$OPENJARVIS_ENGINE_BRANCH" > "$engine/.engine-bundle"
+# Research for the app on its own, pinned by commit (OPENJARVIS_RESEARCH_REPO / _COMMIT).
+"$root/scripts/bundle-research.sh" "$engine"
 
 # Same pin as the Windows build; the release's own .sha256 is checked before bundling.
 uv_version="${OPENJARVIS_UV_VERSION:-0.13.1}"
