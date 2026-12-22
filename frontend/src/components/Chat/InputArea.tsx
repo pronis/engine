@@ -107,17 +107,18 @@ function useResearchCorpusSync(enabled: boolean): {
   return state;
 }
 
-/**
- * The server is known to be down. A desktop engine reads offline for the minutes it boots, so there
- * only once it has answered (a 503 counts); the phone's server is the door, which is either there or not.
- */
-// no hardware keyboard on a touch-only device (the phone app, the website opened on a phone): Enter is a newline there, the send button sends
-export const sendsOnEnter = (e: Pick<React.KeyboardEvent, 'key' | 'shiftKey'> & { nativeEvent: { isComposing: boolean } }): boolean =>
-  e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !touchOnly();
+// no hardware keyboard on a touch-only device (the phone app, the website opened on a phone): Enter is a newline there, the send button sends;
+// keyCode 229 is Safari's Enter that confirms an IME candidate after compositionend, when isComposing already reads false
+export const sendsOnEnter = (e: Pick<React.KeyboardEvent, 'key' | 'shiftKey'> & { nativeEvent: { isComposing: boolean; keyCode?: number } }): boolean =>
+  e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229 && !touchOnly();
 
 // flex-centred, because the phone's 44 px minimum size (index.css) leaves the icon in a block-level svg pinned to the left of the box
 export const SEND_BUTTON_CLASS = 'flex items-center justify-center p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default';
 
+/**
+ * The server is known to be down. A desktop engine reads offline for the minutes it boots, so there
+ * only once it has answered (a 503 counts); the phone's server is the door, which is either there or not.
+ */
 export function offlineKnown(seenOk: boolean): boolean {
   const api = registry.get('api');
   // MODEL_DOWN: the engine answered 503, so this is not a boot, whether or not it ever read ok

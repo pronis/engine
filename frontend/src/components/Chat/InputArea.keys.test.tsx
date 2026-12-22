@@ -12,10 +12,10 @@ vi.hoisted(() => {
 
 import { SEND_BUTTON_CLASS, sendsOnEnter } from './InputArea';
 
-const key = (over: Partial<{ key: string; shiftKey: boolean; isComposing: boolean }> = {}) => ({
+const key = (over: Partial<{ key: string; shiftKey: boolean; isComposing: boolean; keyCode: number }> = {}) => ({
   key: 'Enter',
   shiftKey: false,
-  nativeEvent: { isComposing: over.isComposing ?? false },
+  nativeEvent: { isComposing: over.isComposing ?? false, keyCode: over.keyCode ?? 13 },
   ...over,
 });
 const device = (touchOnly: boolean) =>
@@ -32,6 +32,14 @@ describe('Enter in the composer on the website build (VITE_REMOTE_AGENT set)', (
 
   it('sends on a device with a hover-capable pointer', () => {
     device(false);
+    expect(sendsOnEnter(key())).toBe(true);
+  });
+  it("does not send Safari's Enter that confirms an IME candidate (keyCode 229)", () => {
+    device(false);
+    expect(sendsOnEnter(key({ keyCode: 229 }))).toBe(false);
+  });
+  it('sends when the browser has no matchMedia', () => {
+    vi.stubGlobal('window', {});
     expect(sendsOnEnter(key())).toBe(true);
   });
   it('does not send on Shift+Enter', () => {
