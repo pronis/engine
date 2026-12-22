@@ -173,6 +173,9 @@ export function googleTestUserNote(guestMode: boolean | null, env: BuildEnv): st
 /** The Android build: one gate for everything that only makes sense on a phone. */
 export const phoneBuild = (): boolean => !!import.meta.env.VITE_REMOTE_AGENT;
 
+/** A phone or tablet with no mouse or hardware keyboard to expect: the website opened there counts, a desktop browser does not. */
+export const touchOnly = (): boolean => window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+
 /** On the phone a toast at the bottom covers the composer: it sits under the 48 px top bar instead. */
 export function toasterPlacement(phone: boolean): Pick<ToasterProps, 'position' | 'offset' | 'mobileOffset'> {
   if (!phone) return { position: 'bottom-right' };

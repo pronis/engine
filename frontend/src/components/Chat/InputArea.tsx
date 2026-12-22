@@ -1,4 +1,4 @@
-import { getGuestMode, phoneBuild, sourceNoticesReady } from '../../lib/guest';
+import { getGuestMode, phoneBuild, sourceNoticesReady, touchOnly } from '../../lib/guest';
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
@@ -111,6 +111,13 @@ function useResearchCorpusSync(enabled: boolean): {
  * The server is known to be down. A desktop engine reads offline for the minutes it boots, so there
  * only once it has answered (a 503 counts); the phone's server is the door, which is either there or not.
  */
+// no hardware keyboard on a touch-only device (the phone app, the website opened on a phone): Enter is a newline there, the send button sends
+export const sendsOnEnter = (e: Pick<React.KeyboardEvent, 'key' | 'shiftKey'> & { nativeEvent: { isComposing: boolean } }): boolean =>
+  e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !touchOnly();
+
+// flex-centred, because the phone's 44 px minimum size (index.css) leaves the icon in a block-level svg pinned to the left of the box
+export const SEND_BUTTON_CLASS = 'flex items-center justify-center p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default';
+
 export function offlineKnown(seenOk: boolean): boolean {
   const api = registry.get('api');
   // MODEL_DOWN: the engine answered 503, so this is not a boot, whether or not it ever read ok
@@ -814,8 +821,7 @@ export function InputArea() {
   }, [input, sendMessage]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
-    // no hardware keyboard on the phone: Enter is a newline there, the send button sends
-    if (e.key === 'Enter' && !e.shiftKey && !phoneBuild()) {
+    if (sendsOnEnter(e)) {
       e.preventDefault();
       sendMessage();
     }
@@ -978,13 +984,13 @@ export function InputArea() {
               onClick={() => sendMessage()}
               disabled={streamState.isStreaming || (!input.trim() && !attachments.length) || !!attachStatus || modelLoading || (!selectedModel && !offlineNow)}
               title={selectedModel || offlineNow ? 'Send message' : 'Pick a model first (⌘K)'}
-              className="p-2 rounded-xl transition-colors shrink-0 cursor-pointer disabled:opacity-30 disabled:cursor-default"
+              className={SEND_BUTTON_CLASS}
               style={{
                 background: input.trim() || attachments.length ? 'var(--color-accent)' : 'var(--color-bg-tertiary)',
                 color: input.trim() || attachments.length ? 'white' : 'var(--color-text-tertiary)',
               }}
             >
-              <Send size={16} />
+              <Send size={16} className="block" />
             </button>
           </div>
         )}
