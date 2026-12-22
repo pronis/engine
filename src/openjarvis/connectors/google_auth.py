@@ -21,14 +21,13 @@ import httpx
 
 from openjarvis.connectors.oauth import (
     forget_expired_google_grant,
+    google_token_endpoint,
     load_tokens,
     save_tokens,
 )
 
 logger = logging.getLogger(__name__)
 
-
-_GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
 
 
 class GoogleAuthError(RuntimeError):
@@ -69,7 +68,7 @@ def refresh_access_token(credentials_path: str) -> str:
         )
 
     resp = httpx.post(
-        _GOOGLE_TOKEN_ENDPOINT,
+        google_token_endpoint(),
         data={
             "client_id": client_id,
             "client_secret": client_secret,

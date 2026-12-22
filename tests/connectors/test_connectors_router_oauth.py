@@ -515,3 +515,111 @@ def test_oauth_callback_starts_a_sync_for_every_service_the_sign_in_granted(
         time.sleep(0.2)  # a third, ungranted service would have started by now
 
     assert sorted(synced) == ["gcalendar", "gdrive"]
+
+
+# ---------------------------------------------------------------------------
+# An engine behind a door (a friend's engine on a shared box, reached from a
+# web site): Google sends the person back to the site's one address, the door
+# routes it here by its state, and the door adds the app's secret to the token
+# calls, so the engine never holds it.
+# ---------------------------------------------------------------------------
+
+_SITE_CALLBACK = "https://site.example/agent/oauth/google/callback"
+
+
+def test_a_fixed_callback_address_is_the_redirect_both_ways(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    import openjarvis.connectors.oauth as oauth_mod
+
+    monkeypatch.setenv("OPENJARVIS_OAUTH_REDIRECT_URI", _SITE_CALLBACK)
+    client.post("/v1/connectors/gcalendar/connect", json={"code": _CLIENT_PAIR})
+    resp = client.get(
+        "/v1/connectors/gcalendar/oauth/start",
+        headers={"Accept": "application/json"},
+    )
+    query = parse_qs(urlparse(resp.json()["auth_url"]).query)
+    assert query["redirect_uri"] == [_SITE_CALLBACK]
+
+    tokens = {"access_token": "ya29.X", "token_type": "Bearer", "expires_in": 3600}
+    with patch.object(oauth_mod, "_exchange_token", return_value=tokens) as ex:
+        back = client.get(
+            "/v1/connectors/gcalendar/oauth/callback",
+            params={"code": "c", "state": query["state"][0]},
+        )
+    assert back.status_code == 200, back.text
+    # Google refuses an exchange whose redirect_uri differs from the consent's.
+    assert ex.call_args.args[4] == _SITE_CALLBACK
+
+
+def test_oauth_start_passes_the_signed_in_address_on_as_a_hint(
+    client: TestClient,
+) -> None:
+    from urllib.parse import parse_qs, urlparse
+
+    client.post("/v1/connectors/gmail/connect", json={"code": _CLIENT_PAIR})
+
+    def query(params: dict) -> dict:
+        resp = client.get(
+            "/v1/connectors/gmail/oauth/start",
+            params=params,
+            headers={"Accept": "application/json"},
+        )
+        return parse_qs(urlparse(resp.json()["auth_url"]).query)
+
+    assert query({"login_hint": "friend@example.org"})["login_hint"] == [
+        "friend@example.org"
+    ]
+    assert "login_hint" not in query({})
+    assert "login_hint" not in query({"login_hint": ""})
+
+
+def test_a_door_token_address_takes_every_google_token_call(
+    hermetic_connectors: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import httpx
+
+    import openjarvis.connectors.google_auth as google_auth
+    import openjarvis.connectors.oauth as oauth_mod
+
+    door = "http://127.0.0.1:18719/as/key/google/token"
+    monkeypatch.setenv("OPENJARVIS_GOOGLE_TOKEN_URL", door)
+    # The door adds the real secret; the engine's copy is a stand-in.
+    creds = hermetic_connectors / "gmail.json"
+    creds.write_text(
+        json.dumps(
+            {
+                "access_token": "old",
+                "refresh_token": "1//r",
+                "client_id": _CLIENT_ID,
+                "client_secret": "added-by-the-door",
+            }
+        )
+    )
+    seen: list[str] = []
+
+    def post(url: str, **_: Any) -> httpx.Response:
+        seen.append(url)
+        return httpx.Response(
+            200,
+            json={"access_token": "new", "expires_in": 3600},
+            request=httpx.Request("POST", url),
+        )
+
+    google = oauth_mod.get_provider_for_connector("gmail")
+    strava = oauth_mod.get_provider_for_connector("strava")
+    with patch.object(httpx, "post", side_effect=post):
+        oauth_mod._exchange_token(google, "c", _CLIENT_ID, "x", _SITE_CALLBACK)
+        oauth_mod.exchange_google_token("c", _CLIENT_ID, "x", _SITE_CALLBACK)
+        assert oauth_mod.refresh_google_token(str(creds)) == "new"
+        assert google_auth.refresh_access_token(str(creds)) == "new"
+        oauth_mod._exchange_token(strava, "c", "id", "secret", "http://x/cb")
+    assert seen == [door] * 4 + [strava.token_endpoint]
+
+    monkeypatch.delenv("OPENJARVIS_GOOGLE_TOKEN_URL")
+    seen.clear()
+    with patch.object(httpx, "post", side_effect=post):
+        oauth_mod.refresh_google_token(str(creds))
+    assert seen == ["https://oauth2.googleapis.com/token"]
