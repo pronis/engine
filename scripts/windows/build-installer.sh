@@ -58,7 +58,7 @@ engine="$root/dist/windows-engine"
 rm -rf "$engine"
 mkdir -p "$engine"
 git -C "$root" archive "$OPENJARVIS_ENGINE_BRANCH" \
-  src pyproject.toml uv.lock README.md LICENSE scripts/install deploy/windows | tar -x -C "$engine"
+  src pyproject.toml uv.lock README.md LICENSE scripts/install deploy/windows configs/openjarvis/examples | tar -x -C "$engine"
 git -C "$root" rev-parse "$OPENJARVIS_ENGINE_BRANCH" > "$engine/.engine-bundle"
 # Research for the app on its own, pinned by commit (OPENJARVIS_RESEARCH_REPO / _COMMIT).
 "$root/scripts/bundle-research.sh" "$engine"
