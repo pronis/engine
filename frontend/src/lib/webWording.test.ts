@@ -23,6 +23,9 @@ describe('website wording never names Tailscale', () => {
     expect(ids('en')).toEqual(ids('fr'));
     expect(ids('en')).not.toContain('source');
     expect(GUIDE_TEXT.en.sections.guide.map((s) => s.id)).toContain('source');
+    // the Settings -> Updates banner, laptop self-install and Android prompts do not exist on the website
+    for (const l of LANGS) expect(guideText(l, true).sections.guide.map((s) => s.id)).not.toContain('update');
+    for (const l of LANGS) expect(guideText(l, false).sections.guide.map((s) => s.id)).toContain('update');
     const tech = (l: Lang) => guideText(l, true).sections.technical.find((s) => s.id === 'trouble')!.steps!;
     expect(tech('en')).toHaveLength(tech('fr').length);
     expect(tech('en')).toHaveLength(5);

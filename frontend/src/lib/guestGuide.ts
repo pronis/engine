@@ -681,7 +681,7 @@ function webGuide(lang: Lang, base: GuideText): GuideText {
   const w = WEB_WORDS[lang];
   const a = w.app;
   const swap = (text: string, [from, to]: [string, string]) => text.replace(from, to);
-  const WEB_GUIDE_DROPPED = ['source', 'obsidian', 'paste', 'others'];
+  const WEB_GUIDE_DROPPED = ['source', 'obsidian', 'paste', 'others', 'update'];
   const sections = {
     guide: base.sections.guide
       .filter((s) => !WEB_GUIDE_DROPPED.includes(s.id))
