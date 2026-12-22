@@ -10,6 +10,7 @@ import App from './App';
 import { phoneBuild } from './lib/guest';
 import { initApiBase } from './lib/api';
 import { initAnalytics } from './lib/analytics';
+import { installSessionGuard } from './lib/session-expiry';
 import './index.css';
 
 function applyTheme() {
@@ -28,6 +29,7 @@ function applyTheme() {
 }
 
 applyTheme();
+installSessionGuard();
 // The service worker serves the previous build's files first; in autoUpdate mode
 // this reloads the page once the new worker takes over, so a rebuild shows without
 // a manual refresh. A no-op where the plugin is disabled (Tauri).
