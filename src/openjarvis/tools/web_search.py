@@ -248,6 +248,8 @@ class WebSearchTool(BaseTool):
         self._searxng_url = (
             searxng_url or getattr(configured, "searxng_url", "") or ""
         ).strip()
+        self._search_tries = max(1, int(getattr(configured, "search_tries", 3) or 3))
+        self._sleep = time.sleep
 
         requested = (
             (engine or getattr(configured, "engine", "") or "auto").strip().lower()
@@ -862,7 +864,14 @@ class WebSearchTool(BaseTool):
         from ddgs import DDGS
 
         ddgs = DDGS()
-        raw_results = list(ddgs.text(query, max_results=max_results))
+        for attempt in range(self._search_tries):
+            try:
+                raw_results = list(ddgs.text(query, max_results=max_results))
+                break
+            except Exception:
+                if attempt + 1 == self._search_tries:
+                    raise
+                self._sleep(2 * (attempt + 1))
         results = []
         for r in raw_results:
             title = r.get("title", "Untitled")

@@ -424,6 +424,13 @@ To go back, set `reading = "snippets"` or remove the line. An unknown value is
 logged and treated as `"snippets"`. A guest build writes
 `reading = "pages"` when the key is absent.
 
+**Retries.** DuckDuckGo, the search used when no other engine is set up (the desktop app on its own, a fresh install), sometimes answers "No results found." for a query that works a few seconds later. The tool then tries again, after 2 seconds and then 4, up to `search_tries` times (3 by default), and reports the error only when every try failed.
+
+```toml
+[tools.web_search]
+search_tries = 3       # 1 turns retries off
+```
+
 ### Weather
 
 **Registry key:** `get_weather` | **Category:** `weather`

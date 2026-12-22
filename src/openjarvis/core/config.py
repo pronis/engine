@@ -1145,6 +1145,7 @@ class WebSearchToolConfig:
     reading: str = ""  # "snippets" (default) or "pages": also open the result pages
     page_chars: int = 3000  # characters kept of each page read under "pages"
     quiet_pages: int = 2  # stop reading after this many pages in a row add nothing
+    search_tries: int = 3  # DuckDuckGo tries a search: it says "no results" at random
 
 
 @dataclass(slots=True)
