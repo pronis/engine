@@ -623,3 +623,34 @@ def test_a_door_token_address_takes_every_google_token_call(
     with patch.object(httpx, "post", side_effect=post):
         oauth_mod.refresh_google_token(str(creds))
     assert seen == ["https://oauth2.googleapis.com/token"]
+
+
+def test_both_close_pages_run_only_the_one_script_a_site_policy_allows_by_hash(
+    client: TestClient, hermetic_connectors: Path
+) -> None:
+    # A site in front (pronis's Caddyfile) allows exactly this script by its sha256 in
+    # a strict Content-Security-Policy; any other inline script would be blocked there.
+    import base64
+    import hashlib
+    import re
+
+    import openjarvis.connectors.oauth as oauth_mod
+    from openjarvis.server.connectors_router import CLOSE_TAB_SCRIPT
+
+    digest = hashlib.sha256(CLOSE_TAB_SCRIPT.encode()).digest()
+    pinned = "F4BURz9d0f7iayIPFF2DsUdQpGkWbgkeM3uAINzjw18="
+    assert base64.b64encode(digest).decode() == pinned
+    client.post("/v1/connectors/gdrive/connect", json={"code": _CLIENT_PAIR})
+    tokens = {"access_token": "ya29.T", "refresh_token": "1//T", "expires_in": 3600}
+    with patch.object(oauth_mod, "_exchange_token", return_value=tokens):
+        ok = client.get(
+            "/v1/connectors/gdrive/oauth/callback",
+            params={"code": "c", "state": _state(client)},
+        )
+    failed = client.get(
+        "/v1/connectors/gdrive/oauth/callback",
+        params={"error": "access_denied", "state": _state(client)},
+    )
+
+    for page in (ok, failed):
+        assert re.findall(r"<script>(.*?)</script>", page.text) == [CLOSE_TAB_SCRIPT]

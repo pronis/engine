@@ -28,6 +28,11 @@ else:
     except ImportError:  # starlette ships with fastapi; absent only without it
         Request = Any  # type: ignore[assignment,misc]
 
+# The one script the sign-in return pages run. A site in front with a strict
+# Content-Security-Policy allows it by its sha256 (pronis's Caddyfile), so the
+# text is fixed: changing it means changing that hash.
+CLOSE_TAB_SCRIPT = "setTimeout(()=>window.close(),3000)"
+
 logger = logging.getLogger(__name__)
 
 # Module-level cache of connector instances (keyed by connector_id).
@@ -991,7 +996,7 @@ def create_connectors_router(auto_sync_seconds: float = 0):
                     f"<html><body style='{_style}'>"
                     f"<h2 style='color:#ef4444'>Authorization Failed</h2>"
                     f"<p>{html.escape(error)}</p>"
-                    "<script>setTimeout(()=>window.close(),3000)</script>"
+                    f"<script>{CLOSE_TAB_SCRIPT}</script>"
                     "</body></html>"
                 ),
                 status_code=400,
@@ -1059,7 +1064,7 @@ def create_connectors_router(auto_sync_seconds: float = 0):
                 f"<html><body style='{_style}'>"
                 "<h2 style='color:#22c55e'>Connected!</h2>"
                 "<p>You can close this tab and return to OpenJarvis.</p>"
-                "<script>setTimeout(()=>window.close(),2000)</script>"
+                f"<script>{CLOSE_TAB_SCRIPT}</script>"
                 "</body></html>"
             )
         )
