@@ -4282,6 +4282,8 @@ fn standalone_research_env(
         ("PRONIS_RESEARCH_STANDALONE".to_string(), "1".to_string()),
         ("PRONIS_RESEARCH_PROXY".to_string(), base),
         ("PRONIS_RESEARCH_API_KEY".to_string(), key),
+        // Where research finds its NAME file (the bundle writes one there).
+        ("PRONIS_RESEARCH_ROOT".to_string(), vendor.to_string_lossy().into_owned()),
         (
             "PYTHONPATH".to_string(),
             std::env::join_paths(paths).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
@@ -6403,6 +6405,7 @@ mod tests {
         assert_eq!(env["PRONIS_RESEARCH_MODEL"], "vendor/model");
         assert_eq!(env["PRONIS_RESEARCH_API_KEY"], "sk-test");
         assert_eq!(env["PRONIS_RESEARCH_STANDALONE"], "1");
+        assert_eq!(env["PRONIS_RESEARCH_ROOT"], "/app/vendor/research");
         assert_eq!(env["PYTHONPATH"], "/app/vendor/research");
         // No stored key (a local server): a placeholder, never an empty bearer.
         let none = super::standalone_research_env(&own, &[], vendor, 11434, None, None);

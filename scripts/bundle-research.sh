@@ -29,4 +29,6 @@ rm -rf "$engine/vendor/research"
 mkdir -p "$engine/vendor/research"
 git -C "$work/r" archive "$commit" src/research | tar -x -C "$engine/vendor/research" --strip-components=1
 [ -f "$engine/vendor/research/research/plugin.py" ] || { echo "FAIL: research/plugin.py missing from the bundle" >&2; exit 1; }
+# research reads its display name from <root>/NAME; the app sets PRONIS_RESEARCH_ROOT to this folder.
+echo "Pronis" > "$engine/vendor/research/NAME"
 echo "$commit" > "$engine/vendor/research/.research-commit"
