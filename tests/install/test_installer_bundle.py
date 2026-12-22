@@ -14,18 +14,18 @@ from __future__ import annotations
 import re
 import subprocess
 import tarfile
-import tomllib
 from io import BytesIO
 from pathlib import Path
 
 import pytest
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ["scripts/linux/build-installer.sh", "scripts/windows/build-installer.sh"]
 
 
 def _archived_paths(script: Path) -> list[str]:
-    """The pathspecs after `git ... archive "$OPENJARVIS_ENGINE_BRANCH"`, continuation joined."""
+    """The pathspecs after `archive "$OPENJARVIS_ENGINE_BRANCH"`, lines joined."""
     text = script.read_text(encoding="utf-8").replace("\\\n", " ")
     match = re.search(r'archive "\$OPENJARVIS_ENGINE_BRANCH"\s+([^|]+)\|', text)
     assert match, f"{script} no longer archives the engine the way this test reads it"
@@ -54,6 +54,11 @@ def test_each_installer_bundles_every_path_the_build_reads(script):
     ).stdout
     names = set(tarfile.open(fileobj=BytesIO(tar)).getnames())
     missing = [
-        p for p in _build_inputs() if p not in names and not any(n.startswith(p + "/") for n in names)
+        p
+        for p in _build_inputs()
+        if p not in names and not any(n.startswith(p + "/") for n in names)
     ]
-    assert not missing, f"{script} bundles an engine that cannot build; add to its archive list: {missing}"
+    assert not missing, (
+        f"{script} bundles an engine that cannot build; "
+        f"add to its archive list: {missing}"
+    )
