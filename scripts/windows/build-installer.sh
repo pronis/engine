@@ -11,6 +11,9 @@
 # Without a door this is the public build: no door, Gmail client or engine token embedded, the
 # person picks a source at first run, and the files the manifest names are in the GitHub release
 # app-v<version>.
+#   OPENJARVIS_RESEARCH_REPO   git URL or path of pronis-research, bundled so the app on its own
+#   OPENJARVIS_RESEARCH_COMMIT runs Pronis research (full 40-hex commit of its main, never a branch;
+#                              both unset: no research, a warning, Deep Research keeps the stock agent)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_APP_VERSION   installer version, above the one installed   (required)
 #                            on the laptops: the installer then replaces it as an update

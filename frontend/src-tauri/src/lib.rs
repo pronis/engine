@@ -15,6 +15,23 @@ const DESKTOP_UV_SYNC_COMMAND: &str =
 const DESKTOP_UV_SYNC_COMMAND: &str =
     "uv sync --python cpython-3.12-windows-x86_64-none --extra desktop --extra inference-cloud --extra inference-google --group desktop-native --inexact";
 
+/// The context window the engine asks Ollama for (`engine/ollama.py`, `JARVIS_NUM_CTX`).
+const ENGINE_NUM_CTX: u32 = 16384;
+
+/// The environment of the Ollama this app starts. Research calls Ollama's OpenAI endpoint,
+/// which takes no per-request window, so the server's default (about 4k tokens) would cut
+/// the pages research reads: the server gets the window the engine itself uses.
+fn ollama_serve_env(port: u16, jarvis_num_ctx: Option<&str>) -> Vec<(&'static str, String)> {
+    let window = jarvis_num_ctx
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(ENGINE_NUM_CTX);
+    vec![
+        ("OLLAMA_HOST", format!("127.0.0.1:{port}")),
+        ("OLLAMA_CONTEXT_LENGTH", window.to_string()),
+    ]
+}
+
 /// Small, fast model used when startup needs a default Ollama tag.
 const STARTUP_MODEL: &str = "qwen3.5:4b";
 
@@ -1107,6 +1124,18 @@ const APPIMAGE_ENV_STRIP: [&str; 9] = [
 ///
 /// On Windows it also sets CREATE_NO_WINDOW: every command here runs headless, and
 /// without it uv and the server each open a black console beside the app.
+/// Whether this process runs inside an AppImage (its runtime sets `APPIMAGE` / `APPDIR`).
+fn in_appimage() -> bool {
+    cfg!(target_os = "linux")
+        && (std::env::var_os("APPIMAGE").is_some() || std::env::var_os("APPDIR").is_some())
+}
+
+/// The `PYTHONPATH` a child may inherit: inside an AppImage the value is the runtime's own
+/// injection, which `prepare_subprocess_for_appimage` strips, so none is passed on.
+fn inheritable_pythonpath(in_appimage: bool, value: Option<std::ffi::OsString>) -> Option<std::ffi::OsString> {
+    if in_appimage { None } else { value }
+}
+
 #[cfg_attr(not(any(target_os = "linux", target_os = "windows")), allow(unused_variables))]
 fn prepare_subprocess_for_appimage(cmd: &mut tokio::process::Command) {
     #[cfg(target_os = "windows")]
@@ -1330,7 +1359,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             let mut sidecar_cmd = tokio::process::Command::new(&ollama_bin);
             sidecar_cmd
                 .arg("serve")
-                .env("OLLAMA_HOST", format!("127.0.0.1:{}", OLLAMA_PORT))
+                .envs(ollama_serve_env(OLLAMA_PORT, std::env::var("JARVIS_NUM_CTX").ok().as_deref()))
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             // Avoid LD_LIBRARY_PATH leak when running inside an AppImage (#455).
@@ -1535,10 +1564,12 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         // A checkout found elsewhere (OPENJARVIS_ROOT, a dev tree) is the owner's, not ours.
         if project_root.is_none() || project_root.as_deref() == Some(target_path.as_path()) {
             let nonempty = std::fs::read_dir(&target_path).is_ok_and(|mut rd| rd.next().is_some());
-            let action = bundle_action(
-                bundle_stamp.as_deref(),
-                read_stamp(&target_path).as_deref(),
-                nonempty,
+            let installed_stamp = read_stamp(&target_path);
+            let action = bundle_action_with_research(
+                bundle_action(bundle_stamp.as_deref(), installed_stamp.as_deref(), nonempty),
+                read_research_stamp(bundle).as_deref(),
+                read_research_stamp(&target_path).as_deref(),
+                installed_stamp.is_some(),
             );
             if matches!(action, BundleAction::Copy | BundleAction::Refresh) {
                 {
@@ -1832,8 +1863,6 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             "inference-cloud",
             "--extra",
             "inference-google",
-            "--extra",
-            "research",
             // openjarvis_rust lives in a uv dependency group (not the published
             // `desktop` extra) so pip installs from PyPI don't require it (#584).
             "--group",
@@ -1846,6 +1875,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             // output would silently disappear again after each restart.
             "--inexact",
         ])
+        .args(research_sync_args(research_vendor_dir(root).is_some()))
         .args(exe_wheel_args())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
@@ -1972,7 +2002,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             vendor,
             OLLAMA_PORT,
             serve_model_override.as_deref(),
-            std::env::var_os("PYTHONPATH"),
+            inheritable_pythonpath(in_appimage(), std::env::var_os("PYTHONPATH")),
         ) {
             cmd.env(&key, &value);
         }
@@ -2902,6 +2932,29 @@ fn bundle_action(
 }
 
 const ENGINE_STAMP: &str = ".engine-bundle";
+const RESEARCH_STAMP: &str = "vendor/research/.research-commit";
+
+/// The research commit an engine folder carries (`scripts/bundle-research.sh`), if any.
+fn read_research_stamp(dir: &std::path::Path) -> Option<String> {
+    let s = std::fs::read_to_string(dir.join(RESEARCH_STAMP)).ok()?;
+    Some(s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// An installed engine with the bundle's own stamp still refreshes when the bundle carries
+/// another research commit (or one where the install had none, or the reverse): a new pin
+/// reaches an installed app though the engine stamp did not change.
+fn bundle_action_with_research(
+    action: BundleAction,
+    bundle_research: Option<&str>,
+    installed_research: Option<&str>,
+    installed_is_ours: bool,
+) -> BundleAction {
+    if action == BundleAction::Leave && installed_is_ours && bundle_research != installed_research {
+        BundleAction::Refresh
+    } else {
+        action
+    }
+}
 
 fn read_stamp(dir: &std::path::Path) -> Option<String> {
     let s = std::fs::read_to_string(dir.join(ENGINE_STAMP)).ok()?;
@@ -4162,6 +4215,11 @@ fn leave_door_config(existing: &str, old_door: &str) -> Result<String, String> {
 /// under `vendor/research` by `scripts/bundle-research.sh`).
 const RESEARCH_PLUGIN: &str = "research.plugin";
 
+/// The extra `uv sync` pulls for research's one missing dependency, only when the bundle carries research.
+fn research_sync_args(bundled: bool) -> Vec<String> {
+    if bundled { vec!["--extra".into(), "research".into()] } else { Vec::new() }
+}
+
 /// The folder holding the bundled `research` package, when this install carries it.
 fn research_vendor_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
     let dir = root.join("vendor").join("research");
@@ -4170,8 +4228,9 @@ fn research_vendor_dir(root: &std::path::Path) -> Option<std::path::PathBuf> {
 
 /// With no door, load the research plugin and point Deep Research at its `research` tool, which
 /// the engine runs in the shape a friend's box lends it (web only, nothing saved, no critic).
-/// `tools.enabled` stays as it is: the tool serves the Deep Research route, and listing it there
-/// would shrink the chat's default tools. A tool the person already chose is kept. Pure.
+/// `tools.enabled` stays as it is: setting it would shrink the chat's default tools. Deep Research
+/// finds the tool in-process (`serve` adds it), and the chat reaches it as it does through a door.
+/// A tool the person already chose is kept. Pure.
 fn standalone_research_config(existing: &str) -> Result<String, String> {
     let doc = existing
         .parse::<toml_edit::DocumentMut>()
@@ -4224,10 +4283,15 @@ fn leave_standalone_research_config(existing: &str, door: bool) -> Result<String
     Ok(doc.to_string())
 }
 
-/// Whether this launch runs research itself: no door (chosen or built in) and a bundle that
-/// carries it.
+/// Whether this launch runs research itself: no door (chosen or built in), a bundle that
+/// carries it, and an endpoint to run it against.
 fn standalone_research(cfg: &InferenceConfig, baked_door: bool, vendor: Option<&std::path::Path>) -> bool {
-    !cfg.door && !baked_door && vendor.is_some()
+    // A custom source with no host (an old config) has no endpoint to send the key to.
+    let has_endpoint = match cfg.kind {
+        SourceKind::Ollama => true,
+        SourceKind::Custom => cfg.host.as_deref().is_some_and(|h| !h.trim().is_empty()),
+    };
+    !cfg.door && !baked_door && vendor.is_some() && has_endpoint
 }
 
 /// Write the config of the launch's research mode (`config.toml`, only when it changes).
@@ -6421,6 +6485,73 @@ mod tests {
         assert_eq!(env["PRONIS_RESEARCH_MODEL"], "served:latest");
         assert_eq!(env["PRONIS_RESEARCH_API_KEY"], "ollama");
         assert_eq!(env["PYTHONPATH"], format!("/app/vendor/research{}/x", if cfg!(windows) { ';' } else { ':' }));
+    }
+
+    #[test]
+    fn a_custom_source_with_no_host_wires_no_research() {
+        let vendor = std::path::Path::new("/app/vendor/research");
+        for host in [None, Some(""), Some("   ")] {
+            let own = own_source(super::SourceKind::Custom, host, "m");
+            assert!(!super::standalone_research(&own, false, Some(vendor)), "host {host:?}");
+        }
+        let ok = own_source(super::SourceKind::Custom, Some("https://api.example"), "m");
+        assert!(super::standalone_research(&ok, false, Some(vendor)));
+        let ollama = own_source(super::SourceKind::Ollama, None, "m");
+        assert!(super::standalone_research(&ollama, false, Some(vendor)));
+    }
+
+    #[test]
+    fn a_bundle_with_another_research_commit_refreshes_an_installed_engine() {
+        use super::{bundle_action_with_research as f, BundleAction as A};
+        // Same engine stamp, but a new pin, or research arriving, or leaving: refresh.
+        assert_eq!(f(A::Leave, Some("new"), Some("old"), true), A::Refresh);
+        assert_eq!(f(A::Leave, Some("new"), None, true), A::Refresh);
+        assert_eq!(f(A::Leave, None, Some("old"), true), A::Refresh);
+        // Same pin, or both without: left alone.
+        assert_eq!(f(A::Leave, Some("a"), Some("a"), true), A::Leave);
+        assert_eq!(f(A::Leave, None, None, true), A::Leave);
+        // A folder the bundle did not make is not ours to replace; other actions pass through.
+        assert_eq!(f(A::Leave, Some("a"), None, false), A::Leave);
+        assert_eq!(f(A::Copy, Some("a"), None, false), A::Copy);
+        assert_eq!(f(A::Refresh, Some("a"), Some("a"), true), A::Refresh);
+    }
+
+    #[test]
+    fn the_research_stamp_is_read_from_the_vendor_folder() {
+        let d = unique_test_root("research-stamp");
+        assert_eq!(super::read_research_stamp(&d), None);
+        std::fs::create_dir_all(d.join("vendor/research")).unwrap();
+        std::fs::write(d.join("vendor/research/.research-commit"), "abc123\n").unwrap();
+        assert_eq!(super::read_research_stamp(&d).as_deref(), Some("abc123"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn inside_an_appimage_the_injected_pythonpath_is_not_passed_on() {
+        let v = Some(std::ffi::OsString::from("/tmp/.mount_x/usr/lib/python"));
+        assert_eq!(super::inheritable_pythonpath(true, v.clone()), None);
+        assert_eq!(super::inheritable_pythonpath(false, v.clone()), v);
+        assert_eq!(super::inheritable_pythonpath(false, None), None);
+    }
+
+    #[test]
+    fn the_ollama_this_app_starts_gets_the_engines_window() {
+        let env: std::collections::HashMap<_, _> = super::ollama_serve_env(11434, None).into_iter().collect();
+        assert_eq!(env["OLLAMA_HOST"], "127.0.0.1:11434");
+        assert_eq!(env["OLLAMA_CONTEXT_LENGTH"], "16384");
+        // The engine's own override (JARVIS_NUM_CTX) is followed; junk falls back.
+        let env: std::collections::HashMap<_, _> = super::ollama_serve_env(11434, Some("32768")).into_iter().collect();
+        assert_eq!(env["OLLAMA_CONTEXT_LENGTH"], "32768");
+        for junk in ["abc", "0", ""] {
+            let env: std::collections::HashMap<_, _> = super::ollama_serve_env(11434, Some(junk)).into_iter().collect();
+            assert_eq!(env["OLLAMA_CONTEXT_LENGTH"], "16384", "{junk:?}");
+        }
+    }
+
+    #[test]
+    fn the_research_extra_is_synced_only_with_a_bundle() {
+        assert_eq!(super::research_sync_args(true), ["--extra", "research"]);
+        assert!(super::research_sync_args(false).is_empty());
     }
 
     #[test]

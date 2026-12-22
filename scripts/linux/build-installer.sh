@@ -9,6 +9,9 @@
 #   OPENJARVIS_GUEST_DOOR    the owner's door, https://host:port         (guest build; unset = plain build)
 #   OPENJARVIS_GUEST_MODEL   model name the door serves                  (required with a door)
 #   OPENJARVIS_APP_VERSION   bundle version                              (required)
+#   OPENJARVIS_RESEARCH_REPO   git URL or path of pronis-research, bundled so the app on its own
+#   OPENJARVIS_RESEARCH_COMMIT runs Pronis research (full 40-hex commit of its main, never a branch;
+#                              both unset: no research, a warning, Deep Research keeps the stock agent)
 #   OPENJARVIS_ENGINE_BRANCH engine branch to bundle                     (default: guest)
 #   OPENJARVIS_UV_VERSION    uv to bundle                                (default: 0.13.1)
 #   OPENJARVIS_UPDATE_KEY    the owner's updater key, as in the Windows script (optional): the

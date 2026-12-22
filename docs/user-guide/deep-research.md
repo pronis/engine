@@ -106,10 +106,15 @@ MCP tool instead:
 tool = "research"   # empty (the default) keeps the local agent
 ```
 
-The tool must come from an MCP server in `[mcp] servers` and take `question` and
-`depth`; the route calls it with `depth = "extended"` and streams its answer in
+With a door, the tool comes from an MCP server in `[mcp] servers` and takes `question` and
+`depth`. The desktop app on its own (a local Ollama model, or your own API key and
+base URL, no door) runs Pronis research itself: web only, nothing saved, on the model
+you picked, and each step shows in the chat as it runs. An installer built without
+research bundled (`OPENJARVIS_RESEARCH_COMMIT` unset) keeps the local agent above.
+The route calls the tool with `depth = "extended"` and streams its answer in
 the same events the agent sends. If the named tool is not loaded, the toggle
-answers with an error naming it rather than falling back. A successful answer
+answers with an error naming it rather than falling back; the app on its own is the
+exception, and falls back to the local agent (logging once) if research cannot be imported. A successful answer
 marks the conversation as holding outside content, so a later chat turn that
 mails or posts something still asks for approval, as it would after the agent's
 own `web_search`. Give a slow server a `timeout` (seconds) in its `servers`

@@ -90,6 +90,24 @@ def _with_local_research_tool(config: object, mcp_tools: list) -> list:
     return [*mcp_tools, tool] if isinstance(tool, BaseTool) else mcp_tools
 
 
+# research.plugin also registers these; the app on its own lends only `research`.
+_UNLENT_RESEARCH_TOOLS = ("research_private", "vault_find", "vault_read")
+
+
+def _drop_unlent_research_tools() -> None:
+    """Keep the app's engine to `research` when it runs research itself.
+
+    `research.plugin` also registers the owner's private-vault tools; a person's app has
+    no vault, and managed agents list every registered tool, so they leave the registry.
+    """
+    from openjarvis.core.registry import ToolRegistry
+
+    if os.environ.get("PRONIS_RESEARCH_STANDALONE") != "1":
+        return
+    for name in _UNLENT_RESEARCH_TOOLS:
+        ToolRegistry._entries().pop(name, None)
+
+
 def _registered_tools(allowed: set[str], config: object = None) -> list:
     """Instances of the registered tools named in ``allowed``.
 
@@ -325,6 +343,7 @@ def serve(
 
     for warning in load_plugins(config.plugins.modules):
         console.print(f"[yellow]{warning}[/yellow]")
+    _drop_unlent_research_tools()
 
     # Resolve host/port from CLI args or config
     bind_host = host or config.server.host

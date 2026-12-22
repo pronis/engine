@@ -353,7 +353,7 @@ def reload_mcp_tools(app: Any, config: Any) -> List[str]:
     ``[tools] enabled`` gate ``jarvis serve`` applies at start; returns the
     names that gate kept the agent from being offered.
     """
-    from openjarvis.cli.serve import _resolve_allowed_tools
+    from openjarvis.cli.serve import _resolve_allowed_tools, _with_local_research_tool
     from openjarvis.mcp.loader import load_mcp_tools_from_config
     from openjarvis.security.secret_proxy import proxy_from_config
     from openjarvis.security.taint import trusts_local_mcp
@@ -365,6 +365,8 @@ def reload_mcp_tools(app: Any, config: Any) -> List[str]:
         secret_proxy=proxy_from_config(config),
         trust_local=trusts_local_mcp(config.security),
     )
+    # The app on its own runs research in-process, not over MCP: an MCP edit keeps it.
+    tools = _with_local_research_tool(config, tools)
     allowed, configured = _resolve_allowed_tools(config)
     offered = [t for t in tools if not configured or t.spec.name in allowed]
     gated_out = [t.spec.name for t in tools if t not in offered]
