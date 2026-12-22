@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import logging
+import os
 import secrets
 import sys
 import threading
@@ -26,6 +27,11 @@ else:
         from starlette.requests import Request
     except ImportError:  # starlette ships with fastapi; absent only without it
         Request = Any  # type: ignore[assignment,misc]
+
+# The one script the sign-in return pages run. A site in front with a strict
+# Content-Security-Policy allows it by its sha256 (pronis's Caddyfile), so the
+# text is fixed: changing it means changing that hash.
+CLOSE_TAB_SCRIPT = "setTimeout(()=>window.close(),3000)"
 
 logger = logging.getLogger(__name__)
 
@@ -200,6 +206,17 @@ def create_connectors_router(auto_sync_seconds: float = 0):
     # ------------------------------------------------------------------
     # Helpers
     # ------------------------------------------------------------------
+
+    def _callback_url(request: Request, connector_id: str) -> str:
+        """Where the provider sends the person back. Behind a door, the engine's own
+        address is not one a browser can reach: ``OPENJARVIS_OAUTH_REDIRECT_URI`` is
+        then the one public address, the same for every connector, and the door
+        routes each return to this engine's callback by its state."""
+        fixed = os.environ.get("OPENJARVIS_OAUTH_REDIRECT_URI", "").strip()
+        if fixed:
+            return fixed
+        base_url = str(request.base_url).rstrip("/")
+        return f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
 
     def _get_or_create(connector_id: str) -> Any:
         """Return a cached connector instance, creating it if needed."""
@@ -903,8 +920,7 @@ def create_connectors_router(auto_sync_seconds: float = 0):
 
         client_id, _ = creds
         # Build callback URL pointing to our own server
-        base_url = str(request.base_url).rstrip("/")
-        callback_url = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
+        callback_url = _callback_url(request, connector_id)
 
         now = time.monotonic()
         for old, (_, minted) in list(_oauth_states.items()):
@@ -921,6 +937,10 @@ def create_connectors_router(auto_sync_seconds: float = 0):
             "state": state,
             **provider.extra_auth_params,
         }
+        # The address the person signed in with elsewhere (the door passes it on),
+        # so Google preselects that account instead of asking which.
+        if hint := request.query_params.get("login_hint", "").strip():
+            params["login_hint"] = hint
         auth_url = f"{provider.auth_endpoint}?{urlencode(params)}"
 
         from fastapi.responses import JSONResponse, RedirectResponse
@@ -976,7 +996,7 @@ def create_connectors_router(auto_sync_seconds: float = 0):
                     f"<html><body style='{_style}'>"
                     f"<h2 style='color:#ef4444'>Authorization Failed</h2>"
                     f"<p>{html.escape(error)}</p>"
-                    "<script>setTimeout(()=>window.close(),3000)</script>"
+                    f"<script>{CLOSE_TAB_SCRIPT}</script>"
                     "</body></html>"
                 ),
                 status_code=400,
@@ -994,8 +1014,7 @@ def create_connectors_router(auto_sync_seconds: float = 0):
             raise HTTPException(400, "No client credentials configured")
 
         client_id, client_secret = creds
-        base_url = str(request.base_url).rstrip("/")
-        redirect_uri = f"{base_url}/v1/connectors/{connector_id}/oauth/callback"
+        redirect_uri = _callback_url(request, connector_id)
 
         try:
             tokens = _exchange_token(
@@ -1045,7 +1064,7 @@ def create_connectors_router(auto_sync_seconds: float = 0):
                 f"<html><body style='{_style}'>"
                 "<h2 style='color:#22c55e'>Connected!</h2>"
                 "<p>You can close this tab and return to OpenJarvis.</p>"
-                "<script>setTimeout(()=>window.close(),2000)</script>"
+                f"<script>{CLOSE_TAB_SCRIPT}</script>"
                 "</body></html>"
             )
         )

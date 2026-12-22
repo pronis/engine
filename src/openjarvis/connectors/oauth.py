@@ -205,6 +205,17 @@ _SHARED_GOOGLE_CREDENTIALS_PATH: str = str(_CONNECTORS_DIR / "google.json")
 
 _GOOGLE_AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth"
 _DEFAULT_REDIRECT_URI = "http://localhost:8789/callback"
+_GOOGLE_TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token"
+
+
+def google_token_endpoint() -> str:
+    """Where Google token calls go: ``OPENJARVIS_GOOGLE_TOKEN_URL`` when a door
+    holds the app's secret and adds it on the way (a friend's engine on a shared
+    box keeps only a stand-in), Google's own endpoint otherwise. Read per call."""
+    return (
+        os.environ.get("OPENJARVIS_GOOGLE_TOKEN_URL", "").strip()
+        or _GOOGLE_TOKEN_ENDPOINT
+    )
 _DEFAULT_SCOPES: List[str] = ["openid", "email", "profile"]
 
 
@@ -378,7 +389,7 @@ def refresh_google_token(path: str) -> Optional[str]:
 
     try:
         resp = httpx.post(
-            "https://oauth2.googleapis.com/token",
+            google_token_endpoint(),
             data={
                 "client_id": client_id,
                 "client_secret": client_secret,
@@ -443,7 +454,7 @@ def exchange_google_token(
     import httpx
 
     resp = httpx.post(
-        "https://oauth2.googleapis.com/token",
+        google_token_endpoint(),
         data={
             "code": code,
             "client_id": client_id,
@@ -722,7 +733,12 @@ def _exchange_token(
         data["client_id"] = client_id
         data["client_secret"] = client_secret
 
-    resp = httpx.post(provider.token_endpoint, data=data, headers=headers, timeout=30.0)
+    url = (
+        google_token_endpoint()
+        if provider.name == "google"
+        else provider.token_endpoint
+    )
+    resp = httpx.post(url, data=data, headers=headers, timeout=30.0)
     resp.raise_for_status()
     tokens = resp.json()
     require_access_token(tokens)

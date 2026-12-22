@@ -43,6 +43,7 @@ import {
   type MemoryStats,
 } from '../lib/api';
 import { McpServersSection } from '../components/McpServersSection';
+import { GoogleConnectSection } from '../components/GoogleConnectSection';
 import { RememberedFactsSection } from '../components/RememberedFactsSection';
 import { isAutoUpdateDisabled, setAutoUpdateDisabled } from '../components/Desktop/UpdateChecker';
 import { CUSTOM_LAYER_KEY, SLOTS, layoutStore, mergeLayout, useLayout, validateLayout, type LayoutStore, type SurfaceSlot } from '../lib/surfaces';
@@ -916,6 +917,11 @@ export function SettingsPage() {
             <McpServersSection />
           </Section>
           </>)}
+
+          {/* The website: a friend connects their own Google; the phone's sign-in cannot come back. */}
+          {phone && !isAndroidApp() && (
+            <GoogleConnectSection frame={(body) => <Section title="Google">{body}</Section>} />
+          )}
 
           {/* Memory */}
           <Section title="Memory">
