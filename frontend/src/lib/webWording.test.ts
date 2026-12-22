@@ -143,3 +143,19 @@ describe('website guide: what runs here and where the data is kept', () => {
     expect(sect('en', true)!.bullets).toHaveLength(sect('fr', true)!.bullets!.length);
   });
 });
+
+describe('website guide: the data section does not describe the app', () => {
+  const data = (l: Lang, web: boolean) => guideText(l, web).sections.technical.find((s) => s.id === 'data')!;
+
+  it('the website says the host keeps the run log and the app-only claims are gone; the app keeps its text', () => {
+    for (const lang of LANGS) {
+      const w = words(data(lang, true));
+      expect(w).not.toMatch(/never the words|jamais les mots/);
+      expect(w).not.toMatch(/Stays on your laptop|Reste sur votre portable/);
+      expect(words(data(lang, false))).toMatch(/never the words|jamais les mots/);
+    }
+    expect(words(data('en', true))).toContain('log of each run');
+    expect(data('en', true).bullets).toHaveLength(data('fr', true).bullets!.length);
+    expect(data('en', true).title).toBe(data('en', false).title.replace('your laptop', 'your device'));
+  });
+});

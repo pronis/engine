@@ -501,7 +501,7 @@ export const GUIDE_TEXT: Record<Lang, GuideText> = { en: EN, fr: FR };
  * never choose a source or type an address. `trouble` replaces steps 0 (Tailscale running), 4 (account
  * on the list) and drops step 1 (device list) of the "Cannot reach the AI" list.
  */
-const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleList: string; provenance: Section }> = {
+const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleList: string; provenance: Section; data: Section }> = {
   en: {
     door: [
       'The model does not run on your device. The host runs a small gateway on their computer, called the door, and this page sends its chat requests to it over an encrypted connection, which the door passes to the host’s model server. The door’s address is set in this page, so you never type it.',
@@ -523,6 +523,19 @@ const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleLi
         'Your space on that laptop keeps what the assistant needs: its memory, its log of each run, and any Google account you connect. The person running it could technically read it. It is not copied anywhere else.',
         'Web searches go out through the host’s search service to public search engines.',
         'Signing in tells Google that you signed in to this site.',
+      ],
+    },
+    data: {
+      id: 'data',
+      title: 'What leaves your device, and what the host keeps',
+      bullets: [
+        'Your assistant runs on the host’s laptop, in its own sandboxed folder for your login. That folder holds the assistant’s memory, a log of each run, which includes your messages, and any Google account you connect. The host could technically read it.',
+        'Your chat list is kept in your own browser.',
+        'Each message goes to a model box on the host’s home network to be answered. Nothing goes to a cloud AI provider.',
+        'Files you drag in are sent to the host’s laptop.',
+        'Web searches go out through the host’s search service to public search engines.',
+        'Google sees each sign-in.',
+        'This site cannot prove what the server runs, only what code your browser received (see “What runs here and where your data is kept” in the Guide tab). Keep to the list in “What never to paste” in the Guide tab.',
       ],
     },
   },
@@ -549,6 +562,19 @@ const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleLi
         'Se connecter indique à Google que vous vous êtes connecté à ce site.',
       ],
     },
+    data: {
+      id: 'data',
+      title: 'Ce qui quitte votre appareil, et ce que l’hôte garde',
+      bullets: [
+        'Votre assistant tourne sur le portable de l’hôte, dans un dossier isolé qui est le sien pour votre connexion. Ce dossier garde la mémoire de l’assistant, un journal de chaque exécution, qui contient vos messages, et le compte Google que vous connectez. L’hôte pourrait techniquement le lire.',
+        'Votre liste de discussions est gardée dans votre propre navigateur.',
+        'Chaque message part vers un boîtier de modèle sur le réseau domestique de l’hôte pour recevoir une réponse. Rien ne part vers un fournisseur d’IA dans le cloud.',
+        'Les fichiers que vous glissez dans la page sont envoyés au portable de l’hôte.',
+        'Les recherches web passent par le service de recherche de l’hôte vers des moteurs de recherche publics.',
+        'Google voit chaque connexion.',
+        'Ce site ne peut pas prouver ce que le serveur exécute, seulement le code que votre navigateur a reçu (voir « Ce qui tourne ici et où vos données sont gardées » dans l’onglet Guide). Respectez la liste « Ce qu’il ne faut jamais coller » de l’onglet Guide.',
+      ],
+    },
   },
 };
 
@@ -561,6 +587,7 @@ function webGuide(lang: Lang, base: GuideText): GuideText {
       .flatMap((s) => (s.id === 'never' ? [s, w.provenance] : [s])),
     technical: base.sections.technical.map((s) => {
       if (s.id === 'door') return { ...s, paragraphs: w.door };
+      if (s.id === 'data') return w.data;
       if (s.id === 'trouble') {
         const steps = (s.steps ?? []).map((x, i) => (i === 0 ? w.troubleSignIn : i === 4 ? w.troubleList : x));
         return { ...s, steps: steps.filter((_, i) => i !== 1) };
