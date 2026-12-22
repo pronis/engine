@@ -159,3 +159,86 @@ describe('website guide: the data section does not describe the app', () => {
     expect(data('en', true).title).toBe(data('en', false).title.replace('your laptop', 'your device'));
   });
 });
+
+describe('website guide: no sentence that is only true of the app', () => {
+  const find = (l: Lang, web: boolean, tab: 'guide' | 'technical', id: string) => guideText(l, web).sections[tab].find((s) => s.id === id);
+  const all = (l: Lang, web: boolean) => words(guideText(l, web));
+
+  // Each phrase is true in the app and false on the website (no Data Sources page, no vault, engine on the host's laptop).
+  const APP_ONLY: Record<Lang, RegExp[]> = {
+    en: [
+      /Open Data Sources/,
+      /how to connect your own notes/,
+      /Obsidian notes|Obsidian connector|Obsidian vault is read/,
+      /The app’s own engine runs on your laptop/,
+      /On your laptop: reading an attached document/,
+      /your Google sign-in is kept here/,
+      /your Google login stays on your laptop/,
+      /nothing can write files on your laptop/,
+      /never what you wrote or what it answered/,
+      /read your notes, your Gmail/,
+      /Your laptop reaches it/,
+      /Upload \/ Paste/,
+      /Slack, Notion, Outlook/,
+      /anything you connect|notes you connect/,
+    ],
+    fr: [
+      /Ouvrez Data Sources/,
+      /y brancher vos notes/,
+      /Notes Obsidian|connecteur Obsidian|coffre Obsidian est lu/,
+      /Le moteur de l’application tourne sur votre portable/,
+      /Sur votre portable : la lecture d’un document joint/,
+      /votre connexion Google est gardée ici/,
+      /votre connexion Google reste sur votre portable/,
+      /rien ne peut écrire de fichier sur votre portable/,
+      /jamais ce que vous avez écrit ni ce qu’il a répondu/,
+      /lire vos notes, votre Gmail/,
+      /Votre portable l’atteint/,
+      /Upload \/ Paste/,
+      /Slack, Notion, Outlook/,
+      /notes que vous branchez/,
+    ],
+  };
+
+  it('the app keeps every phrase (so each check can fail), the website has none, in both languages', () => {
+    for (const lang of LANGS) {
+      const app = all(lang, false);
+      const web = all(lang, true);
+      for (const re of APP_ONLY[lang]) {
+        // `anything you connect` is the website's own wording, so only its `notes you connect` half is app text.
+        if (re.source.includes('anything you connect')) {
+          expect(app).toMatch(/notes you connect/);
+          expect(web).not.toMatch(/notes you connect/);
+          continue;
+        }
+        expect(app, `app ${lang} ${re}`).toMatch(re);
+        expect(web, `web ${lang} ${re}`).not.toMatch(re);
+      }
+    }
+  });
+
+  it('the website has no vault, no Data Sources card sections and no Data Sources instruction, in step across languages', () => {
+    for (const lang of LANGS) {
+      for (const id of ['obsidian', 'paste', 'others']) expect(find(lang, true, 'guide', id)).toBeUndefined();
+      expect(find(lang, true, 'technical', 'obsidian-tech')).toBeUndefined();
+      expect(find(lang, true, 'technical', 'google-tech')!.bullets!.join(' ')).not.toMatch(/Data Sources/);
+      expect(find(lang, true, 'guide', 'google')!.steps!.join(' ')).not.toMatch(/Data Sources/);
+    }
+    const ids = (l: Lang, tab: 'guide' | 'technical') => guideText(l, true).sections[tab].map((s) => s.id);
+    expect(ids('en', 'guide')).toEqual(ids('fr', 'guide'));
+    expect(ids('en', 'technical')).toEqual(ids('fr', 'technical'));
+    expect(find('en', true, 'guide', 'google')!.steps).toHaveLength(find('fr', true, 'guide', 'google')!.steps!.length);
+    expect(find('en', true, 'technical', 'tools')!.bullets).toHaveLength(find('fr', true, 'technical', 'tools')!.bullets!.length);
+  });
+
+  it('the website says where the tools run and points a friend to Settings to connect Google', () => {
+    expect(words(find('en', true, 'technical', 'tools'))).toContain('host’s laptop');
+    expect(words(find('en', true, 'guide', 'google'))).toContain('Connect Google');
+    expect(words(find('fr', true, 'guide', 'google'))).toContain('Connect Google');
+    expect(words(find('en', true, 'technical', 'tools'))).toContain('desktop');
+  });
+
+  it('the phone and desktop guide is untouched', () => {
+    for (const lang of LANGS) expect(guideText(lang, false)).toBe(GUIDE_TEXT[lang]);
+  });
+});

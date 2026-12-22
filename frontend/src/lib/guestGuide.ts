@@ -501,7 +501,19 @@ export const GUIDE_TEXT: Record<Lang, GuideText> = { en: EN, fr: FR };
  * never choose a source or type an address. `trouble` replaces steps 0 (Tailscale running), 4 (account
  * on the list) and drops step 1 (device list) of the "Cannot reach the AI" list.
  */
-const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleList: string; provenance: Section; data: Section }> = {
+interface WebApp {
+  subtitle: string;
+  whatReach: [string, string];
+  whatNote: string;
+  canNotes: [string, string];
+  neverNotes: [string, string];
+  connect: Section;
+  google: Section;
+  tools: Section;
+  googleAgain: [string, string];
+}
+
+const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleList: string; provenance: Section; data: Section; app: WebApp }> = {
   en: {
     door: [
       'The model does not run on your device. The host runs a small gateway on their computer, called the door, and this page sends its chat requests to it over an encrypted connection, which the door passes to the host’s model server. The door’s address is set in this page, so you never type it.',
@@ -537,6 +549,49 @@ const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleLi
         'Google sees each sign-in.',
         'This site cannot prove what the server runs, only what code your browser received (see “What runs here and where your data is kept” in the Guide tab). Keep to the list in “What never to paste” in the Guide tab.',
       ],
+    },
+    app: {
+      subtitle: 'A short guide to this app: what it is, what it can do, and how to connect your Google account.',
+      whatReach: ['Your laptop reaches it', 'Your browser reaches it'],
+      whatNote: 'The host’s computer keeps a count of how much you used each day, and a log of each run of your assistant, which includes your messages. See “What leaves your device, and what the host keeps” in the Technical tab.',
+      canNotes: ['read your notes, your Gmail', 'read your Gmail'],
+      neverNotes: ['and out of any notes you connect:', 'and out of anything you connect:'],
+      connect: {
+        id: 'connect',
+        title: 'Connect your Google account and add files',
+        paragraphs: [
+          'Everything below is optional, and you can do it any time. There is no Data Sources page on the website: your assistant can read your Gmail, Drive, Calendar and Contacts once you connect Google, and a file you attach to the chat or drag into the page is sent along with your message.',
+          'Only the parts of your mail, files and calendar that match your question travel to the host’s computer, together with the question. Connect what you are happy for the assistant to read, not everything you own. The website cannot read your own files or notes unless you pick or drag them in.',
+        ],
+      },
+      google: {
+        id: 'google',
+        title: 'Google: Gmail, Drive, Calendar, Contacts',
+        paragraphs: [
+          'This lets the assistant search your mail, read your Docs, look at your calendar and find a contact. You agree once on a Google page in your own browser. Your Google connection is kept by the host’s computer, in the folder that is yours alone, because that is where the assistant runs.',
+        ],
+        steps: [
+          'First, send the host the email address of the Google account you want to use, if it is not the one you signed in with. During this pilot Google only lets listed accounts in, so the host has to add it. Wait for their go-ahead.',
+          'Open Settings and, in the Google section, press “Connect Google”. The empty chat has the same button.',
+          'Google opens in your browser. Choose your account. Google may warn that the app is not verified: that is expected during the pilot, so choose “Advanced” and then “Continue”.',
+          'If Google shows a list of boxes, tick only the services you want the assistant to use. It cannot reach the others.',
+          'Come back to this page. Settings now says Google is connected.',
+        ],
+        note: 'During the pilot, Google asks you to connect again every 7 days. When the assistant says it cannot reach Google, press “Connect Google” again.',
+      },
+      tools: {
+        id: 'tools',
+        title: 'Which tools run where',
+        paragraphs: ['The assistant can only use a fixed list of tools. On the website it runs on the host’s laptop, in its own sandboxed folder for your login, and it calls these:'],
+        bullets: [
+          'On the host’s laptop, in your folder: reading an attached document, comparing two versions of one, a calculator, a “think” step, and your Google connection, which is kept there. Your browser cannot reach your own files except the ones you pick or drag in.',
+          'On the host’s computers: the model that writes the answers, and web search, which goes through the host’s own search service via the door. The door also offers read-only access to the pages the host has shared (writing and research methods) and to the web.',
+          'In your Google account, through your connection: Gmail search, read, move to a label or archive, and write a draft (no sending, no deleting, no new labels). Drive, Docs, Calendar and Contacts can be read; a few writes are allowed, none of which can delete: save a new Doc, add to or replace one passage in a Doc, move a file to an “Assistant bin” folder, add a calendar event with no guests.',
+          'Nowhere: there is no shell, and nothing can change files on your own device. There is no way to read an Obsidian vault from the website; the desktop guest app runs its tools on your own computer.',
+        ],
+        note: 'After the assistant reads something from outside (an email, a shared Doc, a web page), it asks you in an Approvals panel before any step that could carry text to someone else. Approve only what you asked for.',
+      },
+      googleAgain: ['Open the source’s card in Data Sources and sign in again.', 'Open Settings and press “Connect Google” again.'],
     },
   },
   fr: {
@@ -575,27 +630,85 @@ const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleLi
         'Ce site ne peut pas prouver ce que le serveur exécute, seulement le code que votre navigateur a reçu (voir « Ce qui tourne ici et où vos données sont gardées » dans l’onglet Guide). Respectez la liste « Ce qu’il ne faut jamais coller » de l’onglet Guide.',
       ],
     },
+    app: {
+      subtitle: 'Un court guide de cette application : ce que c’est, ce qu’elle sait faire, et comment y connecter votre compte Google.',
+      whatReach: ['Votre portable l’atteint', 'Votre navigateur l’atteint'],
+      whatNote: 'L’ordinateur de l’hôte garde un compte de ce que vous avez utilisé chaque jour, et un journal de chaque exécution de votre assistant, qui contient vos messages. Voir « Ce qui quitte votre appareil, et ce que l’hôte garde » dans l’onglet Technique.',
+      canNotes: ['lire vos notes, votre Gmail', 'lire votre Gmail'],
+      neverNotes: ['ni dans les notes que vous branchez :', 'ni dans ce que vous branchez :'],
+      connect: {
+        id: 'connect',
+        title: 'Connecter votre compte Google et ajouter des fichiers',
+        paragraphs: [
+          'Tout ce qui suit est facultatif, et vous pouvez le faire quand vous voulez. Le site n’a pas de page Data Sources : votre assistant peut lire votre Gmail, votre Drive, votre agenda et vos contacts une fois Google connecté, et un fichier que vous joignez à la discussion ou glissez dans la page part avec votre message.',
+          'Seuls les passages de vos e-mails, fichiers et agenda qui correspondent à votre question voyagent vers l’ordinateur de l’hôte, avec la question. Branchez ce que vous acceptez de laisser lire, pas tout ce que vous possédez. Le site ne peut pas lire vos fichiers ni vos notes, sauf ceux que vous choisissez ou glissez dans la page.',
+        ],
+      },
+      google: {
+        id: 'google',
+        title: 'Google : Gmail, Drive, Agenda, Contacts',
+        paragraphs: [
+          'Cela permet à l’assistant de chercher dans vos e-mails, lire vos Docs, consulter votre agenda et retrouver un contact. Vous donnez votre accord une fois, sur une page Google dans votre propre navigateur. Votre connexion Google est gardée par l’ordinateur de l’hôte, dans le dossier qui n’est qu’à vous, parce que c’est là que tourne l’assistant.',
+        ],
+        steps: [
+          'D’abord, envoyez à l’hôte l’adresse e-mail du compte Google à utiliser, si ce n’est pas celui de votre connexion. Pendant ce projet pilote, Google ne laisse entrer que les comptes d’une liste : l’hôte doit ajouter le vôtre. Attendez son feu vert.',
+          'Ouvrez les réglages (Settings) et, dans la section Google, appuyez sur « Connect Google ». La discussion vide a le même bouton.',
+          'Google s’ouvre dans votre navigateur. Choisissez votre compte. Google peut avertir que l’application n’est pas validée : c’est normal pendant le pilote, choisissez « Avancé » puis « Continuer ».',
+          'Si Google affiche une liste de cases, cochez seulement les services que l’assistant peut utiliser. Il ne peut pas atteindre les autres.',
+          'Revenez à cette page. Les réglages indiquent maintenant que Google est connecté.',
+        ],
+        note: 'Pendant le pilote, Google vous demande de vous reconnecter tous les 7 jours. Quand l’assistant dit qu’il ne joint plus Google, appuyez de nouveau sur « Connect Google ».',
+      },
+      tools: {
+        id: 'tools',
+        title: 'Quels outils tournent où',
+        paragraphs: ['L’assistant ne peut utiliser qu’une liste fixe d’outils. Sur le site, il tourne sur le portable de l’hôte, dans un dossier isolé qui est le sien pour votre connexion, et il appelle ceux-ci :'],
+        bullets: [
+          'Sur le portable de l’hôte, dans votre dossier : la lecture d’un document joint, la comparaison de deux versions d’un document, une calculatrice, une étape de « réflexion », et votre connexion Google, qui y est gardée. Votre navigateur ne peut atteindre vos propres fichiers que s’ils sont choisis ou glissés dans la page.',
+          'Sur les ordinateurs de l’hôte : le modèle qui écrit les réponses, et la recherche web, qui passe par le service de recherche de l’hôte via la porte. La porte donne aussi un accès en lecture seule aux pages que l’hôte a partagées (méthodes d’écriture et de recherche) et au web.',
+          'Dans votre compte Google, via votre connexion : Gmail permet de chercher, lire, déplacer vers un libellé ou archiver, et écrire un brouillon (pas d’envoi, pas de suppression, pas de nouveau libellé). Drive, Docs, Agenda et Contacts se lisent ; quelques écritures sont permises, aucune ne supprime : enregistrer un nouveau Doc, ajouter à un Doc ou y remplacer un passage, déplacer un fichier dans un dossier « Assistant bin », ajouter un événement sans invités.',
+          'Nulle part : il n’y a pas de ligne de commande, et rien ne peut modifier les fichiers de votre propre appareil. Le site ne peut pas lire un coffre Obsidian ; l’application de bureau pour invités fait tourner ses outils sur votre propre ordinateur.',
+        ],
+        note: 'Après avoir lu quelque chose venu de l’extérieur (un e-mail, un Doc partagé, une page web), l’assistant vous demande, dans un panneau Approvals, avant toute étape qui pourrait faire sortir du texte vers quelqu’un d’autre. N’approuvez que ce que vous avez demandé.',
+      },
+      googleAgain: ['Ouvrez la carte de la source dans Data Sources et reconnectez-vous.', 'Ouvrez les réglages (Settings) et appuyez de nouveau sur « Connect Google ».'],
+    },
   },
 };
 
-/** The guide as the website shows it: no source choice (nothing to choose there) and no Tailscale. */
+/** The guide as the website shows it: no source choice, no Tailscale, no vault or Data Sources page, and the assistant on the host's laptop. */
 function webGuide(lang: Lang, base: GuideText): GuideText {
   const w = WEB_WORDS[lang];
+  const a = w.app;
+  const swap = (text: string, [from, to]: [string, string]) => text.replace(from, to);
+  const WEB_GUIDE_DROPPED = ['source', 'obsidian', 'paste', 'others'];
   const sections = {
     guide: base.sections.guide
-      .filter((s) => s.id !== 'source')
+      .filter((s) => !WEB_GUIDE_DROPPED.includes(s.id))
+      .map((s): Section => {
+        if (s.id === 'what') return { ...s, paragraphs: s.paragraphs!.map((p) => swap(p, a.whatReach)), note: a.whatNote };
+        if (s.id === 'can') return { ...s, bullets: s.bullets!.map((b) => swap(b, a.canNotes)) };
+        if (s.id === 'never') return { ...s, paragraphs: s.paragraphs!.map((p) => swap(p, a.neverNotes)) };
+        if (s.id === 'connect') return a.connect;
+        if (s.id === 'google') return a.google;
+        return s;
+      })
       .flatMap((s) => (s.id === 'never' ? [s, w.provenance] : [s])),
-    technical: base.sections.technical.map((s) => {
-      if (s.id === 'door') return { ...s, paragraphs: w.door };
-      if (s.id === 'data') return w.data;
-      if (s.id === 'trouble') {
-        const steps = (s.steps ?? []).map((x, i) => (i === 0 ? w.troubleSignIn : i === 4 ? w.troubleList : x));
-        return { ...s, steps: steps.filter((_, i) => i !== 1) };
-      }
-      return s;
-    }),
+    technical: base.sections.technical
+      .filter((s) => s.id !== 'obsidian-tech')
+      .map((s) => {
+        if (s.id === 'door') return { ...s, paragraphs: w.door };
+        if (s.id === 'tools') return a.tools;
+        if (s.id === 'data') return w.data;
+        if (s.id === 'google-tech') return { ...s, bullets: s.bullets!.map((b) => swap(b, a.googleAgain)) };
+        if (s.id === 'trouble') {
+          const steps = (s.steps ?? []).map((x, i) => (i === 0 ? w.troubleSignIn : i === 4 ? w.troubleList : x));
+          return { ...s, steps: steps.filter((_, i) => i !== 1) };
+        }
+        return s;
+      }),
   };
-  return { ...base, sections };
+  return { ...base, subtitle: a.subtitle, sections };
 }
 
 /** The guide for this build: `web` is webBuild(); the phone and desktop apps keep GUIDE_TEXT as is. */
