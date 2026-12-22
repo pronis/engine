@@ -197,6 +197,9 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
         self._host = (
             host or os.environ.get(f"{env_prefix}_HOST") or self._default_host
         ).rstrip("/")
+        # A base saved with its "/v1" (the app's form shows one) would ask "/v1/v1/...".
+        if self._api_prefix and self._host.endswith(self._api_prefix):
+            self._host = self._host[: -len(self._api_prefix)]
         # Bearer auth for endpoints started with e.g. ``vllm serve --api-key``.
         # Setting it on the client covers generate/stream/stream_full/
         # list_models/health alike; ``None`` keeps requests header-free.

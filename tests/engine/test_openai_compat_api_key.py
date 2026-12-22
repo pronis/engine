@@ -107,3 +107,34 @@ class TestNormalizeOpenAIBaseUrl:
             )
             assert engine.health() is True
         assert route.calls.last.request.url.path == "/v1/models"
+
+
+class TestHostEndingInV1:
+    """The app's form shows ``http://localhost:1234/v1``; OpenRouter documents
+    ``https://openrouter.ai/api/v1``. A host saved that way reaches ``/v1/...`` once,
+    from config and env alike, or the engine reads unavailable and never starts."""
+
+    @pytest.mark.parametrize(
+        ("host", "models_url"),
+        [
+            ("http://127.0.0.1:18701/v1", "http://127.0.0.1:18701/v1/models"),
+            ("https://openrouter.ai/api/v1/", "https://openrouter.ai/api/v1/models"),
+            ("https://gw.example/team-v1", "https://gw.example/team-v1/v1/models"),
+        ],
+    )
+    def test_health_asks_the_models_path_once(self, host, models_url) -> None:
+        from openjarvis.engine.openai_compat_engines import LMStudioEngine
+
+        engine = LMStudioEngine(host=host, api_key="k")
+        with respx.mock:
+            route = respx.get(models_url).mock(
+                return_value=httpx.Response(200, json={"data": []})
+            )
+            assert engine.health()
+        assert route.called
+
+    def test_host_from_env_is_trimmed_too(self, monkeypatch) -> None:
+        from openjarvis.engine.openai_compat_engines import LMStudioEngine
+
+        monkeypatch.setenv("LMSTUDIO_HOST", "http://h:1234/v1")
+        assert LMStudioEngine()._host == "http://h:1234"

@@ -4343,7 +4343,9 @@ fn standalone_research_env(
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| v.clone())
                 .unwrap_or_else(|| "none".into());
-            (cfg.host.clone().unwrap_or_default(), key)
+            // Research appends "/v1/chat/completions" itself; the form's example base ends in "/v1".
+            let host = cfg.host.as_deref().unwrap_or_default().trim_end_matches('/');
+            (host.strip_suffix("/v1").unwrap_or(host).to_string(), key)
         }
     };
     let mut paths = vec![vendor.to_path_buf()];
@@ -6480,6 +6482,13 @@ mod tests {
         let env: std::collections::HashMap<_, _> =
             super::standalone_research_env(&own, &keys, vendor, 11434, None, None).into_iter().collect();
         assert_eq!(env["PRONIS_RESEARCH_PROXY"], "https://openrouter.example/api");
+        // Typed the way OpenRouter documents it: research must not request "/v1/v1/...".
+        for typed in ["https://openrouter.example/api/v1", "https://openrouter.example/api/v1/"] {
+            let own = own_source(super::SourceKind::Custom, Some(typed), "vendor/model");
+            let env: std::collections::HashMap<_, _> =
+                super::standalone_research_env(&own, &keys, vendor, 11434, None, None).into_iter().collect();
+            assert_eq!(env["PRONIS_RESEARCH_PROXY"], "https://openrouter.example/api", "{typed}");
+        }
         assert_eq!(env["PRONIS_RESEARCH_MODEL"], "vendor/model");
         assert_eq!(env["PRONIS_RESEARCH_API_KEY"], "sk-test");
         assert_eq!(env["PRONIS_RESEARCH_STANDALONE"], "1");
