@@ -38,6 +38,15 @@ describe('website wording never names Tailscale', () => {
     }
   });
 
+  it('chat errors: a known door code keeps its own text on the website, whatever the status', () => {
+    for (const lang of LANGS) {
+      expect(describeChatError(new ChatError(401, 'rate_limited', ''), lang, true)).toBe(BY_CODE.rate_limited[lang]);
+      expect(describeChatError(new ChatError(403, 'daily_cap', ''), lang, true)).toBe(BY_CODE.daily_cap[lang]);
+      expect(describeChatError(new ChatError(400, 'bad', 'Join the tailnet first.'), lang, true).toLowerCase()).not.toContain('tailnet');
+      expect(describeChatError(new ChatError(401, 'constructor', ''), lang, true)).toBeTypeOf('string');
+    }
+  });
+
   it('chat errors: every code the door sends, plus every status, both languages', () => {
     const codes = Object.keys(BY_CODE);
     expect(codes.length).toBeGreaterThan(15);
