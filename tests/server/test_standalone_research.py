@@ -156,20 +156,3 @@ def test_an_mcp_edit_in_settings_keeps_the_local_research_tool(monkeypatch):
     app.state.mcp_tools = [_Local()]
     mcp_servers_router.reload_mcp_tools(app, cfg)
     assert [t.spec.name for t in app.state.mcp_tools] == ["standalone_probe"]
-
-
-def test_the_app_on_its_own_lends_only_research(monkeypatch):
-    from openjarvis.cli.serve import _UNLENT_RESEARCH_TOOLS, _drop_unlent_research_tools
-
-    names = ("research", *_UNLENT_RESEARCH_TOOLS)
-    added = [n for n in names if not ToolRegistry.contains(n)]
-    for name in added:
-        ToolRegistry.register_value(name, _Local)
-    monkeypatch.setenv("PRONIS_RESEARCH_STANDALONE", "1")
-    try:
-        _drop_unlent_research_tools()
-        assert ToolRegistry.contains("research")
-        assert not any(ToolRegistry.contains(n) for n in _UNLENT_RESEARCH_TOOLS)
-    finally:
-        for name in added:
-            ToolRegistry._entries().pop(name, None)

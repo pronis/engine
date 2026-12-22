@@ -110,7 +110,10 @@ With a door, the tool comes from an MCP server in `[mcp] servers` and takes `que
 `depth`. The desktop app on its own (a local Ollama model, or your own API key and
 base URL, no door) runs Pronis research itself: web only, nothing saved, on the model
 you picked, and each step shows in the chat as it runs. An installer built without
-research bundled (`OPENJARVIS_RESEARCH_COMMIT` unset) keeps the local agent above.
+research bundled (`OPENJARVIS_RESEARCH_COMMIT` unset) keeps the local agent above, and so
+does a source with no model or, for your own API key, no base URL. On Ollama, research asks
+for the same 16k-token window the engine uses (per request, through Ollama's native chat),
+because Ollama's OpenAI-compatible endpoint cannot set one.
 The route calls the tool with `depth = "extended"` and streams its answer in
 the same events the agent sends. If the named tool is not loaded, the toggle
 answers with an error naming it rather than falling back; the app on its own is the

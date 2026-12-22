@@ -103,7 +103,7 @@ with no credential.
 | `OPENJARVIS_ENGINE_BRANCH` | Branch to clone (`--branch <b> --single-branch`) |
 | `OPENJARVIS_ENGINE_TOKEN` | Read token for a private repository |
 | `OPENJARVIS_RESEARCH_REPO` | Git URL or path of pronis-research (installer build only), bundled into the engine so the app on its own runs Pronis research |
-| `OPENJARVIS_RESEARCH_COMMIT` | Full commit of the research repo's main to bundle (never a branch); with the repo unset, the installer carries no research and warns |
+| `OPENJARVIS_RESEARCH_COMMIT` | Full commit of the research repo's main to bundle (never a branch); with the commit unset, the installer carries no research and warns; a commit with no repo fails the build |
 
 - The token is passed to `git clone` only through git's environment config
   (`http.<origin>/.extraHeader` as `Authorization: token <t>`, see the

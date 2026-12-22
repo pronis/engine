@@ -18,9 +18,9 @@ const DESKTOP_UV_SYNC_COMMAND: &str =
 /// The context window the engine asks Ollama for (`engine/ollama.py`, `JARVIS_NUM_CTX`).
 const ENGINE_NUM_CTX: u32 = 16384;
 
-/// The environment of the Ollama this app starts. Research calls Ollama's OpenAI endpoint,
-/// which takes no per-request window, so the server's default (about 4k tokens) would cut
-/// the pages research reads: the server gets the window the engine itself uses.
+/// The environment of the Ollama this app starts. The engine's own calls and any other client
+/// would get the server's default window (about 4k tokens), so the server gets the window the
+/// engine itself uses (research asks for it per request too, see `standalone_research_env`).
 fn ollama_serve_env(port: u16, jarvis_num_ctx: Option<&str>) -> Vec<(&'static str, String)> {
     let window = jarvis_num_ctx
         .and_then(|v| v.trim().parse::<u32>().ok())
@@ -1990,7 +1990,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     // Research on the person's own source (no door): config, then the env its subprocess inherits.
     let vendor = research_vendor_dir(root);
     let baked_door = resolve_guest_profile(build_guest_profile(), Some(&cfg)).is_some();
-    let standalone = standalone_research(&cfg, baked_door, vendor.as_deref());
+    let standalone = standalone_research(&cfg, baked_door, vendor.as_deref(), serve_model_override.as_deref());
     if let Err(e) = apply_research_mode_at(&config_toml_path(), standalone, cfg.door || baked_door) {
         eprintln!("Warning: could not set up research: {e}");
     }
@@ -4285,13 +4285,21 @@ fn leave_standalone_research_config(existing: &str, door: bool) -> Result<String
 
 /// Whether this launch runs research itself: no door (chosen or built in), a bundle that
 /// carries it, and an endpoint to run it against.
-fn standalone_research(cfg: &InferenceConfig, baked_door: bool, vendor: Option<&std::path::Path>) -> bool {
-    // A custom source with no host (an old config) has no endpoint to send the key to.
+fn standalone_research(
+    cfg: &InferenceConfig,
+    baked_door: bool,
+    vendor: Option<&std::path::Path>,
+    served_model: Option<&str>,
+) -> bool {
+    // No endpoint (an old custom config with no host) has nowhere to send the key; no model
+    // would make research ask for a name the endpoint does not serve. Either way the stock agent runs.
+    let set = |v: Option<&str>| v.is_some_and(|v| !v.trim().is_empty());
     let has_endpoint = match cfg.kind {
         SourceKind::Ollama => true,
-        SourceKind::Custom => cfg.host.as_deref().is_some_and(|h| !h.trim().is_empty()),
+        SourceKind::Custom => set(cfg.host.as_deref()),
     };
-    !cfg.door && !baked_door && vendor.is_some() && has_endpoint
+    let has_model = set(served_model) || set(cfg.model.as_deref());
+    !cfg.door && !baked_door && vendor.is_some() && has_endpoint && has_model
 }
 
 /// Write the config of the launch's research mode (`config.toml`, only when it changes).
@@ -4342,6 +4350,9 @@ fn standalone_research_env(
     if let Some(existing) = inherited_pythonpath {
         paths.extend(std::env::split_paths(&existing));
     }
+    // Ollama's OpenAI endpoint takes no per-request window, so research asks the native chat
+    // for one; a system Ollama on this port would otherwise answer with its small default.
+    let num_ctx = (cfg.kind == SourceKind::Ollama).then(|| ENGINE_NUM_CTX.to_string());
     let mut env = vec![
         ("PRONIS_RESEARCH_STANDALONE".to_string(), "1".to_string()),
         ("PRONIS_RESEARCH_PROXY".to_string(), base),
@@ -4355,6 +4366,9 @@ fn standalone_research_env(
     ];
     if let Some(model) = served_model.or(cfg.model.as_deref()) {
         env.push(("PRONIS_RESEARCH_MODEL".to_string(), model.to_string()));
+    }
+    if let Some(window) = num_ctx {
+        env.push(("PRONIS_RESEARCH_NUM_CTX".to_string(), window));
     }
     env
 }
@@ -6439,12 +6453,12 @@ mod tests {
     fn a_launch_is_standalone_only_without_a_door_and_with_research_bundled() {
         let own = own_source(super::SourceKind::Custom, Some("https://api.example"), "m");
         let vendor = std::path::Path::new("/v");
-        assert!(super::standalone_research(&own, false, Some(vendor)));
-        assert!(!super::standalone_research(&own, true, Some(vendor)), "a door");
-        assert!(!super::standalone_research(&own, false, None), "research not bundled");
+        assert!(super::standalone_research(&own, false, Some(vendor), None));
+        assert!(!super::standalone_research(&own, true, Some(vendor), None), "a door");
+        assert!(!super::standalone_research(&own, false, None, None), "research not bundled");
         let mut door = own.clone();
         door.door = true;
-        assert!(!super::standalone_research(&door, false, Some(vendor)));
+        assert!(!super::standalone_research(&door, false, Some(vendor), None));
     }
 
     #[test]
@@ -6484,6 +6498,11 @@ mod tests {
         assert_eq!(env["PRONIS_RESEARCH_PROXY"], "http://127.0.0.1:11434");
         assert_eq!(env["PRONIS_RESEARCH_MODEL"], "served:latest");
         assert_eq!(env["PRONIS_RESEARCH_API_KEY"], "ollama");
+        assert_eq!(env["PRONIS_RESEARCH_NUM_CTX"], "16384");
+        // A custom endpoint is sent no window: only Ollama's native chat takes one.
+        assert!(!super::standalone_research_env(&own, &keys, vendor, 11434, None, None)
+            .iter()
+            .any(|(k, _)| k == "PRONIS_RESEARCH_NUM_CTX"));
         assert_eq!(env["PYTHONPATH"], format!("/app/vendor/research{}/x", if cfg!(windows) { ';' } else { ':' }));
     }
 
@@ -6492,12 +6511,28 @@ mod tests {
         let vendor = std::path::Path::new("/app/vendor/research");
         for host in [None, Some(""), Some("   ")] {
             let own = own_source(super::SourceKind::Custom, host, "m");
-            assert!(!super::standalone_research(&own, false, Some(vendor)), "host {host:?}");
+            assert!(!super::standalone_research(&own, false, Some(vendor), None), "host {host:?}");
         }
         let ok = own_source(super::SourceKind::Custom, Some("https://api.example"), "m");
-        assert!(super::standalone_research(&ok, false, Some(vendor)));
+        assert!(super::standalone_research(&ok, false, Some(vendor), None));
         let ollama = own_source(super::SourceKind::Ollama, None, "m");
-        assert!(super::standalone_research(&ollama, false, Some(vendor)));
+        assert!(super::standalone_research(&ollama, false, Some(vendor), None));
+    }
+
+    #[test]
+    fn a_source_with_no_model_wires_no_research() {
+        let vendor = std::path::Path::new("/app/vendor/research");
+        for model in ["", "  "] {
+            let custom = own_source(super::SourceKind::Custom, Some("https://api.example"), model);
+            assert!(!super::standalone_research(&custom, false, Some(vendor), None), "custom {model:?}");
+            let ollama = own_source(super::SourceKind::Ollama, None, model);
+            assert!(!super::standalone_research(&ollama, false, Some(vendor), None), "ollama {model:?}");
+            // The tag Ollama actually serves stands in for a model the config never named.
+            assert!(super::standalone_research(&ollama, false, Some(vendor), Some("served:latest")));
+        }
+        let mut no_model = own_source(super::SourceKind::Custom, Some("https://api.example"), "m");
+        no_model.model = None;
+        assert!(!super::standalone_research(&no_model, false, Some(vendor), None));
     }
 
     #[test]
