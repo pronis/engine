@@ -34,13 +34,13 @@
 # The prebuilt openjarvis_rust wheel is bundled as wheels/ beside the installed exe, and a
 # pinned uv as bin/uv.exe.
 set -euo pipefail
+unset OPENJARVIS_ENGINE_TOKEN OPENJARVIS_ENGINE_TOKEN_FILE
 : "${OPENJARVIS_ENGINE_REPO:?set OPENJARVIS_ENGINE_REPO}"
 if [ -n "${OPENJARVIS_GUEST_DOOR:-}" ]; then
   : "${OPENJARVIS_GUEST_MODEL:?set OPENJARVIS_GUEST_MODEL}"
 else
-  unset OPENJARVIS_GUEST_DOOR OPENJARVIS_GUEST_MODEL OPENJARVIS_ENGINE_TOKEN
+  unset OPENJARVIS_GUEST_DOOR OPENJARVIS_GUEST_MODEL
   export OPENJARVIS_GOOGLE_CLIENT_FILE=/nonexistent/no-google-client.json
-  export OPENJARVIS_ENGINE_TOKEN_FILE=/nonexistent/no-engine-token
 fi
 : "${OPENJARVIS_APP_VERSION:?set OPENJARVIS_APP_VERSION}"
 # The app reports its version with each shared review (frontend/src/lib/reviews.ts).

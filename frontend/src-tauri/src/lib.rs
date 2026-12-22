@@ -1015,57 +1015,43 @@ fn format_uv_sync_failure(root: &std::path::Path, exit_code: Option<i32>, stderr
     )
 }
 
-/// Build-time engine source for the first-launch clone. All inputs unset (an
-/// upstream build) gives upstream's URL, its default branch and no auth.
-/// The token travels only in git's per-invocation env config, never in argv
-/// (`ps`) nor the clone's `.git/config`.
+/// Build-time engine source for the first-launch clone. When unset, use the
+/// upstream URL and its default branch. Credentials are managed by Git at runtime.
 struct EngineClonePlan {
     repo: String,
+    branch: Option<String>,
     args: Vec<String>,
-    env: Vec<(String, String)>,
 }
 
-fn engine_clone_plan(
-    repo: Option<&str>,
-    branch: Option<&str>,
-    token: Option<&str>,
-    target: &str,
-) -> EngineClonePlan {
+impl EngineClonePlan {
+    fn manual_clone_hint(&self, target: &str) -> String {
+        let branch = self.branch.as_ref().map_or_else(
+            || "the repository's default branch".into(),
+            |branch| format!("branch ‘{branch}’"),
+        );
+        format!(
+            "Clone {branch} from {} into ‘{target}’ using Git, then relaunch OpenJarvis. \
+             For a private repository, authenticate as the user running the app.",
+            self.repo,
+        )
+    }
+}
+
+fn engine_clone_plan(repo: Option<&str>, branch: Option<&str>, target: &str) -> EngineClonePlan {
     fn set(v: Option<&str>) -> Option<&str> {
         v.filter(|v| !v.is_empty())
     }
     let repo = set(repo).unwrap_or("https://github.com/open-jarvis/OpenJarvis.git");
+    let branch = set(branch);
     let mut args: Vec<String> = ["clone", "--depth", "1"].map(String::from).to_vec();
-    if let Some(b) = set(branch) {
+    if let Some(b) = branch {
         args.extend(["--branch".into(), b.into(), "--single-branch".into()]);
     }
     args.extend([repo.into(), target.into()]);
-    let mut env = Vec::new();
-    if let Some(t) = set(token) {
-        // http.<origin>/.extraHeader scopes the header to the repo's host.
-        let origin_end = repo
-            .find("://")
-            .and_then(|i| repo[i + 3..].find('/').map(|j| i + 3 + j))
-            .unwrap_or(repo.len());
-        env.extend([
-            ("GIT_CONFIG_COUNT".into(), "2".into()),
-            (
-                "GIT_CONFIG_KEY_0".into(),
-                format!("http.{}/.extraHeader", &repo[..origin_end]),
-            ),
-            (
-                "GIT_CONFIG_VALUE_0".into(),
-                format!("Authorization: token {t}"),
-            ),
-            ("GIT_CONFIG_KEY_1".into(), "credential.helper".into()),
-            ("GIT_CONFIG_VALUE_1".into(), String::new()),
-            ("GIT_TERMINAL_PROMPT".into(), "0".into()),
-        ]);
-    }
     EngineClonePlan {
         repo: repo.into(),
+        branch: branch.map(String::from),
         args,
-        env,
     }
 }
 
@@ -1629,52 +1615,39 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         let plan = engine_clone_plan(
             option_env!("OPENJARVIS_ENGINE_REPO"),
             option_env!("OPENJARVIS_ENGINE_BRANCH"),
-            option_env!("OPENJARVIS_ENGINE_TOKEN"),
             &clone_target,
         );
         let mut clone_cmd = tokio::process::Command::new(&git_bin);
         clone_cmd
             .args(&plan.args)
-            .envs(plan.env.iter().cloned())
+            // Keep the user's Git credential helpers and SSH configuration,
+            // but don't wait for input from a terminal the desktop app lacks.
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped());
-        if plan.env.iter().any(|(k, _)| k == "GIT_TERMINAL_PROMPT") {
-            // An authenticated clone must fail, never open a password dialog.
-            clone_cmd
-                .env_remove("GIT_ASKPASS")
-                .env_remove("SSH_ASKPASS");
-        }
+            // Git helpers and redirects can mention credentials in diagnostics.
+            .stderr(std::process::Stdio::null());
         prepare_subprocess_for_appimage(&mut clone_cmd);
         let clone_result = spawn_owned_child(&mut clone_cmd);
 
         match clone_result {
-            Ok(child) => match child.wait_with_output().await {
-                Ok(output) if output.status.success() => {
+            Ok(mut child) => match child.wait().await {
+                Ok(exit) if exit.success() => {
                     project_root = Some(target_path);
                 }
-                Ok(output) => {
-                    let mut stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-                    if let Some(t) =
-                        option_env!("OPENJARVIS_ENGINE_TOKEN").filter(|t| !t.is_empty())
-                    {
-                        stderr = stderr.replace(t, "***");
-                    }
+                Ok(exit) => {
                     let mut s = status.lock().await;
                     s.error = Some(format!(
-                        "Failed to download OpenJarvis: {}. \
-                         Clone manually: git clone {} {}",
-                        stderr.trim(),
-                        plan.repo,
-                        clone_target,
+                        "Failed to download OpenJarvis ({exit}). {}",
+                        plan.manual_clone_hint(&clone_target),
                     ));
                     return;
                 }
                 Err(e) => {
                     let mut s = status.lock().await;
                     s.error = Some(format!(
-                        "Failed to download OpenJarvis: {}. \
-                         Clone manually: git clone {} {}",
-                        e, plan.repo, clone_target,
+                        "Failed to download OpenJarvis: {e}. {}",
+                        plan.manual_clone_hint(&clone_target),
                     ));
                     return;
                 }
@@ -5305,8 +5278,9 @@ mod tests {
     }
 
     #[test]
-    fn engine_clone_plan_upstream_has_no_auth_or_branch() {
-        let p = engine_clone_plan(None, Some(""), None, "/t");
+    fn engine_clone_plan_uses_upstream_default_branch() {
+        let p = engine_clone_plan(None, Some(""), "/t");
+        assert!(p.manual_clone_hint("/t").contains("the repository's default branch"));
         assert_eq!(
             p.args,
             [
@@ -5317,13 +5291,17 @@ mod tests {
                 "/t"
             ]
         );
-        assert!(p.env.is_empty());
     }
 
     #[test]
-    fn engine_clone_plan_keeps_token_in_env_only() {
+    fn engine_clone_plan_uses_configured_repo_and_branch() {
         let url = "https://git.example/o/r.git";
-        let p = engine_clone_plan(Some(url), Some("guest"), Some("sekret"), "/t");
+        let target = r"C:\Users\Test User\OpenJarvis";
+        let p = engine_clone_plan(Some(url), Some("guest"), target);
+        assert_eq!(p.repo, url);
+        assert!(p.manual_clone_hint(target).contains(&format!(
+            "Clone branch ‘guest’ from {url} into ‘{target}’"
+        )));
         assert_eq!(
             p.args,
             [
@@ -5334,21 +5312,9 @@ mod tests {
                 "guest",
                 "--single-branch",
                 url,
-                "/t"
+                target
             ]
         );
-        assert!(!p.args.iter().any(|a| a.contains("sekret")));
-        let env: HashMap<_, _> = p.env.iter().cloned().collect();
-        assert_eq!(
-            env["GIT_CONFIG_KEY_0"],
-            "http.https://git.example/.extraHeader"
-        );
-        assert_eq!(env["GIT_CONFIG_VALUE_0"], "Authorization: token sekret");
-        assert_eq!(env["GIT_TERMINAL_PROMPT"], "0");
-        // An empty credential.helper stops a saved login answering instead.
-        assert_eq!(env["GIT_CONFIG_COUNT"], "2");
-        assert_eq!(env["GIT_CONFIG_KEY_1"], "credential.helper");
-        assert_eq!(env["GIT_CONFIG_VALUE_1"], "");
     }
 
     #[test]

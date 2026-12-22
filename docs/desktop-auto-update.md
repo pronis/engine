@@ -91,28 +91,29 @@ A 404 on the manifest URL means the most recent `app-v*` release run didn't comp
 
 ## Building against a private engine fork
 
-On first launch the app clones the engine into its data directory. Three
-compile-time settings (`option_env!`, read when `cargo tauri build` runs)
-point that clone at another repository. Leave them unset and the build
-behaves as upstream: it clones `open-jarvis/OpenJarvis` on its default branch
-with no credential.
+If there is no local or bundled engine, the app clones the engine into
+`~/OpenJarvis` on first launch. Two compile-time settings (read by `option_env!`
+when `cargo tauri build` runs) point that clone at another repository.
+Leave them unset to clone `open-jarvis/OpenJarvis` on its default branch,
+without needing credentials.
 
 | Variable | Meaning |
 |---|---|
-| `OPENJARVIS_ENGINE_REPO` | HTTPS clone URL of the engine repository |
+| `OPENJARVIS_ENGINE_REPO` | HTTP(S) or SSH clone URL with no credentials, percent escapes, query or fragment; the only permitted explicit SSH user is `git` (`git@host:org/repo.git` or `ssh://git@host/org/repo.git`) |
 | `OPENJARVIS_ENGINE_BRANCH` | Branch to clone (`--branch <b> --single-branch`) |
-| `OPENJARVIS_ENGINE_TOKEN` | Read token for a private repository |
 | `OPENJARVIS_RESEARCH_REPO` | Git URL or path of pronis-research (installer build only), bundled into the engine so the app on its own runs Pronis research |
 | `OPENJARVIS_RESEARCH_COMMIT` | Full commit of the research repo's main to bundle (never a branch); with the commit unset, the installer carries no research and warns; a commit with no repo fails the build |
 
-- The token is passed to `git clone` only through git's environment config
-  (`http.<origin>/.extraHeader` as `Authorization: token <t>`, see the
-  [Gitea API usage](https://docs.gitea.com/development/api-usage) page, which
-  Forgejo shares). It is not on the command line and not stored in the
-  clone's `.git/config`. Git prompts and credential helpers are disabled for
-  that one command, and error messages have the token masked.
-- The token is compiled into the binary, so anyone holding the app can
-  extract it. Use a read-only account limited to the one repository.
+- For an unbundled private engine, configure Git authentication for the user
+  running the desktop app (an HTTPS credential helper or SSH credentials).
+  The desktop clone disables Git terminal credential prompts, but the user's
+  credential helper or SSH askpass may still show its own sign-in dialog.
+  If terminal interaction is needed, clone the configured branch into
+  `~/OpenJarvis` first, or launch with `OPENJARVIS_ROOT` set to an existing checkout.
+- Repository credentials are not build settings. If a previous build used a
+  repository token or a URL containing credentials, revoke and rotate those
+  credentials. Rebuild and replace older installers; rebuilding alone does
+  not revoke a credential in an older artifact.
 - The app clones once and never fetches or pulls afterwards, so the engine
   stays at the pinned branch's state at first launch.
 - `scripts/windows/build-installer.sh` (the Windows guest build) needs no token:
