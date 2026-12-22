@@ -29,6 +29,15 @@ describe('website wording never names Tailscale', () => {
     expect(tech('en')[0]).toMatch(/reload the page and sign in again with Google/);
   });
 
+  it('chat errors: a door message naming Tailscale never reaches the website', () => {
+    for (const lang of LANGS) {
+      for (const status of [400, 401, 403, 409]) {
+        const err = new ChatError(status, 'some_new_code', 'Sign in to Tailscale and retry.');
+        expect(describeChatError(err, lang, true).toLowerCase()).not.toContain('tailscale');
+      }
+    }
+  });
+
   it('chat errors: every code the door sends, plus every status, both languages', () => {
     const codes = Object.keys(BY_CODE);
     expect(codes.length).toBeGreaterThan(15);

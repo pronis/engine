@@ -182,13 +182,14 @@ const BY_STATUS: Record<number, Text> = {
 export function describeChatError(err: unknown, lang: Lang = savedLang(), web: boolean = webBuild()): string {
   if (err instanceof ChatError) {
     if (web) {
-      const key = err.code || WEB_BY_STATUS[err.status];
+      const key = WEB_BY_CODE[err.code] ? err.code : WEB_BY_STATUS[err.status];
       if (key && WEB_BY_CODE[key]) return WEB_BY_CODE[key][lang];
     }
     const known = BY_CODE[err.code] ?? (err.code ? undefined : BY_STATUS[err.status]);
     if (known) return known[lang];
     const msg = err.detail.trim();
-    if (msg && msg.length <= 200 && !msg.includes('<')) return msg;
+    // The door's own wording is written for the apps, which reach it over Tailscale.
+    if (msg && msg.length <= 200 && !msg.includes('<') && !(web && /tailscale/i.test(msg))) return msg;
     return (BY_STATUS[err.status] ?? GENERIC(err.status))[lang];
   }
   if (err instanceof TypeError) return TRY_AGAIN[lang];
