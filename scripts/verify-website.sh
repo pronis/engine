@@ -99,6 +99,8 @@ git -C "$WORK/engine" checkout --quiet --detach "$COMMIT" || fail "commit $COMMI
 
 # only the settings the site's own build gives; a VITE_ variable of this shell would be baked in
 for v in $(env | sed -n 's/^\(VITE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+# the site's own build runs without a build mode: TAURI_ENV_PLATFORM turns the PWA plugin off and NODE_ENV changes the bundle
+unset TAURI_ENV_PLATFORM NODE_ENV
 OUT="$WORK/site"
 # the frontend's .npmrc is engine-strict and asks for npm >= 11.19; an older one is replaced for this build only
 NPM=npm

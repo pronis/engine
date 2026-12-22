@@ -36,6 +36,7 @@ case "$1" in
   --version) echo 11.20.0 ;;
   ci) ;;
   run)
+    env | grep -E '^(TAURI_ENV_PLATFORM|NODE_ENV)=' > "$HOME/seen-mode" || true
     while [ $# -gt 0 ]; do [ "$1" = --outDir ] && out="$2"; shift; done
     mkdir -p "$out/assets"
     printf '%s' '<html>site</html>' > "$out/index.html"
@@ -114,13 +115,13 @@ def _serve(files: dict[str, str], commit: str, need_cookie: bool):
     return srv, seen_paths
 
 
-def _run(tmp_path: Path, repo: Path, srv, cookie: str | None = None, extra: str = ""):
+def _run(tmp_path: Path, repo: Path, srv, cookie: str | None = None, extra: str = "", env_extra: dict | None = None):
     bindir = tmp_path / "bin"
     bindir.mkdir(exist_ok=True)
     npm = bindir / "npm"
     npm.write_text(FAKE_NPM.replace("EXTRA", extra))
     npm.chmod(0o755)
-    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "PRONIS_ENGINE_REPO": str(repo), "HOME": str(tmp_path)}
+    env = {**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "PRONIS_ENGINE_REPO": str(repo), "HOME": str(tmp_path), **(env_extra or {})}
     env.pop("PRONIS_SITE_COOKIE", None)
     if cookie is not None:
         env["PRONIS_SITE_COOKIE"] = cookie
@@ -199,3 +200,14 @@ def test_cookie_not_in_script_source_command_lines():
     src = SCRIPT.read_text()
     assert '-H "Cookie' not in src
     assert "curl" in src and "-K -" in src
+
+
+def test_the_rebuild_runs_without_the_build_modes_the_site_build_drops(tmp_path, engine):
+    repo, commit = engine
+    srv, _ = _serve(FILES, commit, need_cookie=False)
+    try:
+        r = _run(tmp_path, repo, srv, env_extra={"TAURI_ENV_PLATFORM": "linux", "NODE_ENV": "development"})
+    finally:
+        srv.shutdown()
+    assert r.stdout.strip().endswith("MATCH"), r.stdout + r.stderr
+    assert (tmp_path / "seen-mode").read_text() == ""
