@@ -170,3 +170,27 @@ def test_weather_tool_credentials_browser_lifecycle(tmp_path, monkeypatch):
     assert client.get("/v1/tools/get_weather/credentials/status").json() == {
         "OPENWEATHERMAP_API_KEY": False
     }
+
+
+def test_a_tool_both_registered_and_lent_is_listed_once(monkeypatch, tmp_path):
+    """The app on its own registers research in-process and also lends it as the Deep
+    Research tool, so the list showed it twice."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from openjarvis.server import agent_manager_routes as routes
+
+    monkeypatch.setenv("OPENJARVIS_HOME", str(tmp_path / "openjarvis-home"))
+    registered = routes.build_tools_list()
+    assert registered, "the registry lists no tools"
+    name = registered[0]["name"]
+    lent = [
+        {"function": {"name": name, "description": "lent"}},
+        {"function": {"name": "only_lent", "description": "x"}},
+    ]
+    monkeypatch.setattr(routes, "_get_mcp_tools", lambda state: (lent, {}))
+    app = FastAPI()
+    app.include_router(routes.create_agent_manager_router(MagicMock())[3])
+    names = [t["name"] for t in TestClient(app).get("/v1/tools").json()["tools"]]
+    assert names.count(name) == 1
+    assert "only_lent" in names

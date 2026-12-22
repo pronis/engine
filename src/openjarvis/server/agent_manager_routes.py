@@ -2618,8 +2618,12 @@ def create_agent_manager_router(
         items = build_tools_list()
         try:
             mcp_tools, _ = _get_mcp_tools(request.app.state)
+            listed = {item["name"] for item in items}
             for tool in mcp_tools:
                 fn = tool.get("function", {})
+                if fn.get("name", "") in listed:
+                    continue
+                listed.add(fn.get("name", ""))
                 items.append(
                     {
                         "name": fn.get("name", ""),
