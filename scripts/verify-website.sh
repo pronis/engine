@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # verify-website.sh — check that the files a website gets from you are exactly one commit's build.
 #
 #   scripts/verify-website.sh <site-url> [cookie]
@@ -15,6 +15,11 @@
 # Needs: git, node >= 22.22 (an older npm is replaced by npx for the build), curl, sha256sum (or shasum), and network access to
 # the site and to the engine's repository.
 #
+# The cookie never appears on a command line: it is handed to curl on stdin (curl -K -), so it
+# does not show in the process list. The comparison covers the files of the rebuild only; a file
+# the site serves that the rebuild lacks is not listed (the site has no file listing), so MATCH
+# says "every file of this commit's build is on the site unchanged", not "the site holds nothing else".
+#
 # Settings
 #   <site-url>            The site's address without a path, e.g. https://example.org. The website is
 #                         built with VITE_API_URL=<site-url>/agent, so it must be the same address the
@@ -25,7 +30,8 @@
 #                         _oauth2_proxy (browser developer tools, Storage / Cookies) and pass it here. If the
 #                         site splits it in several (_oauth2_proxy_0, _oauth2_proxy_1), pass the whole
 #                         Cookie header text instead ("_oauth2_proxy_0=...; _oauth2_proxy_1=..."). Prefer the
-#                         environment variable: a command-line argument shows in the process list.
+#                         environment variable: a command-line argument shows in the process list
+#                         of your own machine (the script itself never puts the cookie on one).
 #                         The cookie is only sent to <site-url>, never written to disk.
 #   $PRONIS_ENGINE_REPO   Where to clone the engine from (default https://github.com/pronis/engine.git).
 #   $PRONIS_VERIFY_KEEP   Set to 1 to keep the temporary folder (its path is printed) for inspection.
@@ -52,13 +58,22 @@ WORK="$(mktemp -d)"
 cleanup() { [ "${PRONIS_VERIFY_KEEP:-}" = 1 ] && echo "kept: $WORK" || rm -rf "$WORK"; }
 trap cleanup EXIT
 
+# percent-encode what would break a URL or curl's globbing in a file path
+urlencode() {
+  printf '%s' "$1" | sed 's/%/%25/g; s/ /%20/g; s/#/%23/g; s/?/%3F/g; s/\[/%5B/g; s/\]/%5D/g; s/{/%7B/g; s/}/%7D/g'
+}
+
 # fetch <path> <file>: prints the HTTP status; a redirect is not followed, it means "sign in first"
+# The URL and the cookie go to curl as a config on stdin, so neither shows in `ps`.
+# shortcut: cookie containing a newline or NUL is not escaped, it cannot come from a browser copy.
 fetch() {
-  if [ -n "$COOKIE_HEADER" ]; then
-    curl -sS --path-as-is -o "$2" -w '%{http_code}' --max-time 60 -H "Cookie: $COOKIE_HEADER" "$SITE$1"
-  else
-    curl -sS --path-as-is -o "$2" -w '%{http_code}' --max-time 60 "$SITE$1"
-  fi
+  _url="$SITE$(urlencode "$1")"
+  {
+    printf 'url = "%s"\n' "$_url"
+    if [ -n "$COOKIE_HEADER" ]; then
+      printf 'header = "Cookie: %s"\n' "$(printf '%s' "$COOKIE_HEADER" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    fi
+  } | curl -sS -g --path-as-is -o "$2" -w '%{http_code}' --max-time 60 -K -
 }
 
 status="$(fetch /build.json "$WORK/build.json")" || fail "could not reach $SITE"
@@ -90,14 +105,15 @@ echo "building the website from that commit (npm ci, then vite build; a few minu
 
 total=0; bad=0
 cd "$OUT"
-for f in $(find . -type f | sed 's|^\./||' | sort); do
+find . -type f -print0 | while IFS= read -r -d '' f; do printf '%s\n' "${f#./}"; done | sort > "$WORK/files.txt"
+while IFS= read -r f; do
   total=$((total + 1))
-  want="$($SHA "$f" | cut -d' ' -f1)"
+  want="$($SHA < "$f" | cut -d" " -f1)"
   status="$(fetch "/$f" "$WORK/got")" || { echo "DIFFERENT  /$f  (download failed)"; bad=$((bad + 1)); continue; }
   if [ "$status" != 200 ]; then echo "DIFFERENT  /$f  (HTTP $status)"; bad=$((bad + 1)); continue; fi
-  got="$($SHA "$WORK/got" | cut -d' ' -f1)"
+  got="$($SHA < "$WORK/got" | cut -d" " -f1)"
   [ "$got" = "$want" ] || { echo "DIFFERENT  /$f  (site $got, rebuilt $want)"; bad=$((bad + 1)); }
-done
+done < "$WORK/files.txt"
 
-echo "$total files compared, $bad differ"
+echo "$total files of the rebuild compared, $bad differ"
 if [ "$total" -gt 0 ] && [ "$bad" -eq 0 ]; then echo MATCH; else echo DIFFERENT; exit 1; fi
