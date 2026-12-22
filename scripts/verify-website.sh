@@ -16,7 +16,7 @@
 # the site and to the engine's repository.
 #
 # The cookie never appears on a command line: it is handed to curl on stdin (curl -K -), so it
-# does not show in the process list. The comparison covers the files of the rebuild only; a file
+# does not show in the process list. A cookie with a line break is refused (exit 2). The comparison covers the files of the rebuild only; a file
 # the site serves that the rebuild lacks is not listed (the site has no file listing), so MATCH
 # says "every file of this commit's build is on the site unchanged", not "the site holds nothing else".
 #
@@ -47,6 +47,10 @@ fail() { echo "verify-website: $*" >&2; exit 2; }
 for tool in git node npm curl; do command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"; done
 if command -v sha256sum >/dev/null 2>&1; then SHA="sha256sum"; else SHA="shasum -a 256"; fi
 
+# a newline or CR would end the Cookie header line in curl's config and start another one
+NL="$(printf '\nx')"; NL="${NL%x}"; CR="$(printf '\r')"
+case "$COOKIE" in *"$NL"*|*"$CR"*) fail "the cookie contains a line break (copy only the cookie's value from the browser)" ;; esac
+
 # a bare value is the _oauth2_proxy cookie; anything with "=" is already a Cookie header
 case "$COOKIE" in
   "") COOKIE_HEADER="" ;;
@@ -58,20 +62,24 @@ WORK="$(mktemp -d)"
 cleanup() { [ "${PRONIS_VERIFY_KEEP:-}" = 1 ] && echo "kept: $WORK" || rm -rf "$WORK"; }
 trap cleanup EXIT
 
-# percent-encode what would break a URL or curl's globbing in a file path
+# percent-encode every byte of a file path except letters, digits and . _ ~ - /, so a name can neither end the URL,
+# start a curl glob or carry a quote, backslash, control character or newline into curl's config
 urlencode() {
-  printf '%s' "$1" | sed 's/%/%25/g; s/ /%20/g; s/#/%23/g; s/?/%3F/g; s/\[/%5B/g; s/\]/%5D/g; s/{/%7B/g; s/}/%7D/g'
+  printf '%s' "$1" | LC_ALL=C od -An -v -tu1 | LC_ALL=C awk '{ for (i = 1; i <= NF; i++) { c = $i
+    if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 46 || c == 95 || c == 126 || c == 47) printf "%c", c
+    else printf "%%%02X", c } }'
 }
+# escape a value for a double-quoted string in curl's config
+cfgquote() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
 # fetch <path> <file>: prints the HTTP status; a redirect is not followed, it means "sign in first"
 # The URL and the cookie go to curl as a config on stdin, so neither shows in `ps`.
-# shortcut: cookie containing a newline or NUL is not escaped, it cannot come from a browser copy.
 fetch() {
   _url="$SITE$(urlencode "$1")"
   {
-    printf 'url = "%s"\n' "$_url"
+    printf 'url = "%s"\n' "$(cfgquote "$_url")"
     if [ -n "$COOKIE_HEADER" ]; then
-      printf 'header = "Cookie: %s"\n' "$(printf '%s' "$COOKIE_HEADER" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+      printf 'header = "Cookie: %s"\n' "$(cfgquote "$COOKIE_HEADER")"
     fi
   } | curl -sS -g --path-as-is -o "$2" -w '%{http_code}' --max-time 60 -K -
 }
@@ -105,15 +113,18 @@ echo "building the website from that commit (npm ci, then vite build; a few minu
 
 total=0; bad=0
 cd "$OUT"
-find . -type f -print0 | while IFS= read -r -d '' f; do printf '%s\n' "${f#./}"; done | sort > "$WORK/files.txt"
-while IFS= read -r f; do
+# names are NUL-delimited, so no name can be split in two
+find . -type f -print0 > "$WORK/files0"
+while IFS= read -r -d '' f; do
+  f="${f#./}"
   total=$((total + 1))
+  case "$f" in *"$NL"*) echo "DIFFERENT  /${f//"$NL"/\\n}  (the file name contains a newline, which a URL cannot carry)"; bad=$((bad + 1)); continue ;; esac
   want="$($SHA < "$f" | cut -d" " -f1)"
   status="$(fetch "/$f" "$WORK/got")" || { echo "DIFFERENT  /$f  (download failed)"; bad=$((bad + 1)); continue; }
   if [ "$status" != 200 ]; then echo "DIFFERENT  /$f  (HTTP $status)"; bad=$((bad + 1)); continue; fi
   got="$($SHA < "$WORK/got" | cut -d" " -f1)"
   [ "$got" = "$want" ] || { echo "DIFFERENT  /$f  (site $got, rebuilt $want)"; bad=$((bad + 1)); }
-done < "$WORK/files.txt"
+done < "$WORK/files0"
 
 echo "$total files of the rebuild compared, $bad differ"
 if [ "$total" -gt 0 ] && [ "$bad" -eq 0 ]; then echo MATCH; else echo DIFFERENT; exit 1; fi
