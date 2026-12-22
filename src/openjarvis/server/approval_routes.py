@@ -33,6 +33,7 @@ from typing import Any, Dict, Mapping, Optional
 from openjarvis.acp.policy import classify_request, tier_for
 from openjarvis.core.config import get_config_path
 from openjarvis.security.approval_gate import ACTION_TYPE as TOOL_CALL
+from openjarvis.security.approval_gate import model_consent_approvers
 from openjarvis.security.approval_policy import (
     ALWAYS_ASK,
     AUTONOMOUS,
@@ -269,7 +270,10 @@ def _require_always_ask_approver(request: Request, action: PendingAction) -> Non
         return
     config = getattr(request.app.state, "config", None)
     security = getattr(config, "security", None)
-    approvers = getattr(security, "always_ask_approvers", None) or []
+    approvers = (
+        model_consent_approvers(security) if model_consent
+        else getattr(security, "always_ask_approvers", None) or []
+    )
     caller = getattr(request.state, "principal", None)
     if not caller or caller not in approvers:
         if model_consent:

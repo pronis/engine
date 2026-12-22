@@ -35,21 +35,25 @@ PRIVATE_LABELS = frozenset(
 CARD_TOOL = "send_to_model"
 _CREDENTIAL = re.compile(
     r"(?:^|[./:_-])(?:sk|pk|api|gh[pousr]|github_pat|hf|token|key|password|"
-    r"bearer|secret|xox[a-z]|xapp)[:_-]|(?:^|[/_-])(?:AKIA|ASIA)[A-Z0-9]{16}\b",
+    r"bearer|secret|xox[a-z]|xapp)[:_-]|"
+    r"(?:^|[./:_-])(?:AKIA|ASIA)[A-Z0-9]{16}(?=$|[./:_-])",
     re.I,
 )
 
 
 # Show only recognizable shared IDs: a box label (not a hostname or path)
-# and a model label with optional numeric version components.
+# and a model label with optional numeric versions and one Ollama tag. The
+# existing 64-character limit covers the entire final component, tag included.
+_MODEL_LABEL = r"[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+|\.[0-9]+)*"
 _SHARED_ID = re.compile(
     r"shared/(?=[a-z0-9-]{1,32}/)[a-z][a-z0-9]*(?:-[a-z0-9]+)*/"
-    r"(?=[a-zA-Z0-9._-]{1,64}$)[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+|\.[0-9]+)*",
+    rf"(?=[a-zA-Z0-9._:-]{{1,64}}$)({_MODEL_LABEL})(?::{_MODEL_LABEL})?",
 )
 _SHIFTING_MODELS = frozenset({"any-shared", "shared", "any", "shared/any"})
 # Reviewed names for the card only, not a change to which tools mark taint.
 _REVIEW_SOURCES = PRIVATE_OUTPUT_TOOLS | {"setup_log", "system_status"}
 _Grant = tuple[str, str, str, tuple[str, ...]]
+_Policy = tuple[bool, frozenset[str]] | None
 
 
 def _owner() -> tuple[threading.Thread, asyncio.Task | None]:
@@ -66,41 +70,82 @@ def _stopped() -> bool:
     return turn_stop.stopped()
 
 
+def _approval_gate(callback: Callable[[str], bool] | None):
+    from openjarvis.security.approval_gate import ApprovalGate
+
+    gate = getattr(callback, "__self__", None)
+    return gate if isinstance(gate, ApprovalGate) and callback == gate.confirm else None
+
+
+def _policy(callback: Callable[[str], bool] | None) -> _Policy:
+    gate = _approval_gate(callback)
+    return gate.model_consent_policy() if gate is not None else None
+
+
 @dataclass
 class _Turn:
     executor: Any
-    cancelled: threading.Event | None = None
+    cancellations: tuple[threading.Event, ...] = ()
+    confirm_override: Callable[[str], bool] | None = None
+    inherited_labels: tuple[str, ...] = ()
     owner: tuple[threading.Thread, asyncio.Task | None] = field(default_factory=_owner)
     approved: set[_Grant] = field(default_factory=set)
+    approved_by: tuple[Callable[[str], bool] | None, _Policy] | None = None
     closed_labels: tuple[str, ...] | None = None
 
     def labels(self) -> tuple[str, ...]:
         if self.closed_labels is not None:
             return self.closed_labels
         held = getattr(getattr(self.executor, "taint", None), "labels", ()) or ()
-        return tuple(sorted(label.value for label in held if label in PRIVATE_LABELS))
+        private = {label.value for label in held if label in PRIVATE_LABELS}
+        return tuple(sorted(private.union(self.inherited_labels)))
 
     def active(self) -> bool:
         return (self.closed_labels is None
-                and not (self.cancelled is not None and self.cancelled.is_set())
+                and not any(cancelled.is_set() for cancelled in self.cancellations)
                 and not _stopped())
 
     def owns_grants(self) -> bool:
         return self.active() and self.owner == _owner()
+
+    def confirm_callback(self) -> Callable[[str], bool] | None:
+        if self.confirm_override is not None:
+            return self.confirm_override
+        return getattr(self.executor, "_confirm_callback", None)
+
+    def check_grants(self) -> None:
+        callback = self.confirm_callback()
+        if self.approved_by != (callback, _policy(callback)):
+            self.approved.clear()
 
     def close(self) -> None:
         # A copied context must not lose the old run's taint when the shared
         # executor is reset to serve another conversation.
         self.closed_labels = self.labels()
         self.approved.clear()
+        self.approved_by = None
 
 
 _turn: ContextVar[Optional[_Turn]] = ContextVar("model_egress_turn", default=None)
 
 
+def _new_turn(
+    executor: Any, cancelled: threading.Event | None = None,
+    confirm: Callable[[str], bool] | None = None,
+) -> _Turn:
+    # Nested work inherits private labels and stop signals, never consent.
+    parent = _turn.get()
+    cancellations = parent.cancellations if parent is not None else ()
+    inherited = parent.labels() if parent is not None else ()
+    if cancelled is not None:
+        cancellations += (cancelled,)
+    return _Turn(executor, cancellations, confirm, inherited_labels=inherited)
+
+
 @contextmanager
 def turn(
     executor: Any, *, fresh: bool = False, cancelled: threading.Event | None = None,
+    confirm: Callable[[str], bool] | None = None,
 ) -> Iterator[None]:
     """Name the executor's labels, opening a new scope at a run boundary."""
     current = _turn.get()
@@ -109,7 +154,7 @@ def turn(
     )):
         yield
         return
-    scope = _Turn(executor, cancelled)
+    scope = _new_turn(executor, cancelled, confirm)
     token = _turn.set(scope)
     try:
         yield
@@ -122,7 +167,7 @@ async def scoped_stream(
     executor: Any, source: AsyncGenerator[str, None],
 ) -> AsyncGenerator[str, None]:
     """Keep one run's consent inside the producer, never in the SSE consumer."""
-    scope = _Turn(executor)
+    scope = _new_turn(executor)
     try:
         while True:
             token = _turn.set(scope)
@@ -140,14 +185,14 @@ async def scoped_stream(
 
 def bind(executor: Any) -> None:
     """``turn`` for a request's own task, where the whole stream is the turn."""
-    _turn.set(_Turn(executor))
+    _turn.set(_new_turn(executor))
 
 
 def _safe_destination(model: Any) -> str | None:
     if (
         isinstance(model, str)
-        and _SHARED_ID.fullmatch(model)
-        and model.rsplit("/", 1)[-1].lower() not in _SHIFTING_MODELS
+        and (match := _SHARED_ID.fullmatch(model))
+        and match.group(1).lower() not in _SHIFTING_MODELS
         and not _CREDENTIAL.search(model)
         # Turning off generic turn detection must not reveal a credential here.
         and not review_matches(model, force_generic=True)
@@ -189,11 +234,23 @@ def headers(
     if current is None or not (labels := current.labels()):
         return {}
     said = {TAINT_HEADER: ",".join(labels)}
-    if current.approved and current.owns_grants() and not _has_images(payload):
-        dest = _safe_destination(model if payload is None else payload.get("model"))
-        if _grant(model, dest, recipient, labels) in current.approved:
-            said[PRIVATE_OK_HEADER] = "1"
+    if current.approved and current.owns_grants():
+        current.check_grants()
+        if current.approved and not _has_images(payload):
+            dest = _safe_destination(model if payload is None else payload.get("model"))
+            if _grant(model, dest, recipient, labels) in current.approved:
+                said[PRIVATE_OK_HEADER] = "1"
     return said
+
+
+def _wire_calls(message: dict) -> list:
+    calls = message.get("tool_calls")
+    return calls if isinstance(calls, list) else []
+
+
+def _wire_function(call: object) -> dict:
+    function = call.get("function") if isinstance(call, dict) else None
+    return function if isinstance(function, dict) else {}
 
 
 def _message_review(position: int, message: dict, source: str | None) -> dict:
@@ -214,12 +271,15 @@ def _message_review(position: int, message: dict, source: str | None) -> dict:
         images = sum(_is_image(part) for part in content)
         if images:
             row["images"] = images
-    elif content:
+    elif isinstance(content, str):
         texts.append(content)
-    calls = message.get("tool_calls") or []
+    calls = _wire_calls(message)
     if calls:
         row["calls"] = len(calls)
-        texts.extend(call["function"]["arguments"] for call in calls)
+        for call in calls:
+            arguments = _wire_function(call).get("arguments")
+            if isinstance(arguments, str):
+                texts.append(arguments)
     row["chars"] = sum(map(len, texts))
     # Never match across separate content parts or tool arguments. Bound both
     # the detector work and the size of the record stored for a long history.
@@ -254,7 +314,7 @@ def _review_rows(messages: list[dict], start: int) -> list[dict]:
         role = message.get("role")
         if role == "tool":
             name, call_id = message.get("name"), message.get("tool_call_id")
-            if call_id in calls:
+            if isinstance(call_id, str) and call_id in calls:
                 candidate = calls[call_id]
                 if name is None or name == candidate:
                     source = candidate
@@ -264,10 +324,10 @@ def _review_rows(messages: list[dict], start: int) -> list[dict]:
         else:
             calls.clear()
             if role == "assistant":
-                for call in message.get("tool_calls") or []:
-                    call_id = call.get("id")
+                for call in _wire_calls(message):
+                    call_id = call.get("id") if isinstance(call, dict) else None
                     if isinstance(call_id, str) and call_id:
-                        name = (call.get("function") or {}).get("name")
+                        name = _wire_function(call).get("name")
                         calls[call_id] = (
                             None if call_id in calls else _review_source(name)
                         )
@@ -282,21 +342,27 @@ class Consent:
     labels: tuple[str, ...]
     grant: _Grant | None
     callback: Callable[[str], bool]
+    policy: _Policy
     prompt: str
 
     def confirm(self, abandoned: threading.Event | None = None) -> str:
         """May block in a worker; does not change run state."""
-        from openjarvis.security.approval_gate import ApprovalGate, _auto_approve
+        from openjarvis.security.approval_gate import _auto_approve, _ConfirmationOff
 
-        gate = getattr(self.callback, "__self__", None)
-        if isinstance(gate, ApprovalGate) and self.callback == gate.confirm:
+        gate = _approval_gate(self.callback)
+        if gate is not None:
             return gate.confirm_result(
                 self.prompt,
-                cancelled=lambda: not self.scope.active() or (
-                    abandoned is not None and abandoned.is_set()
+                cancelled=lambda: (
+                    not self.scope.active()
+                    or (abandoned is not None and abandoned.is_set())
+                    or self.scope.confirm_callback() is not self.callback
+                    or gate.model_consent_policy() != self.policy
                 ),
             )
-        if self.callback is _auto_approve:
+        if self.callback is _auto_approve or isinstance(
+            self.callback, _ConfirmationOff
+        ):
             return "unavailable"
         # Existing callbacks (CLI, API embedders) still return a boolean.
         try:
@@ -318,10 +384,14 @@ class Consent:
 
         if decision != "approved":
             raise ModelConsentError(decision)
+        callback = self.scope.confirm_callback()
         if (self.scope is not _turn.get() or not self.scope.active()
-                or self.labels != self.scope.labels()):
+                or self.labels != self.scope.labels() or self.callback is not callback
+                or self.policy != _policy(callback)):
             raise ModelConsentError()
         if self.grant and self.scope.owns_grants():
+            self.scope.check_grants()
+            self.scope.approved_by = (self.callback, self.policy)
             self.scope.approved.add(self.grant)
         return {TAINT_HEADER: ",".join(self.labels), PRIVATE_OK_HEADER: "1"}
 
@@ -333,7 +403,7 @@ def request(
     current = _turn.get()
     if current is None or not current.active():
         return None
-    confirm = getattr(current.executor, "_confirm_callback", None)
+    confirm = current.confirm_callback()
     labels = current.labels()
     if confirm is None or not labels:
         return None
@@ -369,7 +439,7 @@ def request(
         f"Allow execution of tool '{CARD_TOOL}' with args {json.dumps(args)}?"
         f" [taint: {', '.join(labels)}]"
     )
-    return Consent(current, labels, grant, confirm, prompt)
+    return Consent(current, labels, grant, confirm, _policy(confirm), prompt)
 
 
 def approve(model: str, payload: Optional[dict] = None) -> bool:

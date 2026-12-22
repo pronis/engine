@@ -43,6 +43,12 @@ class ModelConsentError(EngineConnectionError):
                 "Start a new turn and answer the new card "
                 "if you still want to share it.",
             ),
+            "no_approver": (
+                "no_approver",
+                "No approver is configured, so we blocked this send. "
+                "Use a model on your devices or configure "
+                "security.always_ask_approvers.",
+            ),
         }.get(decision, (
             "unavailable", "Could not confirm sharing, so we blocked this send. "
             "Use a model on your devices or try again to request approval.",

@@ -8,8 +8,10 @@ either inline or as a preview with an escalation link to a full report.
 from __future__ import annotations
 
 import re
+import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from typing import Any, Optional
 
 from openjarvis.channels._stubs import BaseChannel, ChannelMessage
@@ -93,17 +95,22 @@ class ChannelAgent:
         self._taint_tracking = taint_tracking
         self._config = config
         self._pool = ThreadPoolExecutor(max_workers=max_workers)
-        channel.on_message(self._handle_message)
+        self._lane_lock = threading.RLock()
+
         # ``security.approval_policy``: a request parked from this channel is
         # announced on it and answered by a typed yes / always / no.
         from openjarvis.security.approval_policy import is_policy_on
 
         self._policy_on = is_policy_on(getattr(config, "security", None))
+        self._reply_pool = (
+            ThreadPoolExecutor(max_workers=1) if self._policy_on else None
+        )
         bus = getattr(agent, "_bus", None)
         if self._policy_on and bus is not None:
             from openjarvis.core.events import EventType
 
             bus.subscribe(EventType.APPROVAL_REQUESTED, self._on_approval_requested)
+        channel.on_message(self._handle_message)
 
     def _on_approval_requested(self, event) -> None:  # noqa: ANN001
         from openjarvis.security.approval_gate import store_for
@@ -123,25 +130,29 @@ class ChannelAgent:
 
     def _handle_message(self, msg: ChannelMessage) -> Optional[str]:
         """Submit *msg* to the background pool and return ``None`` immediately."""
+        if self._reply_pool is not None:
+            from openjarvis.security.approval_policy import parse_answer
+
+            if parse_answer(msg.content) is not None:
+                # The agent workers may be waiting for this answer or the lane
+                # lock. Only try approval routing here, never run the agent.
+                self._reply_pool.submit(self._process_message, msg, approval_only=True)
+                return None
         self._pool.submit(self._process_message, msg)
         return None
 
-    def _process_message(self, msg: ChannelMessage) -> None:
+    def _process_message(
+        self, msg: ChannelMessage, *, approval_only: bool = False,
+    ) -> None:
         """Classify, run the agent, and reply to the channel."""
-        query_type = classify_query(msg.content)
-        session_id = msg.session_id or uuid.uuid4().hex[:16]
         executor = getattr(self._agent, "_executor", None)
+        from openjarvis.security.trust import stamp_trust
 
         # Trust is fixed here, at entry, and nowhere else: a stranger's turn
         # runs tainted, with the high-tier sinks gated and MEMORY.md out of
         # the prompt. No-op unless ``channel.identity`` is enabled.
+        resolved = None
         if self._config is not None:
-            from openjarvis.security.trust import (
-                apply_lane_trust,
-                apply_private_session,
-                stamp_trust,
-            )
-
             resolved = stamp_trust(
                 self._config,
                 channel=msg.channel,
@@ -151,11 +162,9 @@ class ChannelAgent:
                 bus=getattr(self._agent, "_bus", None),
             )
             if resolved is not None:
-                tier, tier_taint = resolved
-                msg.trust = tier.value
-                apply_lane_trust(executor, tier, tier_taint)
-                apply_private_session(self._agent, tier)
+                msg.trust = resolved[0].value
 
+        taint = None
         if self._taint_tracking:
             # Whoever wrote this message is not the owner: stamp it at entry
             # and seed the agent's lane so its tools inherit the label.
@@ -167,11 +176,6 @@ class ChannelAgent:
                 bus=getattr(self._agent, "_bus", None),
                 source=f"channel:{msg.channel}",
             )
-            if executor is not None:
-                executor.taint_tracking = True
-                # Re-derived from ``msg.metadata``, which the trust stamp
-                # above already wrote EXTERNAL into for a stranger.
-                executor.reset_taint(taint)
 
         if self._policy_on:
             from openjarvis.security.approval_gate import store_for
@@ -182,7 +186,7 @@ class ChannelAgent:
                 channel=msg.channel,
                 sender=msg.sender,
                 text=msg.content,
-                trust=msg.trust,
+                trust=resolved[0].value if resolved is not None else "",
             )
             if answered is not None:
                 self._channel.send(
@@ -190,11 +194,36 @@ class ChannelAgent:
                 )
                 return
 
-        from openjarvis.security.approval_policy import channel_origin
+        if approval_only:
+            # Not authorized, or no matching request: ordinary chat, with
+            # the trust/taint already stamped once at entry.
+            self._pool.submit(self._run_message, msg, executor, resolved, taint)
+        else:
+            self._run_message(msg, executor, resolved, taint)
 
+    def _run_message(self, msg: ChannelMessage, executor, resolved, taint) -> None:
+        from openjarvis.security import model_egress
+        from openjarvis.security.approval_policy import channel_origin
+        from openjarvis.security.trust import apply_lane_trust, apply_private_session
+
+        query_type = classify_query(msg.content)
+        session_id = msg.session_id or uuid.uuid4().hex[:16]
         try:
-            with channel_origin(msg.channel, msg.sender, msg.conversation_id):
-                result = self._agent.run(msg.content)
+            # One invocation owns this shared executor's mutable taint/trust.
+            # Approval replies above must not wait for the in-flight agent.
+            with (
+                self._lane_lock if executor is not None else nullcontext(),
+                channel_origin(msg.channel, msg.sender, msg.conversation_id),
+            ):
+                if resolved is not None:
+                    tier, tier_taint = resolved
+                    apply_lane_trust(executor, tier, tier_taint)
+                    apply_private_session(self._agent, tier)
+                if taint is not None and executor is not None:
+                    executor.taint_tracking = True
+                    executor.reset_taint(taint)
+                with model_egress.turn(executor, fresh=True):
+                    result = self._agent.run(msg.content)
             response_text: str = getattr(result, "content", str(result))
         except Exception as exc:  # noqa: BLE001
             friendly = (
@@ -235,7 +264,9 @@ class ChannelAgent:
     # ------------------------------------------------------------------
 
     def shutdown(self) -> None:
-        """Shut down the background thread pool."""
+        """Drain approval routing before closing the ordinary chat pool."""
+        if self._reply_pool is not None:
+            self._reply_pool.shutdown(wait=True)
         self._pool.shutdown(wait=True)
 
 

@@ -13,7 +13,8 @@ from typing import Any, List
 import httpx
 import pytest
 
-from openjarvis.core.config import ApprovalPolicyConfig
+from openjarvis.agents._stubs import AgentResult, ToolUsingAgent
+from openjarvis.core.config import ApprovalPolicyConfig, SecurityConfig
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
 from openjarvis.engine._base import EngineConnectionError
 from openjarvis.engine.openai_compat_engines import VLLMEngine
@@ -26,6 +27,12 @@ ANSWER = {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}
 REFUSAL = {"error": {"message": "private", "type": "invalid_request_error",
                      "code": "private_context"}}
 MESSAGES = [Message(role=Role.USER, content="hi")]
+
+
+def _owner_security() -> SecurityConfig:
+    return SecurityConfig(
+        enforce_tool_confirmation=True, always_ask_approvers=["cockpit"],
+    )
 
 
 class _Context:
@@ -63,6 +70,212 @@ def _executor(answer: bool, labels=(TaintLabel.USER_PRIVATE,)):
     executor = ToolExecutor([], confirm_callback=confirm, taint_tracking=True)
     executor.add_taint(TaintSet.from_labels(*labels))
     return executor, asked
+
+
+class _TwoRounds(ToolUsingAgent):
+    agent_id = "consent_test"
+
+    def run(self, input, context=None, **kwargs):
+        self._executor.add_taint(TaintSet.from_labels(TaintLabel.USER_PRIVATE))
+        messages = [Message(Role.USER, input)]
+        self._generate(messages)
+        result = self._generate(messages)
+        return AgentResult(content=result["content"], turns=2)
+
+
+def test_nested_direct_system_ask_keeps_private_labels_without_parent_grant():
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.core.events import EventBus
+    from openjarvis.system import JarvisSystem
+
+    context = _Context()
+    engine = _engine(context)
+    system = JarvisSystem(JarvisConfig(), EventBus(), engine, "vllm", FRIEND)
+    outer, asked = _executor(True)
+    with model_egress.turn(outer, fresh=True):
+        assert engine.generate(MESSAGES, model=FRIEND)["content"] == "ok"
+        with pytest.raises(EngineConnectionError) as err:
+            system.ask("synthetic nested query", context=False)
+        assert err.value.code == "model_consent_unavailable"
+        assert engine.generate(MESSAGES, model=FRIEND)["content"] == "ok"
+    assert len(asked) == 1
+    assert [
+        (h.get(model_egress.TAINT_HEADER), h.get(model_egress.PRIVATE_OK_HEADER))
+        for h in context.seen
+    ] == [
+        ("user_private", None), ("user_private", "1"),
+        ("user_private", None), ("user_private", "1"),
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entrypoint", ["fresh", "executor_switch", "stream"])
+async def test_nested_scopes_union_labels_without_sharing_grants(entrypoint):
+    outer, _ = _executor(True)
+    inner, _ = _executor(True, (TaintLabel.PII,))
+    expected = {model_egress.TAINT_HEADER: "pii,user_private"}
+
+    async def frames():
+        assert model_egress.headers(FRIEND) == expected
+        yield "ok"
+
+    with model_egress.turn(outer, fresh=True):
+        assert model_egress.approve(FRIEND)
+        if entrypoint == "stream":
+            stream = model_egress.scoped_stream(inner, frames())
+            assert [f async for f in stream] == ["ok"]
+        else:
+            with model_egress.turn(inner, fresh=entrypoint == "fresh"):
+                assert model_egress.headers(FRIEND) == expected
+        assert model_egress.headers(FRIEND) == {
+            model_egress.TAINT_HEADER: "user_private",
+            model_egress.PRIVATE_OK_HEADER: "1",
+        }
+
+
+def test_tick_reuses_consent_across_model_calls_but_not_across_ticks(
+    tmp_path, monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from openjarvis.agents.executor import AgentExecutor
+    from openjarvis.agents.manager import AgentManager
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.core.events import EventBus
+    from openjarvis.core.registry import AgentRegistry
+
+    context = _Context()
+    system = SimpleNamespace(
+        engine=_engine(context), model=FRIEND, config=JarvisConfig(),
+    )
+    manager = AgentManager(db_path=str(tmp_path / "agents.db"))
+    AgentRegistry.register_value(_TwoRounds.agent_id, _TwoRounds)
+    agent = manager.create_agent(
+        name="test", agent_type=_TwoRounds.agent_id,
+        config={"model": FRIEND, "mcp_tools": False},
+    )
+    tick = AgentExecutor(manager=manager, event_bus=EventBus())
+    tick.set_system(system)
+    approvals = []
+
+    def confirm(prompt):
+        approvals.append(prompt)
+        return True
+
+    monkeypatch.setattr(tick, "_confirm_callback", confirm, raising=False)
+    try:
+        tick.execute_tick(agent["id"])
+        tick.execute_tick(agent["id"])
+        record = manager.get_agent(agent["id"])
+        assert record is not None and record["status"] == "idle"
+    finally:
+        manager.close()
+    assert len(approvals) == 2
+    assert [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen] == [
+        None, "1", "1", None, "1", "1",
+    ]
+
+
+def test_tick_does_not_retry_when_no_approver_is_configured(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from openjarvis.agents import executor as runner
+    from openjarvis.agents.manager import AgentManager
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.core.events import EventBus, EventType
+    from openjarvis.core.registry import AgentRegistry
+
+    config = JarvisConfig()
+    config.security.enforce_tool_confirmation = True
+    context = _Context()
+    system = SimpleNamespace(engine=_engine(context), model=FRIEND, config=config)
+    AgentRegistry.register_value(_TwoRounds.agent_id, _TwoRounds)
+    monkeypatch.setattr(runner, "retry_delay", lambda _: 0)
+    bus = EventBus()
+    errors = []
+    bus.subscribe(EventType.AGENT_TICK_ERROR, lambda e: errors.append(e.data))
+    manager = AgentManager(db_path=str(tmp_path / "agents.db"))
+    try:
+        agent = manager.create_agent(
+            name="test", agent_type=_TwoRounds.agent_id,
+            config={"model": FRIEND, "mcp_tools": False},
+        )
+        tick = runner.AgentExecutor(manager=manager, event_bus=bus)
+        tick.set_system(system)
+        tick.execute_tick(agent["id"])
+    finally:
+        manager.close()
+    assert len(context.seen) == 1
+    error, = errors
+    assert error["code"] == "model_consent_no_approver"
+
+
+def test_channel_message_is_fresh_even_when_called_inside_an_approved_run():
+    from unittest.mock import Mock
+
+    from openjarvis.agents.channel_agent import ChannelAgent
+    from openjarvis.channels._stubs import ChannelMessage
+
+    context = _Context()
+    executor, asked = _executor(True)
+    agent = _TwoRounds(_engine(context), FRIEND)
+    agent._executor = executor
+    channel = Mock()
+    bridge = ChannelAgent(channel, agent)
+    msg = ChannelMessage(channel="test", sender="synthetic", content="hello")
+    try:
+        with model_egress.turn(executor):
+            agent.run("outer")
+            bridge._process_message(msg)
+            agent.run("outer again")
+    finally:
+        bridge.shutdown()
+    assert len(asked) == 2
+    assert [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen] == [
+        None, "1", "1", None, "1", "1", "1", "1",
+    ]
+    assert channel.send.call_args.args[1] == "ok"
+
+
+def test_concurrent_channel_message_cannot_reset_another_runs_taint():
+    import threading
+    from unittest.mock import Mock
+
+    from openjarvis.agents.channel_agent import ChannelAgent
+    from openjarvis.channels._stubs import ChannelMessage
+
+    context = _Context()
+    executor, asked = _executor(True)
+    private_entered, other_entered, release = (threading.Event() for _ in range(3))
+
+    class Agent(_TwoRounds):
+        def run(self, input, context=None, **kwargs):
+            if "@" in input:
+                private_entered.set()
+                assert release.wait(2)
+                result = self._generate([Message(Role.USER, input)])
+                return AgentResult(content=result["content"])
+            other_entered.set()
+            return AgentResult(content="ok")
+
+    agent = Agent(_engine(context), FRIEND)
+    agent._executor = executor
+    channel = Mock()
+    bridge = ChannelAgent(channel, agent, taint_tracking=True)
+    callback = channel.on_message.call_args.args[0]
+    try:
+        callback(ChannelMessage(
+            channel="test", sender="private", content="one@example.invalid",
+        ))
+        assert private_entered.wait(1)
+        callback(ChannelMessage(channel="test", sender="other", content="hello"))
+        other_entered.wait(0.1)
+    finally:
+        release.set()
+        bridge.shutdown()
+    assert other_entered.is_set()
+    assert len(asked) == 1
+    assert [h.get(model_egress.TAINT_HEADER) for h in context.seen] == ["pii", "pii"]
 
 
 @pytest.mark.asyncio
@@ -184,6 +397,46 @@ def test_review_names_diagnostics_via_their_call_ids_without_leaking_details() -
     assert {"setup_log", "system_status"}.isdisjoint(taint.PRIVATE_OUTPUT_TOOLS)
 
 
+@pytest.mark.parametrize("malformed", [
+    {}, {"arguments": None}, {"arguments": {"synthetic": "not shown"}}, None,
+])
+def test_pending_review_keeps_call_count_when_arguments_are_malformed(
+    monkeypatch, malformed,
+):
+    from openjarvis.engine import _openai_compat as compat
+
+    executor, asked = _executor(False)
+    messages = [Message(Role.ASSISTANT, None, tool_calls=[
+        ToolCall("synthetic-id", "setup_log", "unused"),
+        ToolCall("another-id", "setup_log", "synthetic@example.invalid"),
+    ])]
+    serialize = compat.messages_to_dicts
+
+    def wire(msgs):
+        data = serialize(msgs)
+        call = data[0]["tool_calls"][0]
+        if malformed is None:
+            call["function"] = None
+        else:
+            del call["function"]["arguments"]
+            call["function"].update(malformed)
+        return data
+
+    monkeypatch.setattr(compat, "messages_to_dicts", wire)
+    context = _Context()
+    with model_egress.turn(executor), pytest.raises(EngineConnectionError) as err:
+        _engine(context).generate(messages, model=FRIEND)
+    assert err.value.code == "model_consent_denied"
+    assert len(context.seen) == 1
+    prompt, = asked
+    assert "synthetic" not in prompt
+    args = json.loads(prompt.split(" with args ")[1].split("? [taint:")[0])
+    assert args["review"]["messages"] == [{
+        "position": 1, "role": "assistant", "calls": 2,
+        "chars": len("synthetic@example.invalid"), "matches": {"email": 1},
+    }]
+
+
 @pytest.mark.parametrize("model", [
     "model?key=hidden", "sk-" + "X" * 32, "shared/../path", "hf_" + "X" * 32,
     "shared/github_pat_" + "X" * 24, "owner/model:token:hidden",
@@ -230,7 +483,11 @@ def test_destination_redaction_is_independent_of_turn_detector(monkeypatch, mode
     "private-workstation.local", "shared/private-workstation.local/model-a",
     "unrecognized/model-a", "shared/demo-host/private-host.local",
     "shared/demo-host/AKIA" + "0" * 16,
+    "shared/akia" + "0" * 16 + "/model-a",
     "shared/demo-host/xoxb-" + "0" * 16,
+    "shared/demo-host/any:latest", "shared/demo-host/any-shared:latest",
+    f"{FRIEND}:private-host.local", f"{FRIEND}:latest:extra", f"{FRIEND}:../latest",
+    f"{FRIEND}:sk-" + "X" * 24, f"{FRIEND}:" + "x" * 57,
 ])
 def test_unknown_or_sensitive_model_id_is_hidden_and_has_no_reusable_grant(model):
     context = _Context()
@@ -243,6 +500,36 @@ def test_unknown_or_sensitive_model_id_is_hidden_and_has_no_reusable_grant(model
     assert all(model not in card and '"scope": "request"' in card for card in asked)
     sent = [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen]
     assert sent == [None, "1"] * 2
+
+
+def test_tagged_ollama_destinations_reuse_only_the_exact_tag() -> None:
+    context = _Context()
+    executor, asked = _executor(True)
+    engine = _engine(context)
+    latest = f"{FRIEND}:latest"
+    quant = f"{FRIEND}:7b-instruct-q4_K_M.1"
+    with model_egress.turn(executor):
+        for model in (latest, latest, quant, quant, FRIEND):
+            assert engine.generate(MESSAGES, model=model)["content"] == "ok"
+    cards = [json.loads(p.split(" with args ")[1].split("? [taint:")[0]) for p in asked]
+    assert [(c["model"], c["scope"]) for c in cards] == [
+        (latest, "turn"), (quant, "turn"), (FRIEND, "turn"),
+    ]
+    assert [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen] == [
+        None, "1", "1", None, "1", "1", None, "1",
+    ]
+
+
+@pytest.mark.parametrize("prefix", ["AKIA", "ASIA"])
+@pytest.mark.parametrize("suffix", ["", "_synthetic"])
+def test_aws_style_marker_after_a_tag_colon_is_redacted(prefix, suffix):
+    executor, asked = _executor(True)
+    model = f"{FRIEND}:{prefix}" + "0" * 16 + suffix
+    with model_egress.turn(executor):
+        assert model_egress.approve(model)
+        assert model_egress.PRIVATE_OK_HEADER not in model_egress.headers(model)
+    prompt, = asked
+    assert model not in prompt and '"scope": "request"' in prompt
 
 
 def test_a_private_turn_is_sent_only_after_the_owners_yes() -> None:
@@ -609,7 +896,7 @@ async def test_real_gate_releases_wait_and_expires_card_on_cancel(tmp_path, lane
     context = _Context()
     engine = _engine(context)
     store = Store(str(tmp_path / "approvals.db"))
-    gate = Gate(store=store, timeout=0.8, poll_interval=0.8)
+    gate = Gate(store=store, timeout=0.8, poll_interval=0.8, security=_owner_security())
     agent = OrchestratorAgent(engine, FRIEND, tools=[_Vault()], bus=bus)
     agent._executor = ToolExecutor(
         [_Vault()], confirm_callback=gate.confirm, taint_tracking=True,
@@ -730,6 +1017,270 @@ class _DecisionStore:
         self.status = status
 
 
+def test_cli_ask_reuses_consent_only_within_one_agent_run(monkeypatch):
+    from openjarvis.cli.ask import _run_agent
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.core.events import EventBus
+    from openjarvis.core.registry import AgentRegistry
+
+    config = JarvisConfig(security=_owner_security())
+    config.skills.enabled = config.traces.enabled = False
+    AgentRegistry.register_value(_TwoRounds.agent_id, _TwoRounds)
+    store = _DecisionStore("approved")
+    monkeypatch.setattr(approval_gate, "_default_store", lambda: store)
+    context = _Context()
+    engine, bus = _engine(context), EventBus()
+    for query in ("first synthetic run", "second synthetic run"):
+        result = _run_agent(
+            _TwoRounds.agent_id, query, engine, FRIEND, [], config, bus, 0, 100,
+            no_context=True,
+        )
+        assert result.content == "ok"
+    assert len(store.asked) == 2
+    assert [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen] == [
+        None, "1", "1", None, "1", "1",
+    ]
+
+
+@pytest.mark.parametrize("entrypoint", ["wired", "bridge"])
+def test_serve_channel_requests_consent_for_each_inbound_run(
+    tmp_path, monkeypatch, entrypoint,
+):
+    from unittest.mock import Mock
+
+    from openjarvis.channels._stubs import ChannelMessage
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.core.events import EventBus
+    from openjarvis.core.registry import AgentRegistry
+    from openjarvis.system import JarvisSystem
+
+    config = JarvisConfig(security=_owner_security())
+    config.security.taint_tracking = True
+    config.sessions.db_path = str(tmp_path / "sessions.db")
+    AgentRegistry.register_value(_TwoRounds.agent_id, _TwoRounds)
+    store = _DecisionStore("approved")
+    monkeypatch.setattr(approval_gate, "_default_store", lambda: store)
+    context = _Context()
+    system = JarvisSystem(
+        config, EventBus(), _engine(context), "vllm", FRIEND,
+        agent_name=_TwoRounds.agent_id,
+    )
+    if entrypoint == "bridge":
+        from openjarvis.server.channel_bridge import ChannelBridge
+        from openjarvis.server.session_store import SessionStore
+
+        sessions = SessionStore(db_path=str(tmp_path / "channel.db"))
+        bridge = ChannelBridge(
+            {}, sessions, system.bus, system=system, taint_tracking=True,
+        )
+        for i in range(2):
+            reply = bridge.handle_incoming(str(i), "synthetic@example.invalid", "test")
+            assert reply == "ok"
+    else:
+        channel = Mock()
+        system.wire_channel(channel)
+        handler = channel.on_message.call_args.args[0]
+        for i in range(2):
+            handler(ChannelMessage(
+                channel="test", sender="synthetic", content="synthetic@example.invalid",
+                conversation_id=str(i),
+            ))
+            assert channel.send.call_args.args[1] == "ok"
+    assert len(store.asked) == 2
+    assert [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen] == [
+        None, "1", "1", None, "1", "1",
+    ]
+
+
+def test_cli_chat_opens_one_consent_scope_per_prompt(monkeypatch):
+    from click.testing import CliRunner
+
+    import openjarvis.engine
+    from openjarvis.cli import chat_cmd
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.core.registry import AgentRegistry
+
+    config = JarvisConfig(security=_owner_security())
+    config.agent.context_from_memory = False
+    config.intelligence.default_model = FRIEND
+    AgentRegistry.register_value(_TwoRounds.agent_id, _TwoRounds)
+    store = _DecisionStore("approved")
+    monkeypatch.setattr(approval_gate, "_default_store", lambda: store)
+    context = _Context()
+    engine = _engine(context)
+    monkeypatch.setattr(chat_cmd, "load_config", lambda **kw: config)
+    monkeypatch.setattr(
+        openjarvis.engine, "get_engine", lambda *a, **kw: ("vllm", engine),
+    )
+    result = CliRunner().invoke(
+        chat_cmd.chat, ["--agent", _TwoRounds.agent_id], input="first\nsecond\n/quit\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert len(store.asked) == 2, result.output
+    assert [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen] == [
+        None, "1", "1", None, "1", "1",
+    ]
+
+
+@pytest.mark.parametrize("change,code", [
+    ("disabled", "model_consent_unavailable"), ("removed", "model_consent_no_approver"),
+])
+def test_model_grant_does_not_survive_policy_changes(change, code):
+    security = _owner_security()
+    store = _DecisionStore("approved")
+    gate = approval_gate.ApprovalGate(store=store, security=security)
+    executor, _ = _executor(False)
+    executor._confirm_callback = gate.confirm
+    context = _Context()
+    engine = _engine(context)
+    with model_egress.turn(executor):
+        assert engine.generate(MESSAGES, model=FRIEND)["content"] == "ok"
+        if change == "disabled":
+            security.enforce_tool_confirmation = False
+        else:
+            security.always_ask_approvers.clear()
+        with pytest.raises(EngineConnectionError) as err:
+            engine.generate(MESSAGES, model=FRIEND)
+        assert err.value.code == code
+    assert len(store.asked) == 1
+    assert [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen] == [
+        None, "1", None,
+    ]
+
+
+def test_model_send_refuses_a_yes_after_the_confirmation_callback_is_replaced():
+    executor, _ = _executor(False)
+    context = _Context()
+
+    def stale_yes(prompt):
+        executor._confirm_callback = lambda _: False
+        return True
+
+    executor._confirm_callback = stale_yes
+    with model_egress.turn(executor), pytest.raises(EngineConnectionError) as err:
+        _engine(context).generate(MESSAGES, model=FRIEND)
+    assert err.value.code == "model_consent_unavailable"
+    assert len(context.seen) == 1
+
+
+def test_removing_the_approver_while_waiting_retires_the_pending_card(
+    monkeypatch, tmp_path,
+):
+    from openjarvis.tools.approval_store import ApprovalStore
+
+    security = _owner_security()
+    store = ApprovalStore(str(tmp_path / "approvals.db"))
+    queue = store.queue_action
+    queued_ids = []
+
+    def remove_approver_after_queue(*args, **kwargs):
+        action = queue(*args, **kwargs)
+        queued_ids.append(action.id)
+        security.always_ask_approvers.clear()
+        return action
+
+    monkeypatch.setattr(store, "queue_action", remove_approver_after_queue)
+    executor, _ = _executor(False)
+    gate = approval_gate.ApprovalGate(store=store, security=security, timeout=0.01)
+    executor._confirm_callback = gate.confirm
+    context = _Context()
+    try:
+        with model_egress.turn(executor), pytest.raises(EngineConnectionError) as err:
+            _engine(context).generate(MESSAGES, model=FRIEND)
+        assert err.value.code == "model_consent_unavailable"
+        queued_id, = queued_ids
+        row = store.get_action(queued_id)
+        assert row is not None and row.status == "expired"
+    finally:
+        store.close()
+    assert len(context.seen) == 1
+
+
+def test_nested_fresh_turn_cannot_retry_after_outer_talk_cancellation():
+    import threading
+
+    cancelled = threading.Event()
+    executor, _ = _executor(False)
+    context = _Context()
+
+    def late_yes(prompt):
+        cancelled.set()
+        return True
+
+    executor._confirm_callback = late_yes
+    with model_egress.turn(executor, fresh=True, cancelled=cancelled):
+        with (
+            model_egress.turn(executor, fresh=True),
+            pytest.raises(EngineConnectionError),
+        ):
+            _engine(context).generate(MESSAGES, model=FRIEND)
+    assert len(context.seen) == 1
+
+
+def test_disabled_model_confirmation_does_not_use_cli_tool_fallback():
+    security = _owner_security()
+    security.enforce_tool_confirmation = False
+    executor, asked = _executor(True)
+    executor._confirm_callback = approval_gate.make_confirm_callback(
+        security, when_off=executor._confirm_callback,
+    )
+    context = _Context()
+    with model_egress.turn(executor), pytest.raises(EngineConnectionError):
+        _engine(context).generate(MESSAGES, model=FRIEND)
+    assert not asked and len(context.seen) == 1
+
+
+@pytest.mark.parametrize("approvers", [None, [], [None, "", "  "], "cockpit"])
+def test_missing_usable_model_approver_fails_without_opening_the_store(
+    monkeypatch, approvers,
+):
+    from types import SimpleNamespace
+
+    security = SimpleNamespace(
+        enforce_tool_confirmation=True, approval_timeout_seconds=0.001,
+    )
+    if approvers is not None:
+        security.always_ask_approvers = approvers
+    def open_store():
+        pytest.fail("a request without an approver must not even open the store")
+
+    monkeypatch.setattr(approval_gate, "_default_store", open_store)
+    executor, _ = _executor(False)
+    executor._confirm_callback = approval_gate.make_confirm_callback(security)
+    context = _Context()
+    with model_egress.turn(executor), pytest.raises(EngineConnectionError) as err:
+        _engine(context).generate(MESSAGES, model=FRIEND)
+    assert err.value.code == "model_consent_no_approver"
+    assert "security.always_ask_approvers" in str(err.value)
+    assert len(context.seen) == 1
+
+
+def test_consent_gate_logs_a_traceback_without_raw_exception_or_cause(
+    caplog, monkeypatch,
+):
+    private = "synthetic private detail"
+
+    def open_store():
+        try:
+            raise ValueError(f"cause: {private}")
+        except ValueError as exc:
+            raise RuntimeError(f"exception: {private}") from exc
+
+    monkeypatch.setattr(approval_gate, "_default_store", open_store)
+    executor, _ = _executor(False)
+    executor._confirm_callback = approval_gate.make_confirm_callback(_owner_security())
+    context = _Context()
+    with model_egress.turn(executor), pytest.raises(EngineConnectionError) as err:
+        _engine(context).generate(MESSAGES, model=FRIEND)
+    assert err.value.code == "model_consent_unavailable"
+    assert private not in str(err.value) and private not in caplog.text
+    record, = [r for r in caplog.records if r.name == approval_gate.__name__]
+    assert record.exc_info is not None and record.exc_info[2] is not None
+    assert record.exc_info[1].__cause__ is None
+    assert record.exc_info[1].__context__ is None
+    assert "in open_store" in caplog.text and len(context.seen) == 1
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("lane", ["generate", "stream_full", "stream"])
 @pytest.mark.parametrize(
@@ -737,7 +1288,9 @@ class _DecisionStore:
 )
 async def test_consent_failure_has_an_explicit_engine_code(lane, status, suffix):
     store = _DecisionStore(status)
-    gate = approval_gate.ApprovalGate(store=store, timeout=0)
+    gate = approval_gate.ApprovalGate(
+        store=store, timeout=0, security=_owner_security(),
+    )
     executor, _ = _executor(False)
     executor._confirm_callback = gate.confirm
     context = _Context()
@@ -755,7 +1308,8 @@ async def test_consent_failure_has_an_explicit_engine_code(lane, status, suffix)
 
 @pytest.mark.parametrize("events", [None, False, True])
 @pytest.mark.parametrize(
-    "status,suffix", [("denied", "denied"), ("pending", "expired")],
+    "status,suffix",
+    [("denied", "denied"), ("pending", "expired"), (None, "no_approver")],
 )
 def test_chat_returns_a_safe_consent_error(events, status, suffix) -> None:
     from fastapi.testclient import TestClient
@@ -785,7 +1339,10 @@ def test_chat_returns_a_safe_consent_error(events, status, suffix) -> None:
     engine = _engine(context)
     agent = OrchestratorAgent(engine, FRIEND, tools=[_Vault()], bus=bus)
     store = _DecisionStore(status)
-    gate = approval_gate.ApprovalGate(store=store, timeout=0)
+    security = _owner_security()
+    if status is None:
+        security.always_ask_approvers.clear()
+    gate = approval_gate.ApprovalGate(store=store, timeout=0, security=security)
     agent._executor = ToolExecutor(
         [_Vault()], confirm_callback=gate.confirm, taint_tracking=True,
     )
@@ -803,12 +1360,12 @@ def test_chat_returns_a_safe_consent_error(events, status, suffix) -> None:
         error, = [json.loads(line[6:])["error"] for line in response.text.splitlines()
                   if line.startswith('data: {"error":')]
     assert error["code"] == f"model_consent_{suffix}"
-    assert suffix in error["message"].lower()
+    assert suffix.replace("_", " ") in error["message"].lower()
     assert "blocked this send" in error["message"].lower()
     assert "stayed on your devices" not in error["message"].lower()
     assert "HTTP 403" not in response.text
     assert "never-echo-upstream" not in response.text
-    assert len(context.seen) == 1 and len(store.asked) == 1
+    assert len(context.seen) == 1 and len(store.asked) == (0 if status is None else 1)
 
 
 @pytest.mark.asyncio
@@ -849,7 +1406,9 @@ async def test_managed_stream_keeps_its_scope_inside_the_stream(tmp_path) -> Non
 
 def test_permission_memory_cannot_answer_a_model_consent_card() -> None:
     store = _DecisionStore("denied", remembered=True)
-    gate = approval_gate.ApprovalGate(store=store, timeout=0)
+    gate = approval_gate.ApprovalGate(
+        store=store, timeout=0, security=_owner_security(),
+    )
     executor, _ = _executor(False)
     executor._confirm_callback = gate.confirm
     context = _Context()
@@ -882,6 +1441,7 @@ def test_the_card_reaches_the_owner_through_the_chat_gate() -> None:
     gate = approval_gate.ApprovalGate(
         store=Store(), timeout=0.0, context="interactive", only=frozenset(),
         taint_asks=True, policy=ApprovalPolicyConfig(enabled=True, interactive="write"),
+        security=_owner_security(),
     )
     executor = ToolExecutor([], confirm_callback=gate.confirm, taint_tracking=True)
     executor.add_taint(TaintSet.from_labels(TaintLabel.USER_PRIVATE))

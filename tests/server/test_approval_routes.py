@@ -7,6 +7,7 @@ import pytest
 from openjarvis.tools.approval_store import (
     STATUS_APPROVED,
     STATUS_DENIED,
+    STATUS_EXPIRED,
     STATUS_PENDING,
     TIER_HIGH,
     TIER_LOW,
@@ -441,6 +442,7 @@ def test_an_always_ask_call_needs_a_named_approver(
     ("surface", ["cockpit"], 403),
     ("gateway", ["cockpit"], 403),
     ("cockpit", [], 403),
+    ("surface", "cockpit,surface", 403),  # malformed scalar is not an allowlist
     (None, ["cockpit"], 403),
 ])
 def test_model_consent_needs_a_named_approver(
@@ -479,6 +481,7 @@ def test_model_card_uses_gate_deadline_not_poll_time(
 ):
     from datetime import datetime, timedelta, timezone
 
+    from openjarvis.core.config import SecurityConfig
     from openjarvis.security.approval_gate import ApprovalGate
     from openjarvis.tools import approval_store as ledger
 
@@ -509,12 +512,154 @@ def test_model_card_uses_gate_deadline_not_poll_time(
 
     monkeypatch.setattr(approval_store, "queue_action", queue_and_answer)
     prompt = "Allow execution of tool 'send_to_model' with args {}? [taint: secret]"
-    gate = ApprovalGate(store=approval_store, timeout=2)
+    gate = ApprovalGate(
+        store=approval_store, timeout=2,
+        security=SecurityConfig(
+            enforce_tool_confirmation=True, always_ask_approvers=["cockpit"],
+        ),
+    )
     result = gate.confirm_result(prompt)
     assert observed["status"] == (200 if before_deadline else 409)
     expires_at = datetime.fromisoformat(observed["expires_at"])
     assert expires_at == started + timedelta(seconds=2)
     assert result == observed["row"] == ("approved" if before_deadline else "expired")
+
+
+@pytest.mark.parametrize("status", [STATUS_PENDING, STATUS_APPROVED])
+def test_duplicate_approval_id_preserves_existing_action(
+    approval_store, monkeypatch, status,
+):
+    import sqlite3
+    from types import SimpleNamespace
+
+    from openjarvis.tools import approval_store as ledger
+
+    original_id = _tool_call(approval_store, "send_to_model")
+    if status == STATUS_APPROVED:
+        assert approval_store.resolve_pending(original_id, STATUS_APPROVED)
+    original = approval_store.get_action(original_id)
+    assert original is not None and original.status == status
+    monkeypatch.setattr(ledger.uuid, "uuid4", lambda: SimpleNamespace(hex=original_id))
+
+    with pytest.raises(sqlite3.IntegrityError):
+        _tool_call(approval_store, "shell_exec")
+    assert approval_store.get_action(original_id) == original
+
+
+def test_interrupt_during_approval_id_collision_does_not_retire_original(
+    approval_store, monkeypatch,
+):
+    from types import SimpleNamespace
+
+    from openjarvis.core.config import SecurityConfig
+    from openjarvis.security.approval_gate import ApprovalGate
+    from openjarvis.tools import approval_store as ledger
+
+    original_id = _tool_call(approval_store, "send_to_model")
+    original = approval_store.get_action(original_id)
+    assert original is not None and original.status == STATUS_PENDING
+    monkeypatch.setattr(ledger.uuid, "uuid4", lambda: SimpleNamespace(hex=original_id))
+    connection = approval_store._conn
+
+    class InterruptingConnection:
+        def __getattr__(self, name):
+            return getattr(connection, name)
+
+        def __enter__(self):
+            return connection.__enter__()
+
+        def __exit__(self, *exc):
+            return connection.__exit__(*exc)
+
+        def execute(self, sql, params=()):
+            if "INTO pending_actions" in sql:
+                try:
+                    connection.execute(sql, params)
+                finally:
+                    raise KeyboardInterrupt
+            return connection.execute(sql, params)
+
+    monkeypatch.setattr(approval_store, "_conn", InterruptingConnection())
+    gate = ApprovalGate(
+        store=approval_store, security=SecurityConfig(
+            enforce_tool_confirmation=True, always_ask_approvers=["cockpit"],
+        ),
+    )
+    prompt = "Allow execution of tool 'send_to_model' with args {}? [taint: secret]"
+    with pytest.raises(KeyboardInterrupt):
+        gate.confirm(prompt)
+    assert approval_store.get_action(original_id) == original
+
+
+@pytest.mark.parametrize("interrupt_at", ["publish", "lock_exit", "wait"])
+def test_interrupt_expires_pending_model_card_and_rejects_late_reply(
+    approval_store, monkeypatch, interrupt_at,
+):
+    from openjarvis.core.config import SecurityConfig
+    from openjarvis.core.events import EventBus, EventType
+    from openjarvis.security import approval_gate
+
+    unrelated = _tool_call(approval_store, "shell_exec")
+    ids = []
+
+    def interrupt():
+        action, = [a for a in approval_store.list_pending() if a.model_consent]
+        ids.append(action.id)
+        raise KeyboardInterrupt
+
+    if interrupt_at == "publish":
+        def publish(event_type, _):
+            if event_type == EventType.APPROVAL_REQUESTED:
+                interrupt()
+
+        monkeypatch.setattr(approval_store, "_publish", publish)
+    elif interrupt_at == "lock_exit":
+        lock = approval_store._lock
+        bus = EventBus()
+        published = False
+
+        def arm_on_published_request(_event):
+            nonlocal published
+            published = True
+
+        class InterruptOnLockExit:
+            def __enter__(self):
+                return lock.__enter__()
+
+            def __exit__(self, *exc):
+                nonlocal published
+                lock.__exit__(*exc)
+                if published and exc[0] is None:
+                    published = False
+                    assert not approval_store._conn.in_transaction
+                    interrupt()
+
+        bus.subscribe(EventType.APPROVAL_REQUESTED, arm_on_published_request)
+        monkeypatch.setattr(approval_store, "bus", bus)
+        monkeypatch.setattr(approval_store, "_lock", InterruptOnLockExit())
+    else:
+        # Replace this module's clock only, not time.sleep in other threads.
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(approval_gate, "time", SimpleNamespace(
+            monotonic=approval_gate.time.monotonic, sleep=lambda _: interrupt(),
+        ))
+    gate = approval_gate.ApprovalGate(
+        store=approval_store, timeout=600,
+        security=SecurityConfig(
+            enforce_tool_confirmation=True, always_ask_approvers=["cockpit"],
+        ),
+    )
+    prompt = "Allow execution of tool 'send_to_model' with args {}? [taint: secret]"
+    with pytest.raises(KeyboardInterrupt):
+        gate.confirm(prompt)
+    action_id, = ids
+    assert [a.id for a in approval_store.list_pending()] == [unrelated]
+    expired = approval_store.get_action(action_id)
+    assert expired is not None and expired.status == STATUS_EXPIRED
+    client = _as_principal("cockpit", ["cockpit"])
+    assert client.post(f"/v1/approvals/{action_id}/approve").status_code == 409
+    assert approval_store.get_action(action_id) == expired
 
 
 def test_generic_approval_writer_cannot_answer_a_model_consent_card(approval_store):

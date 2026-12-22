@@ -36,7 +36,9 @@ from openjarvis.tools.approval_store import (
     STATUS_DENIED,
     STATUS_EXPIRED,
     TIER_HIGH,
+    ApprovalReceipt,
     ApprovalStore,
+    PendingAction,
 )
 
 logger = logging.getLogger(__name__)
@@ -72,6 +74,20 @@ def _auto_approve(prompt: str) -> bool:
     return not (match and (match.group(1) in ALWAYS_ASK or match.group(1) == CARD_TOOL))
 
 
+def _is_model_consent_prompt(prompt: str) -> bool:
+    return prompt.startswith(f"Allow execution of tool '{CARD_TOOL}' ")
+
+
+class _ConfirmationOff:
+    """Keep the caller's ordinary tool prompts, never allow a model send."""
+
+    def __init__(self, tool_callback: Callable[[str], bool]) -> None:
+        self._tool_callback = tool_callback
+
+    def __call__(self, prompt: str) -> bool:
+        return not _is_model_consent_prompt(prompt) and self._tool_callback(prompt)
+
+
 def _default_store() -> ApprovalStore:
     from openjarvis.tools import proactive_tools
 
@@ -81,6 +97,16 @@ def _default_store() -> ApprovalStore:
 def is_enforced(security: Any) -> bool:
     """True only for a real ``enforce_tool_confirmation = True`` (never a mock)."""
     return getattr(security, "enforce_tool_confirmation", False) is True
+
+
+def model_consent_approvers(security: Any) -> frozenset[str]:
+    """The configured principal names that can answer a model consent card."""
+    configured = getattr(security, "always_ask_approvers", None)
+    if not isinstance(configured, list):
+        return frozenset()
+    return frozenset(
+        name for name in configured if isinstance(name, str) and name.strip()
+    )
 
 
 class ApprovalGate:
@@ -97,6 +123,7 @@ class ApprovalGate:
         context: str = AUTONOMOUS,
         only: Optional[frozenset[str]] = None,
         taint_asks: bool = False,
+        security: Any = None,
     ) -> None:
         self._store = store
         self._bus = bus
@@ -105,6 +132,7 @@ class ApprovalGate:
         # ``security.approval_policy`` when on: classes, per-context bar,
         # channel origin and the outcome row. None keeps patch #2's gate.
         self._policy = policy
+        self._security = security
         self._context = context
         # Tools this gate may ask about; any other is refused as if there were
         # no callback (the plain chat route asks for ALWAYS_ASK tools only).
@@ -131,18 +159,29 @@ class ApprovalGate:
     def confirm(self, prompt: str) -> bool:
         return self.confirm_result(prompt) == STATUS_APPROVED
 
+    def model_consent_policy(self) -> tuple[bool, frozenset[str]]:
+        return is_enforced(self._security), model_consent_approvers(self._security)
+
     def confirm_result(
         self, prompt: str, *, cancelled: Callable[[], bool] | None = None,
     ) -> str:
         """Return the decision for this invocation, not the last one on the gate."""
         try:
             return self._confirm(prompt, cancelled=cancelled)
-        except Exception:
-            if prompt.startswith(f"Allow execution of tool '{CARD_TOOL}' "):
-                logger.warning("Model consent gate unavailable")
-            else:
+        except Exception as exc:
+            if not _is_model_consent_prompt(prompt):
                 logger.exception("Approval gate failed; denying tool call")
-            return "unavailable"
+                return "unavailable"
+            failed_at = exc.__traceback__
+        # Keep the failing locations, not the exception's text, notes or chain.
+        # Raise outside the handler so logging receives only the safe exception.
+        safe = RuntimeError("Private failure details redacted")
+        try:
+            raise safe.with_traceback(failed_at) from None
+        except RuntimeError as redacted:
+            redacted.__context__ = None  # the caller may itself be handling an error
+            logger.warning("Model consent gate unavailable", exc_info=True)
+        return "unavailable"
 
     def _confirm(
         self, prompt: str, *, cancelled: Callable[[], bool] | None = None,
@@ -151,6 +190,12 @@ class ApprovalGate:
         match = taint_match or _PROMPT_RE.match(prompt)
         tool = match.group(1) if match else "unknown"
         model_consent = tool == CARD_TOOL
+        if model_consent:
+            enabled, approvers = self.model_consent_policy()
+            if not approvers:
+                return "no_approver"
+            if not enabled:
+                return "unavailable"
         # An uncovered tool is a taint ask only when the gate was built to take
         # them and the prompt names a tool; an unparsed prompt stays refused.
         uncovered_taint_ask = not self.covers(tool) and self.taint_asks and match
@@ -226,15 +271,45 @@ class ApprovalGate:
 
         if cancelled is not None and cancelled():
             return "unavailable"
-        action = store.queue_action(
-            action_type=ACTION_TYPE,
-            description=prompt,
-            payload=payload,
-            permission_key=permission_key,
-            tier=TIER_HIGH,
-            ttl_hours=max(1, math.ceil(self._timeout / 3600)),
-            **({"ttl_seconds": self._timeout} if model_consent else {}),
-        )
+        receipt = ApprovalReceipt() if isinstance(store, ApprovalStore) else None
+        queue_options: dict[str, Any] = {}
+        if receipt is not None:
+            queue_options["receipt"] = receipt
+        if model_consent:
+            queue_options["ttl_seconds"] = self._timeout
+        try:
+            action = store.queue_action(
+                action_type=ACTION_TYPE,
+                description=prompt,
+                payload=payload,
+                permission_key=permission_key,
+                tier=TIER_HIGH,
+                ttl_hours=max(1, math.ceil(self._timeout / 3600)),
+                **queue_options,
+            )
+            decision = self._await_pending(
+                store, action, tool, model_consent, cancelled,
+            )
+        except KeyboardInterrupt:
+            if receipt is not None and receipt.action_id is not None:
+                try:
+                    store.resolve_pending(receipt.action_id, STATUS_EXPIRED)
+                except Exception:
+                    # Preserve the interrupt, never log exception details here.
+                    logger.warning("Could not retire interrupted approval request")
+            raise
+
+        if decision == STATUS_APPROVED:
+            if grantable:
+                talk_scope.grant(talk, tool)
+            if cls is not None and not model_consent:
+                self._local.action_id = action.id
+        return decision
+
+    def _await_pending(
+        self, store: ApprovalStore, action: PendingAction, tool: str,
+        model_consent: bool, cancelled: Callable[[], bool] | None,
+    ) -> str:
         wait = self._timeout
         if model_consent and isinstance(store, ApprovalStore):
             wall_remaining = (
@@ -253,13 +328,7 @@ class ApprovalGate:
             if current is None:
                 return "unavailable"
             status = current.status
-            if status == STATUS_APPROVED:
-                if grantable:
-                    talk_scope.grant(talk, tool)
-                if cls is not None and not model_consent:
-                    self._local.action_id = action.id
-                return STATUS_APPROVED
-            if status in (STATUS_DENIED, STATUS_EXPIRED):
+            if status in (STATUS_APPROVED, STATUS_DENIED, STATUS_EXPIRED):
                 return status
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -314,7 +383,10 @@ def make_confirm_callback(
     headless); it only matters under ``security.approval_policy``.
     """
     if not is_enforced(security):
-        return when_off
+        return (
+            _ConfirmationOff(when_off)
+            if when_off is not None and when_off is not _auto_approve else when_off
+        )
     timeout = getattr(security, "approval_timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
     return ApprovalGate(
         store=store,
@@ -324,6 +396,7 @@ def make_confirm_callback(
         context=context,
         only=only,
         taint_asks=taint_asks,
+        security=security,
     ).confirm
 
 
