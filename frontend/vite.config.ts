@@ -1,5 +1,5 @@
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -14,6 +14,19 @@ const apiTarget = process.env.OPENJARVIS_VITE_PROXY_TARGET
   || process.env.VITE_API_URL
   || 'http://localhost:8000';
 
+// The website build names the engine commit it came from (VITE_BUILD_COMMIT, set by the build script); build.json
+// carries it as a file so a verifier can fetch it before rebuilding that commit (scripts/verify-website.sh).
+const buildCommitFile = (): Plugin => ({
+  name: 'build-commit-file',
+  generateBundle() {
+    const commit = process.env.VITE_BUILD_COMMIT;
+    if (!commit) return;
+    const dirty = commit.endsWith('-dirty');
+    const engine_commit = dirty ? commit.slice(0, -'-dirty'.length) : commit;
+    this.emitFile({ type: 'asset', fileName: 'build.json', source: `${JSON.stringify({ engine_commit, dirty })}\n` });
+  },
+});
+
 export default defineConfig({
   resolve: {
     alias: {
@@ -23,6 +36,7 @@ export default defineConfig({
   plugins: [
     react(),
     tailwindcss(),
+    buildCommitFile(),
     VitePWA({
       // The desktop app ships its files in the installer: a service worker
       // there only kept serving the previous version's cached interface after

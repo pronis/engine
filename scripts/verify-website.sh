@@ -1,0 +1,103 @@
+#!/bin/sh
+# verify-website.sh — check that the files a website gets from you are exactly one commit's build.
+#
+#   scripts/verify-website.sh <site-url> [cookie]
+#
+# The site (an instance of the Pronis engine's web frontend) publishes the commit it was built from
+# in <site-url>/build.json. This script fetches that file, checks the commit out into a temporary
+# folder, builds the website from it the way the site's own build does, then downloads every file
+# that build contains from <site-url> and compares each one by sha256. It prints each file that
+# differs and ends with one line: MATCH or DIFFERENT (exit 0 / 1; 2 when it could not run).
+#
+# What a MATCH proves: the page your browser runs is that public commit, unmodified. It does not
+# prove what the server does with your data; the person running the server controls it.
+#
+# Needs: git, node >= 22.22 (an older npm is replaced by npx for the build), curl, sha256sum (or shasum), and network access to
+# the site and to the engine's repository.
+#
+# Settings
+#   <site-url>            The site's address without a path, e.g. https://example.org. The website is
+#                         built with VITE_API_URL=<site-url>/agent, so it must be the same address the
+#                         site's own build was given; a different one makes every script file differ.
+#   [cookie] or $PRONIS_SITE_COOKIE
+#                         A site behind Google sign-in answers 302 to anyone not signed in, static files
+#                         included. Sign in with your browser, then copy the value of the cookie named
+#                         _oauth2_proxy (browser developer tools, Storage / Cookies) and pass it here. If the
+#                         site splits it in several (_oauth2_proxy_0, _oauth2_proxy_1), pass the whole
+#                         Cookie header text instead ("_oauth2_proxy_0=...; _oauth2_proxy_1=..."). Prefer the
+#                         environment variable: a command-line argument shows in the process list.
+#                         The cookie is only sent to <site-url>, never written to disk.
+#   $PRONIS_ENGINE_REPO   Where to clone the engine from (default https://github.com/pronis/engine.git).
+#   $PRONIS_VERIFY_KEEP   Set to 1 to keep the temporary folder (its path is printed) for inspection.
+set -eu
+
+SITE="${1:-}"
+[ -n "$SITE" ] || { echo "usage: $0 <site-url> [cookie]   (see the comments at the top of this file)" >&2; exit 2; }
+SITE="${SITE%/}"
+COOKIE="${2:-${PRONIS_SITE_COOKIE:-}}"
+REPO="${PRONIS_ENGINE_REPO:-https://github.com/pronis/engine.git}"
+
+fail() { echo "verify-website: $*" >&2; exit 2; }
+for tool in git node npm curl; do command -v "$tool" >/dev/null 2>&1 || fail "$tool is required"; done
+if command -v sha256sum >/dev/null 2>&1; then SHA="sha256sum"; else SHA="shasum -a 256"; fi
+
+# a bare value is the _oauth2_proxy cookie; anything with "=" is already a Cookie header
+case "$COOKIE" in
+  "") COOKIE_HEADER="" ;;
+  *=*) COOKIE_HEADER="$COOKIE" ;;
+  *) COOKIE_HEADER="_oauth2_proxy=$COOKIE" ;;
+esac
+
+WORK="$(mktemp -d)"
+cleanup() { [ "${PRONIS_VERIFY_KEEP:-}" = 1 ] && echo "kept: $WORK" || rm -rf "$WORK"; }
+trap cleanup EXIT
+
+# fetch <path> <file>: prints the HTTP status; a redirect is not followed, it means "sign in first"
+fetch() {
+  if [ -n "$COOKIE_HEADER" ]; then
+    curl -sS --path-as-is -o "$2" -w '%{http_code}' --max-time 60 -H "Cookie: $COOKIE_HEADER" "$SITE$1"
+  else
+    curl -sS --path-as-is -o "$2" -w '%{http_code}' --max-time 60 "$SITE$1"
+  fi
+}
+
+status="$(fetch /build.json "$WORK/build.json")" || fail "could not reach $SITE"
+[ "$status" = 200 ] || fail "$SITE/build.json answered HTTP $status. A site behind Google sign-in needs your session cookie: see the usage text at the top of this script."
+COMMIT="$(node -e 'const b=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(b.dirty)process.exit(3);if(!/^[0-9a-f]{40}$/.test(b.engine_commit))process.exit(4);console.log(b.engine_commit)' "$WORK/build.json")" || {
+  case $? in
+    3) echo "verify-website: the site was built from a checkout with uncommitted changes, which no one else can rebuild." >&2; echo DIFFERENT; exit 1 ;;
+    *) fail "$SITE/build.json is not a build record (it may be a sign-in page: check the cookie)" ;;
+  esac
+}
+echo "site built from engine commit $COMMIT"
+
+git clone --quiet "$REPO" "$WORK/engine" || fail "could not clone $REPO"
+git -C "$WORK/engine" checkout --quiet --detach "$COMMIT" || fail "commit $COMMIT is not in $REPO"
+
+# only the settings the site's own build gives; a VITE_ variable of this shell would be baked in
+for v in $(env | sed -n 's/^\(VITE_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+OUT="$WORK/site"
+# the frontend's .npmrc is engine-strict and asks for npm >= 11.19; an older one is replaced for this build only
+NPM=npm
+node -e 'const [a,b]=process.argv[1].split(".").map(Number);process.exit(a>11||(a===11&&b>=19)?0:1)' "$(npm --version)" || NPM="npx -y npm@^11.19.0"
+echo "building the website from that commit (npm ci, then vite build; a few minutes)"
+(
+  cd "$WORK/engine/frontend"
+  $NPM ci --no-audit --no-fund >"$WORK/build.log" 2>&1
+  env VITE_REMOTE_AGENT=1 "VITE_API_URL=$SITE/agent" "VITE_BUILD_COMMIT=$COMMIT" \
+    $NPM run build -- --outDir "$OUT" --emptyOutDir >>"$WORK/build.log" 2>&1
+) || { tail -n 30 "$WORK/build.log" >&2; fail "the build failed"; }
+
+total=0; bad=0
+cd "$OUT"
+for f in $(find . -type f | sed 's|^\./||' | sort); do
+  total=$((total + 1))
+  want="$($SHA "$f" | cut -d' ' -f1)"
+  status="$(fetch "/$f" "$WORK/got")" || { echo "DIFFERENT  /$f  (download failed)"; bad=$((bad + 1)); continue; }
+  if [ "$status" != 200 ]; then echo "DIFFERENT  /$f  (HTTP $status)"; bad=$((bad + 1)); continue; fi
+  got="$($SHA "$WORK/got" | cut -d' ' -f1)"
+  [ "$got" = "$want" ] || { echo "DIFFERENT  /$f  (site $got, rebuilt $want)"; bad=$((bad + 1)); }
+done
+
+echo "$total files compared, $bad differ"
+if [ "$total" -gt 0 ] && [ "$bad" -eq 0 ]; then echo MATCH; else echo DIFFERENT; exit 1; fi

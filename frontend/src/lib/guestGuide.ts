@@ -501,7 +501,7 @@ export const GUIDE_TEXT: Record<Lang, GuideText> = { en: EN, fr: FR };
  * never choose a source or type an address. `trouble` replaces steps 0 (Tailscale running), 4 (account
  * on the list) and drops step 1 (device list) of the "Cannot reach the AI" list.
  */
-const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleList: string }> = {
+const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleList: string; provenance: Section }> = {
   en: {
     door: [
       'The model does not run on your device. The host runs a small gateway on their computer, called the door, and this page sends its chat requests to it over an encrypted connection, which the door passes to the host’s model server. The door’s address is set in this page, so you never type it.',
@@ -510,6 +510,21 @@ const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleLi
     ],
     troubleSignIn: 'Does the page say you are signed out? Your sign-in has expired: reload the page and sign in again with Google.',
     troubleList: 'Is your Google address on the host’s list? If you can sign in but the app is still refused, send the host the Google address you signed in with.',
+    provenance: {
+      id: 'provenance',
+      title: 'What runs here and where your data is kept',
+      paragraphs: [
+        'The code behind this site is open source (Apache 2.0), so anyone can read it. The assistant and this web page are at github.com/pronis/engine, the door that checks who you are is at github.com/pronis/context, and the setup, including the web server and the sign-in settings, is at github.com/pronis/pronis.',
+        'The commit this site was built from is shown in Settings. Anyone can rebuild that commit and compare the result with the files your browser received: the script scripts/verify-website.sh in github.com/pronis/engine does exactly that and ends with MATCH or DIFFERENT. This proves the page your browser runs. It cannot prove what the server does: the person running this computer controls it, so you are trusting them.',
+      ],
+      bullets: [
+        'Your chat list is kept in your own browser.',
+        'What you send is processed on the host’s own computers at their home, a laptop and a small AI box on their home network, not by a cloud AI company.',
+        'Your space on that laptop keeps what the assistant needs: its memory, its log of each run, and any Google account you connect. The person running it could technically read it. It is not copied anywhere else.',
+        'Web searches go out through the host’s search service to public search engines.',
+        'Signing in tells Google that you signed in to this site.',
+      ],
+    },
   },
   fr: {
     door: [
@@ -519,6 +534,21 @@ const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleLi
     ],
     troubleSignIn: 'La page dit-elle que vous êtes déconnecté ? Votre connexion a expiré : rechargez la page et reconnectez-vous avec Google.',
     troubleList: 'Votre adresse Google est-elle sur la liste de l’hôte ? Si vous pouvez vous connecter mais que l’application est refusée, envoyez à l’hôte l’adresse Google avec laquelle vous vous êtes connecté.',
+    provenance: {
+      id: 'provenance',
+      title: 'Ce qui tourne ici et où vos données sont gardées',
+      paragraphs: [
+        'Le code de ce site est open source (Apache 2.0) : n’importe qui peut le lire. L’assistant et cette page web sont sur github.com/pronis/engine, la porte qui vérifie qui vous êtes sur github.com/pronis/context, et l’installation, y compris le serveur web et les réglages de connexion, sur github.com/pronis/pronis.',
+        'Le commit à partir duquel ce site a été construit est indiqué dans les Réglages. N’importe qui peut reconstruire ce commit et comparer le résultat aux fichiers reçus par votre navigateur : le script scripts/verify-website.sh de github.com/pronis/engine le fait et se termine par MATCH ou DIFFERENT. Cela prouve la page que votre navigateur exécute. Cela ne prouve pas ce que fait le serveur : la personne qui fait tourner cet ordinateur le contrôle, vous lui faites donc confiance.',
+      ],
+      bullets: [
+        'Votre liste de discussions est gardée dans votre propre navigateur.',
+        'Ce que vous envoyez est traité sur les ordinateurs de l’hôte, chez lui, un portable et un petit boîtier d’IA sur son réseau domestique, et non par une entreprise d’IA dans le cloud.',
+        'Votre espace sur ce portable garde ce dont l’assistant a besoin : sa mémoire, le journal de chacune de ses exécutions et le compte Google que vous connectez. La personne qui le fait tourner pourrait techniquement le lire. Il n’est copié nulle part ailleurs.',
+        'Les recherches web passent par le service de recherche de l’hôte vers des moteurs de recherche publics.',
+        'Se connecter indique à Google que vous vous êtes connecté à ce site.',
+      ],
+    },
   },
 };
 
@@ -526,7 +556,9 @@ const WEB_WORDS: Record<Lang, { door: string[]; troubleSignIn: string; troubleLi
 function webGuide(lang: Lang, base: GuideText): GuideText {
   const w = WEB_WORDS[lang];
   const sections = {
-    guide: base.sections.guide.filter((s) => s.id !== 'source'),
+    guide: base.sections.guide
+      .filter((s) => s.id !== 'source')
+      .flatMap((s) => (s.id === 'never' ? [s, w.provenance] : [s])),
     technical: base.sections.technical.map((s) => {
       if (s.id === 'door') return { ...s, paragraphs: w.door };
       if (s.id === 'trouble') {

@@ -8,6 +8,7 @@ interface ImportMetaEnv {
   readonly VITE_OWNER_TALK?: string;
   readonly VITE_UPDATES?: string;
   readonly VITE_APP_VERSION?: string;
+  readonly VITE_BUILD_COMMIT?: string;
   readonly VITE_SUPABASE_URL?: string;
   readonly VITE_SUPABASE_ANON_KEY?: string;
 }

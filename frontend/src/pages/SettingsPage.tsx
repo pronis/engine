@@ -23,7 +23,8 @@ import {
 import { startingText, useSource } from '../lib/sources';
 import { useAppStore, type ThemeMode } from '../lib/store';
 import { QUIET_CHOICES, useWakeStatus, wakeLine } from '../hooks/useWake';
-import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode } from '../lib/guest';
+import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode, webBuild } from '../lib/guest';
+import { savedLang } from '../lib/guestGuide';
 import { checkAndroidUpdate, doorOf, installAndroidUpdate, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -1292,6 +1293,7 @@ export function SettingsPage() {
               <p className="text-xs" style={{ color: 'var(--color-text-tertiary)' }}>
                 Part of Intelligence Per Watt, a research initiative at Stanford SAIL.
               </p>
+              {webBuild() && import.meta.env.VITE_BUILD_COMMIT && <BuildCommitLine commit={import.meta.env.VITE_BUILD_COMMIT} />}
               <div className="flex gap-3 mt-3 text-xs">
                 <a
                   href="https://openjarvis.stanford.edu/"
@@ -1315,5 +1317,21 @@ export function SettingsPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+/** The website only: which public commit of the engine this build came from, so a visitor can rebuild and compare it. */
+function BuildCommitLine({ commit }: { commit: string }) {
+  const fr = savedLang() === 'fr';
+  const full = commit.replace(/-dirty$/, '');
+  return (
+    <p className="mt-3 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+      {fr ? 'Ce site fait tourner le moteur Pronis open source, commit ' : 'This site runs the open-source Pronis engine, commit '}
+      <a href={`https://github.com/pronis/engine/commit/${full}`} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--color-accent)' }}>
+        {full.slice(0, 7) + (full === commit ? '' : '-dirty')}
+      </a>
+      {'. '}
+      <a href="/get-started#provenance" style={{ color: 'var(--color-accent)' }}>{fr ? 'Comment le vérifier' : 'How to check it'}</a>
+    </p>
   );
 }

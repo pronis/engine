@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BookOpen, Check, Copy, Wrench } from 'lucide-react';
 import { GUIDE_LANG_KEY, guideText, savedLang, type Lang, type Section, type TabId } from '../lib/guestGuide';
 import { webBuild } from '../lib/guest';
@@ -69,6 +69,11 @@ export function GuestGuidePage({ initialTab = 'guide', initialLang }: { initialT
   const [tab, setTab] = useState<TabId>(initialTab);
   const [lang, setLang] = useState<Lang>(initialLang ?? savedLang());
   const t = guideText(lang, webBuild());
+  // Settings links to a section (/get-started#provenance); a router navigation does not scroll to a hash itself.
+  useEffect(() => {
+    const id = window.location?.hash.slice(1);
+    if (id) document.getElementById(id)?.scrollIntoView();
+  }, []);
   const chooseLang = (l: Lang) => {
     setLang(l);
     try {

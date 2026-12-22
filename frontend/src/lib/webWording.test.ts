@@ -123,3 +123,23 @@ describe('webBuild', () => {
     expect(webBuild()).toBe(false);
   });
 });
+
+describe('website guide: what runs here and where the data is kept', () => {
+  const sect = (l: Lang, web: boolean) => guideText(l, web).sections.guide.find((s) => s.id === 'provenance');
+
+  it('is on the website in both languages, in step, and not in the apps', () => {
+    for (const lang of LANGS) {
+      const s = sect(lang, true)!;
+      expect(s).toBeDefined();
+      const text = words(s);
+      for (const repo of ['github.com/pronis/engine', 'github.com/pronis/context', 'github.com/pronis/pronis', 'scripts/verify-website.sh']) {
+        expect(text).toContain(repo);
+      }
+      expect(text).not.toMatch(/cocobrain/i);
+      expect(sect(lang, false)).toBeUndefined();
+    }
+    expect(sect('en', true)!.title).toBe('What runs here and where your data is kept');
+    expect(sect('en', true)!.paragraphs).toHaveLength(sect('fr', true)!.paragraphs!.length);
+    expect(sect('en', true)!.bullets).toHaveLength(sect('fr', true)!.bullets!.length);
+  });
+});
