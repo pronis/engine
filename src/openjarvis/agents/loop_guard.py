@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sys
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Optional
@@ -18,11 +19,27 @@ class LoopGuardConfig:
     enabled: bool = True
     max_identical_calls: int = 3  # SHA-256 of (tool_name, arguments)
     ping_pong_window: int = 6  # detect A-B-A-B cycling
-    poll_tool_budget: int = 5  # max calls to same polling tool
+    # Calls one tool may make in one turn; 0 = no cap. Off by default: no tool is
+    # marked as polling, and the cap refused `code` at its sixth distinct call.
+    poll_tool_budget: int = 0
     max_context_messages: int = 100  # context overflow threshold
     warn_before_block: bool = True  # warn on first cycle, block on second
     # Calls one search tool may make in one turn; 0 = no cap. No warning first.
     search_budget: int = 3
+    # Refused calls after which the turn gets no more tools; 0 = never.
+    blocks_before_stop: int = 2
+
+
+#: Asked, with no tools offered, once the model kept calling after the guard refused.
+LOOP_STOPPED_ASK = (
+    "Your last tool calls repeated without progress, so no tool will run any more"
+    " in this turn. Answer the request now from what the tools returned above, and"
+    " say plainly what you could not finish."
+)
+#: Added by code under that answer, so the person knows it may be incomplete.
+LOOP_STOPPED_NOTE = (
+    "_(I stopped a step that kept repeating, so this answer may be incomplete.)_"
+)
 
 
 # A search tool's name has `search` or `find` as a word, or is `docs`; `tool_search`
@@ -68,6 +85,7 @@ class LoopGuard:
         # Track cycle keys that have already been warned (for warn-before-block)
         self._warned_cycles: set[str] = set()
         self._search_counts: dict[str, int] = {}
+        self._blocks = 0
 
         try:
             from openjarvis._rust_bridge import get_rust_module
@@ -78,13 +96,26 @@ class LoopGuard:
                 max_ping_pong=(
                     config.ping_pong_window // 2 if config.ping_pong_window > 1 else 2
                 ),
-                poll_budget=config.poll_tool_budget,
+                poll_budget=config.poll_tool_budget or sys.maxsize,
             )
         except Exception:
             self._rust_impl = None
 
+    @property
+    def stuck(self) -> bool:
+        """Whether this turn's calls were refused often enough to stop offering tools:
+        a model that calls again after a refusal is ignoring it (2026-12-21)."""
+        limit = self._config.blocks_before_stop
+        return limit > 0 and self._blocks >= limit
+
     def check_call(self, tool_name: str, arguments: str) -> LoopVerdict:
         """Check whether a tool call should proceed or be blocked."""
+        verdict = self._check_call(tool_name, arguments)
+        if verdict.blocked:
+            self._blocks += 1
+        return verdict
+
+    def _check_call(self, tool_name: str, arguments: str) -> LoopVerdict:
         budget = self._config.search_budget
         if budget > 0 and is_search_tool(tool_name):
             count = self._search_counts.get(tool_name, 0) + 1
@@ -146,7 +177,8 @@ class LoopGuard:
 
         # 2. Per-tool budget (polling tools)
         self._per_tool_counts[tool_name] = self._per_tool_counts.get(tool_name, 0) + 1
-        if self._per_tool_counts[tool_name] > self._config.poll_tool_budget:
+        budget = self._config.poll_tool_budget
+        if budget > 0 and self._per_tool_counts[tool_name] > budget:
             self._emit_triggered("poll_budget", tool_name)
             verdict = LoopVerdict(
                 blocked=True,
@@ -257,6 +289,7 @@ class LoopGuard:
         self._per_tool_counts.clear()
         self._warned_cycles.clear()
         self._search_counts.clear()
+        self._blocks = 0
         if self._rust_impl is not None:
             self._rust_impl.reset()
 
@@ -269,7 +302,11 @@ class LoopGuard:
             if n >= period * 2:
                 tail = seq[-period * 2 :]
                 pattern = tail[:period]
-                if all(tail[i] == pattern[i % period] for i in range(len(tail))):
+                # One tool with new arguments each time is work, not a cycle
+                # (the Rust guard requires two names too).
+                if len(set(pattern)) > 1 and all(
+                    tail[i] == pattern[i % period] for i in range(len(tail))
+                ):
                     return True
         return False
 
@@ -282,4 +319,11 @@ class LoopGuard:
             )
 
 
-__all__ = ["LoopGuard", "LoopGuardConfig", "LoopVerdict", "is_search_tool"]
+__all__ = [
+    "LOOP_STOPPED_ASK",
+    "LOOP_STOPPED_NOTE",
+    "LoopGuard",
+    "LoopGuardConfig",
+    "LoopVerdict",
+    "is_search_tool",
+]

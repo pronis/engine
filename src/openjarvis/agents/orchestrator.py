@@ -21,6 +21,7 @@ from typing import Any, Callable, List, Optional
 
 from openjarvis.agents import turn_stop
 from openjarvis.agents._stubs import AgentContext, AgentResult, ToolUsingAgent
+from openjarvis.agents.loop_guard import LOOP_STOPPED_ASK, LOOP_STOPPED_NOTE
 from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
@@ -711,12 +712,16 @@ class OrchestratorAgent(ToolUsingAgent):
             # model answers now instead of spending the turns on refused calls.
             if getattr(self._executor, "refused", False):
                 break
+            # The model called again after the guard refused it: more turns only
+            # repeat the refusal, one model round each (18 rounds, 2026-12-21).
+            if self._loop_guard is not None and self._loop_guard.stuck:
+                break
 
             # A tool that only starts background work (research) has nothing more
             # for the model to say; given another turn, a small model narrated
             # findings the run had not produced yet (2026-10-23). Its own words end
             # the turn instead.
-            round_results = all_tool_results[-len(tool_calls):]
+            round_results = all_tool_results[-len(tool_calls) :]
             if all(r.success and r.metadata.get("ends_turn") for r in round_results):
                 content = "\n\n".join(r.content for r in round_results)
                 self._emit_turn_end(turns=turns, content_length=len(content))
@@ -736,21 +741,31 @@ class OrchestratorAgent(ToolUsingAgent):
         if turn_stop.stopped():
             return self._stopped_result(turns, all_tool_results)
         refused = bool(getattr(self._executor, "refused", False))
+        looped = not refused and self._loop_guard is not None and self._loop_guard.stuck
         final_content = self._strip_think_tags(content) if content else ""
-        wrap_up = self._wrap_up_answer(messages, refused=refused)
+        wrap_up = self._wrap_up_answer(
+            messages,
+            ask=REFUSED_ASK if refused else LOOP_STOPPED_ASK if looped else None,
+        )
         if turn_stop.stopped():
             return self._stopped_result(turns, all_tool_results)
         if wrap_up is not None:
             final_content, extra = wrap_up
             total_prompt_tokens += extra.get("prompt_tokens", 0)
             total_completion_tokens += extra.get("completion_tokens", 0)
-        self._emit_turn_end(turns=turns, max_turns_exceeded=not refused)
+        stopped_early = refused or looped
+        if looped:
+            final_content = "\n\n".join(
+                x for x in (final_content, LOOP_STOPPED_NOTE) if x
+            )
+        self._emit_turn_end(turns=turns, max_turns_exceeded=not stopped_early)
         return AgentResult(
             content=final_content or "Maximum turns reached without a final answer.",
             tool_results=all_tool_results,
             turns=turns,
             metadata={
-                "max_turns_exceeded": not refused,
+                "max_turns_exceeded": not stopped_early,
+                "loop_stopped": looped,
                 "prompt_tokens": total_prompt_tokens,
                 "completion_tokens": total_completion_tokens,
                 "total_tokens": total_prompt_tokens + total_completion_tokens,
@@ -758,7 +773,7 @@ class OrchestratorAgent(ToolUsingAgent):
         )
 
     def _wrap_up_answer(
-        self, messages: list[Message], refused: bool = False
+        self, messages: list[Message], ask: Optional[str] = None
     ) -> Optional[tuple[str, dict]]:
         """Ask once, offering no tools, for the best answer so far.
 
@@ -768,9 +783,8 @@ class OrchestratorAgent(ToolUsingAgent):
         """
         ask = Message(
             role=Role.USER,
-            content=REFUSED_ASK
-            if refused
-            else (
+            content=ask
+            or (
                 "No more tools are available. Answer the request now with the "
                 "facts the tools returned above. If something is missing, name "
                 "it after the answer."

@@ -573,11 +573,16 @@ class ToolUsingAgent(BaseAgent):
 
 
 def loop_guard_config_from_engine() -> Any:
-    """The loop guard's defaults with the engine config's ``agent.search_budget``."""
+    """The loop guard's defaults with the engine config's ``agent.search_budget`` and
+    ``agent.blocks_before_stop``."""
     from openjarvis.agents.loop_guard import LoopGuardConfig
 
     try:
-        return LoopGuardConfig(search_budget=load_config().agent.search_budget)
+        agent = load_config().agent
+        return LoopGuardConfig(
+            search_budget=agent.search_budget,
+            blocks_before_stop=agent.blocks_before_stop,
+        )
     except Exception:  # noqa: BLE001 - a config that fails to load keeps the default
         return LoopGuardConfig()
 

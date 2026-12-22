@@ -1189,6 +1189,9 @@ class AgentConfig:
     # make in one turn; the next is refused with "answer with what you have".
     # 0 = no cap. See agents/loop_guard.py.
     search_budget: int = 3
+    # Refused tool calls in one turn after which the model gets no more tools and
+    # answers with what it has; 0 = never. See agents/loop_guard.py.
+    blocks_before_stop: int = 2
     # Pasted text over this many tokens is read section by section (0 = off);
     # sections are long_input_chunk_tokens each. See server/long_input.py.
     long_input_tokens: int = 6000

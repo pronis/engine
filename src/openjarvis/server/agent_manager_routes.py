@@ -1515,14 +1515,23 @@ async def _stream_managed_agent(
         turns = 0
         # This loop is not a ToolUsingAgent, so it carried no guard and a reply made
         # 30 web_search calls against a budget of 3 (2026-12-14). One per request.
-        from openjarvis.agents.loop_guard import LoopGuard, LoopGuardConfig
+        from openjarvis.agents.loop_guard import (
+            LOOP_STOPPED_ASK,
+            LOOP_STOPPED_NOTE,
+            LoopGuard,
+            LoopGuardConfig,
+        )
 
         # The box's budget from the config this route already holds: load_config
         # would re-configure the taint detector on every request.
         guard_config = LoopGuardConfig()
-        box_budget = getattr(getattr(app_config, "agent", None), "search_budget", None)
+        box_agent = getattr(app_config, "agent", None)
+        box_budget = getattr(box_agent, "search_budget", None)
         if isinstance(box_budget, int):
             guard_config.search_budget = box_budget
+        box_stop = getattr(box_agent, "blocks_before_stop", None)
+        if isinstance(box_stop, int):
+            guard_config.blocks_before_stop = box_stop
         loop_guard = LoopGuard(guard_config, bus=bus) if guard_config.enabled else None
 
         import time as _lgtime
@@ -1739,6 +1748,10 @@ async def _stream_managed_agent(
                 persist_state["tool_calls"] = list(collected_tool_calls)
                 if stream_tool_executor.refused:
                     break  # answered stays False: the no-tools answer below
+                # Called again after the guard refused: more turns only repeat the
+                # refusal, one model round each (18 rounds, 2026-12-21).
+                if loop_guard is not None and loop_guard.stuck:
+                    break
                 continue
 
             # No tool calls — this is the final response
@@ -1748,6 +1761,11 @@ async def _stream_managed_agent(
             answered = bool(turn_content.strip())
             break
 
+        looped = (
+            not stream_tool_executor.refused
+            and loop_guard is not None
+            and loop_guard.stuck
+        )
         if not answered and not turn_stop.stopped():
             # The turns ran out, or the last one said nothing: one call with no
             # tools, so the owner reads an answer from what the tools returned,
@@ -1757,7 +1775,11 @@ async def _stream_managed_agent(
                 Message(
                     role=Role.USER,
                     content=(
-                        REFUSED_ASK if stream_tool_executor.refused else _WRAP_UP_ASK
+                        REFUSED_ASK
+                        if stream_tool_executor.refused
+                        else LOOP_STOPPED_ASK
+                        if looped
+                        else _WRAP_UP_ASK
                     ),
                 )
             )
@@ -1782,6 +1804,10 @@ async def _stream_managed_agent(
             if not turn_content.strip():
                 turn_content = _NO_ANSWER
                 yield _content_frame(turn_content)
+            if looped:
+                note = "\n\n" + LOOP_STOPPED_NOTE
+                turn_content += note
+                yield _content_frame(note)
             collected_content += turn_content
             persist_state["content"] = collected_content
 
