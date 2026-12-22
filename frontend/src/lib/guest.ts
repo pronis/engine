@@ -2,6 +2,7 @@ import { LEADERBOARD_ENABLED } from './supabase';
 import { useSyncExternalStore } from 'react';
 import type { ToasterProps } from 'sonner';
 import type { NotificationInput } from './notifications';
+import type { Lang } from './guestGuide';
 import { isAndroidApp } from './androidUpdate';
 
 /**
@@ -165,10 +166,22 @@ export function emptyChatHint(guestMode: boolean | null): string {
  * A friend's app signs in with the owner's Google app, which in Testing mode lets in only the
  * addresses he listed; Google's "Access blocked" page never says who to ask, so the app does.
  */
-export function googleTestUserNote(guestMode: boolean | null, env: BuildEnv): string | null {
-  return guestMode === true && !ownerGuestView(env) && !publicBuildEnv(env)
-    ? 'Google lets in only the addresses added by the person who shared this app with you. Send them your Google address first.'
-    : null;
+export function googleTestUserNote(guestMode: boolean | null, env: BuildEnv, lang: Lang = 'en', web = false): string | null {
+  if (!(guestMode === true && !ownerGuestView(env) && !publicBuildEnv(env))) return null;
+  if (web) {
+    // On the website the friend is already signed in with Google; the button connects their Google data.
+    return lang === 'fr'
+      ? 'L’assistant pourra alors lire votre Gmail, votre Agenda et votre Drive. Google peut avertir que l’application n’est pas vérifiée. La connexion dure 7 jours tant que l’application est en mode test chez Google.'
+      : 'The assistant can then read your Gmail, Calendar and Drive. Google may warn that the app is unverified. The connection lasts 7 days while the app is in Google’s testing mode.';
+  }
+  return 'Google lets in only the addresses added by the person who shared this app with you. Send them your Google address first.';
+}
+
+/** The empty chat's Google button: on the website it connects Google data (the person is already signed in), elsewhere it signs in. */
+export function googleSignInLabel(lang: Lang, web: boolean, waiting: boolean): string {
+  if (waiting) return web && lang === 'fr' ? 'En attente de Google…' : 'Waiting for Google…';
+  if (!web) return 'Sign in with Google';
+  return lang === 'fr' ? 'Connecter Google' : 'Connect Google';
 }
 
 /** The Android build: one gate for everything that only makes sense on a phone. */

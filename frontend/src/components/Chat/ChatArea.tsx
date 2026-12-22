@@ -10,7 +10,8 @@ import { Sparkles, Database, X, Check, Mail, Calendar, FolderOpen } from 'lucide
 import { listConnectors, startServerOAuth } from '../../lib/connectors-api';
 import { connectLink, essentialsFor } from '../../lib/essentials';
 import type { ConnectorInfo } from '../../types/connectors';
-import { emptyChatHint, googleTestUserNote, useGuestMode } from '../../lib/guest';
+import { emptyChatHint, googleSignInLabel, googleTestUserNote, useGuestMode, webBuild } from '../../lib/guest';
+import { savedLang } from '../../lib/guestGuide';
 import { useApprovalCardDuringChat } from '../Dock/ApprovalsTab';
 import { useReviewContext } from '../ReviewConsent';
 
@@ -266,12 +267,12 @@ export function ChatArea() {
                     className="px-4 py-2 rounded-lg text-xs font-medium cursor-pointer"
                     style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none', opacity: signingIn ? 0.6 : 1 }}
                   >
-                    {signingIn ? 'Waiting for Google…' : 'Sign in with Google'}
+                    {googleSignInLabel(savedLang(), webBuild(), signingIn)}
                   </button>
                 )}
-                {essentials.googleSignIn && googleTestUserNote(guestMode, import.meta.env) && (
+                {essentials.googleSignIn && googleTestUserNote(guestMode, import.meta.env, savedLang(), webBuild()) && (
                   <p className="text-xs text-center max-w-sm" style={{ color: 'var(--color-text-tertiary)' }}>
-                    {googleTestUserNote(guestMode, import.meta.env)}
+                    {googleTestUserNote(guestMode, import.meta.env, savedLang(), webBuild())}
                   </p>
                 )}
               </div>

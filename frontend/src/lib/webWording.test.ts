@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { webBuild } from './guest';
+import { googleSignInLabel, googleTestUserNote, webBuild } from './guest';
 import { BY_CODE, ChatError, chatErrorFromBody, describeChatError, waitingOwnerNote } from './chat-error';
 import { GUIDE_TEXT, guideText, type Lang } from './guestGuide';
 
@@ -69,6 +69,32 @@ describe('website wording never names Tailscale', () => {
       expect(waitingOwnerNote(lang, who, true).toLowerCase()).not.toContain('tailscale');
     }
     expect(waitingOwnerNote('en', 'Sam', true)).toBe('Waiting for Sam’s computer. It may be off or restarting. Messages you send stay on this device and go out when it answers.');
+  });
+});
+
+describe('website Google button says it connects, not signs in', () => {
+  it('says Connect Google with what it lets the assistant read, in both languages', () => {
+    expect(googleSignInLabel('en', true, false)).toBe('Connect Google');
+    expect(googleSignInLabel('fr', true, false)).toBe('Connecter Google');
+    expect(googleSignInLabel('en', true, true)).toBe('Waiting for Google…');
+    expect(googleSignInLabel('fr', true, true)).toBe('En attente de Google…');
+    const en = googleTestUserNote(true, {}, 'en', true)!;
+    const fr = googleTestUserNote(true, {}, 'fr', true)!;
+    expect(en).toMatch(/Gmail, Calendar and Drive/);
+    expect(en).toMatch(/unverified/);
+    expect(en).toMatch(/7 days/);
+    expect(en).not.toMatch(/Send them your Google address/);
+    expect(fr).toMatch(/Gmail.*Agenda.*Drive/);
+    expect(fr).toMatch(/pas vérifiée/);
+    expect(fr).toMatch(/7 jours/);
+    expect(googleTestUserNote(false, {}, 'en', true)).toBeNull();
+  });
+  it('phone and desktop keep Sign in with Google and the address note', () => {
+    expect(googleSignInLabel('en', false, false)).toBe('Sign in with Google');
+    expect(googleSignInLabel('fr', false, false)).toBe('Sign in with Google');
+    expect(googleSignInLabel('en', false, true)).toBe('Waiting for Google…');
+    expect(googleTestUserNote(true, {})).toMatch(/Send them your Google address first/);
+    expect(googleTestUserNote(true, {}, 'fr', false)).toMatch(/Send them your Google address first/);
   });
 });
 
