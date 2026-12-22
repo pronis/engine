@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from typing import Any, AsyncGenerator, Callable, Optional
 
 from fastapi.responses import StreamingResponse
@@ -56,6 +56,25 @@ def _estimate_prompt_tokens(messages: list) -> int:
                 args = fn.get("arguments", "") if isinstance(fn, dict) else ""
                 total += max(1, len(str(args)) // 4)
     return total
+
+
+@contextmanager
+def request_budget(agent: Any, request: Any):
+    """Run the turn on the request's ``max_tokens`` when it asks for more.
+
+    The app sends its own budget (4096 by default); the agent's configured one is
+    1024 unless the box raised it. A request never lowers it, since its own field
+    defaults to 1024 when a client sets nothing. Call under the agent's model lock.
+    """
+    original = getattr(agent, "_max_tokens", None)
+    asked = getattr(request, "max_tokens", None)
+    if isinstance(original, int) and isinstance(asked, int) and asked > original:
+        agent._max_tokens = asked
+    try:
+        yield
+    finally:
+        if isinstance(original, int):
+            agent._max_tokens = original
 
 
 class AgentStreamBridge:
@@ -184,7 +203,10 @@ class AgentStreamBridge:
             if self._model:
                 self._agent._model = self._model
             try:
-                with conversation_taint(self._agent, self._request.messages):
+                with (
+                    conversation_taint(self._agent, self._request.messages),
+                    request_budget(self._agent, self._request),
+                ):
                     if self._trace_store is not None:
                         from openjarvis.traces.collector import TraceCollector
 

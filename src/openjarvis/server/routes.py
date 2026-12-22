@@ -1202,7 +1202,9 @@ def _handle_agent(
         if model:
             agent._model = model
         try:
-            with conversation_taint(agent, req.messages):
+            from openjarvis.server.stream_bridge import request_budget
+
+            with conversation_taint(agent, req.messages), request_budget(agent, req):
                 if trace_store is not None:
                     from openjarvis.traces.collector import TraceCollector
 
