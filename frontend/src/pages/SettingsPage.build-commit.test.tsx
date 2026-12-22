@@ -44,3 +44,13 @@ describe('Settings names the commit the website was built from', () => {
     expect(await render({ web: true })).not.toContain('open-source Pronis engine');
   });
 });
+
+describe('Settings on the website has no app updates', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it('drops the Updates card on the website, where a reload is the update, and keeps it in the apps', async () => {
+    expect(await render({ web: true, commit: SHA })).not.toContain('Check for updates');
+    expect(await render({ web: false })).toContain('Check for updates');
+    expect(await render({ web: true, android: true })).toContain('Check for updates');
+  });
+});

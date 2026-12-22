@@ -1249,7 +1249,8 @@ export function SettingsPage() {
             </SettingRow>
           </Section>
 
-          {/* Updates */}
+          {/* Updates: the website is updated by its host, and a reload loads the new build */}
+          {!webBuild() && (
           <Section title="Updates">
             {updaterToggleShown(guestMode) && (
               <SettingRow label="Auto-update" description="Check for new desktop builds automatically every 30 minutes">
@@ -1283,6 +1284,7 @@ export function SettingsPage() {
               </button>
             </SettingRow>
           </Section>
+          )}
 
           {/* About */}
           <Section title="About">
