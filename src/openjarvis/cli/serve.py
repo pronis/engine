@@ -63,6 +63,33 @@ def _resolve_allowed_tools(config: object) -> tuple[set[str], bool]:
     return allowed, True
 
 
+def _with_local_research_tool(config: object, mcp_tools: list) -> list:
+    """Add the in-process tool ``[deep_research] tool`` names if no MCP server lends it.
+
+    The Deep Research route looks the tool up among the MCP tools only. A plugin
+    tool (the app on its own loads ``research.plugin``) is registered in
+    ``ToolRegistry`` instead, so without this the setting would find nothing and
+    the route would fall back to the local agent.
+    """
+    from openjarvis.core.registry import ToolRegistry
+    from openjarvis.tools._stubs import BaseTool
+
+    name = (getattr(getattr(config, "deep_research", None), "tool", "") or "").strip()
+    if not name or any(t.spec.name == name for t in mcp_tools):
+        return mcp_tools
+    entry = ToolRegistry.get(name) if ToolRegistry.contains(name) else None
+    try:
+        tool = (
+            entry()
+            if isinstance(entry, type) and issubclass(entry, BaseTool)
+            else entry
+        )
+    except Exception as exc:  # noqa: BLE001 -- a plugin must not stop the server
+        logger.warning("Deep Research tool %r failed to start: %s", name, exc)
+        return mcp_tools
+    return [*mcp_tools, tool] if isinstance(tool, BaseTool) else mcp_tools
+
+
 def _registered_tools(allowed: set[str], config: object = None) -> list:
     """Instances of the registered tools named in ``allowed``.
 
@@ -486,6 +513,7 @@ def serve(
         )
     except Exception as exc:
         logger.warning("Managed-agent MCP tools failed to load: %s", exc)
+    managed_mcp_tools = _with_local_research_tool(config, managed_mcp_tools)
 
     if agent_key:
         try:

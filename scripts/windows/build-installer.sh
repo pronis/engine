@@ -57,6 +57,8 @@ mkdir -p "$engine"
 git -C "$root" archive "$OPENJARVIS_ENGINE_BRANCH" \
   src pyproject.toml uv.lock README.md LICENSE scripts/install deploy/windows | tar -x -C "$engine"
 git -C "$root" rev-parse "$OPENJARVIS_ENGINE_BRANCH" > "$engine/.engine-bundle"
+# Research for the app on its own, pinned by commit (OPENJARVIS_RESEARCH_REPO / _COMMIT).
+"$root/scripts/bundle-research.sh" "$engine"
 
 # uv installs the engine on first start. It rides in the installer as bin/uv.exe so a
 # laptop that ran only this installer needs nothing else. Same pin as setup-guest.ps1;

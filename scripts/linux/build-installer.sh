@@ -75,6 +75,8 @@ mkdir -p "$engine"
 git -C "$root" archive "$OPENJARVIS_ENGINE_BRANCH" \
   src pyproject.toml uv.lock README.md LICENSE scripts/install deploy/windows | tar -x -C "$engine"
 git -C "$root" rev-parse "$OPENJARVIS_ENGINE_BRANCH" > "$engine/.engine-bundle"
+# Research for the app on its own, pinned by commit (OPENJARVIS_RESEARCH_REPO / _COMMIT).
+"$root/scripts/bundle-research.sh" "$engine"
 
 # Same pin as the Windows build; the release's own .sha256 is checked before bundling.
 uv_version="${OPENJARVIS_UV_VERSION:-0.13.1}"
