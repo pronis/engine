@@ -1,3 +1,4 @@
+import { desktopDoorToken } from '../lib/door';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -95,6 +96,19 @@ describe('first-run inference source persistence', () => {
       model: 'local-model',
       engine: 'lmstudio',
     });
+  });
+
+  it('forgets the desktop door token once the source is saved, and when the start fails', async () => {
+    const invoke = vi.fn(async () => 'pdt_a');
+    expect(await desktopDoorToken(invoke)).toBe('pdt_a');
+    await persistAndStartInferenceSource({ kind: 'ollama' }, async () => {}, async () => {});
+    expect(await desktopDoorToken(invoke)).toBe('pdt_a');
+    expect(invoke).toHaveBeenCalledTimes(2);
+    await expect(
+      persistAndStartInferenceSource({ kind: 'ollama' }, async () => {}, async () => { throw new Error('boom'); }, async () => {}),
+    ).rejects.toThrow('boom');
+    await desktopDoorToken(invoke);
+    expect(invoke).toHaveBeenCalledTimes(3);
   });
 
   it('does not start anything when persistence fails', async () => {

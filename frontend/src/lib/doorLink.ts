@@ -30,3 +30,27 @@ export async function openInBrowser(url: string): Promise<void> {
   const { openUrl } = await import('@tauri-apps/plugin-opener');
   await openUrl(url);
 }
+
+/**
+ * The app was started by the return link (the phone killed it while the person was in the browser): finishes that
+ * sign-in from the launch URL. `site` on success, `error` when the site refused, null when the launch was not a return.
+ */
+export async function resumeLinkFromLaunch(
+  current: () => Promise<string[] | null> = async () => (await import('@tauri-apps/plugin-deep-link')).getCurrent(),
+): Promise<{ site: string } | { error: string } | null> {
+  let urls: string[] | null = null;
+  try {
+    urls = await current();
+  } catch {
+    return null;
+  }
+  for (const url of urls ?? []) {
+    try {
+      const done = await finishLink(url);
+      if (done) return { site: done.site };
+    } catch (e) {
+      return { error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+  return null;
+}

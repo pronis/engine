@@ -1,5 +1,5 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
-import { doorToken, engineUrl, handleSignedOut } from './door';
+import { doorTokenFor, engineUrl, forgetDesktopDoorToken, handleSignedOut } from './door';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
 import { phoneBuild } from './guest';
@@ -106,9 +106,10 @@ export const getApiKey = (): string => {
 // header when no key is set, so keyless local dev is byte-for-byte unchanged.
 export const authHeaders = (
   extra: Record<string, string> = {},
+  url: string = getBase(),
 ): Record<string, string> => {
-  // A phone signed in through a friend's website: the door token wins over any local API key.
-  const key = (engineUrl() && doorToken()) || getApiKey();
+  // A phone signed in through a friend's website: the door token wins over any local API key, for the door's own origin only.
+  const key = doorTokenFor(url) || getApiKey();
   return key ? { ...extra, Authorization: `Bearer ${key}` } : { ...extra };
 };
 
@@ -152,9 +153,10 @@ export const apiFetch = async (
   const url = resolveApiUrl(path);
   const headers = authHeaders(
     (init.headers as Record<string, string> | undefined) ?? {},
+    url,
   );
   const res = await fetch(url, { ...init, headers });
-  if (res.status === 401) await handleSignedOut(res);
+  if (res.status === 401) await handleSignedOut(res, url);
   return res;
 };
 
@@ -208,6 +210,9 @@ export async function resetInferenceSource(): Promise<void> {
     await invoke<void>('reset_inference_source');
   } catch (e: any) {
     throw new Error(e?.message ?? e ?? 'Failed to reset inference setup');
+  } finally {
+    // The source is going: the token read for the old door must not outlive it.
+    forgetDesktopDoorToken();
   }
 }
 

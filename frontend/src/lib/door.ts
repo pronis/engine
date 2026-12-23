@@ -40,11 +40,21 @@ export function engineUrl(): string {
 export const SIGN_IN_NEEDED = 'Your friend’s Pronis has a website. Sign in there to connect this computer.';
 export const SIGNED_OUT = 'Signed out of your friend’s Pronis: sign in again.';
 
-/** A friend's website (sign in with Google in the browser) rather than a tailnet door: https, not `*.ts.net`, and no explicit port. Mirrors `is_tailnet_door` in door_link.rs. */
+/** A tailnet or local address: an IP in a private range, loopback, link-local or 100.64.0.0/10, `localhost`, an IPv6 literal or `*.ts.net`. */
+function isTailnetHost(host: string): boolean {
+  const name = host.toLowerCase();
+  if (name.startsWith('[') || name === 'localhost' || name.endsWith('.localhost') || name === 'ts.net' || name.endsWith('.ts.net')) return true;
+  const ip = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(name);
+  if (!ip) return false;
+  const [a, b] = [Number(ip[1]), Number(ip[2])];
+  return a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || (a === 169 && b === 254) || a === 0;
+}
+
+/** A friend's website (sign in with Google in the browser) rather than a tailnet door: https, no explicit port, not a tailnet or local address. Mirrors `is_tailnet_door` in door_link.rs. */
 export function isSiteDoor(door: string): boolean {
   try {
     const url = new URL(door);
-    return url.protocol === 'https:' && !url.port && url.hostname !== 'ts.net' && !url.hostname.endsWith('.ts.net');
+    return url.protocol === 'https:' && !url.port && !isTailnetHost(url.hostname);
   } catch {
     return false;
   }
@@ -60,6 +70,19 @@ const TOKEN_KEY = 'pronis-door-token';
 export function doorToken(): string {
   try {
     return localStorage.getItem(TOKEN_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** The saved door's token for a request to `url`, and '' for any other origin: the token goes only to the door it was issued for. */
+export function doorTokenFor(url: string): string {
+  const token = doorToken();
+  const door = savedDoor();
+  if (!token || !door) return '';
+  try {
+    const page = typeof window !== 'undefined' && window.location?.href ? window.location.href : 'http://localhost/';
+    return new URL(url, page).origin === new URL(door).origin ? token : '';
   } catch {
     return '';
   }
@@ -147,12 +170,33 @@ export function linkUrl(site: string, challenge: string, state: string, redirect
 }
 
 const PENDING_KEY = 'pronis-link-pending';
+/** A sign-in not finished in this long is dropped. */
+const PENDING_MS = 10 * 60 * 1000;
 
-/** Starts a sign-in: keeps the verifier and state for the return (sessionStorage outlives the app going to the background), opens the browser. */
+type Pending = { site: string; verifier: string; state: string; at: number };
+
+/** The sign-in waiting for its return, or null when none or too old (an old one is removed). */
+function readPending(now = Date.now()): Pending | null {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    const pending = JSON.parse(raw) as Pending;
+    if (typeof pending.at === 'number' && now - pending.at < PENDING_MS && pending.verifier && pending.state && pending.site) return pending;
+    localStorage.removeItem(PENDING_KEY);
+  } catch {
+    // unreadable: treated as none
+  }
+  return null;
+}
+
+/**
+ * Starts a sign-in: keeps the verifier and state for the return, then opens the browser. They live in localStorage
+ * (not sessionStorage) so a phone that kills the app while the person is in the browser still finishes on the way back.
+ */
 export async function beginLink(site: string, open: (url: string) => Promise<void>): Promise<void> {
   const verifier = randomToken();
   const state = randomToken();
-  sessionStorage.setItem(PENDING_KEY, JSON.stringify({ site, verifier, state }));
+  localStorage.setItem(PENDING_KEY, JSON.stringify({ site, verifier, state, at: Date.now() }));
   await open(linkUrl(site, await challengeFor(verifier), state));
 }
 
@@ -171,8 +215,12 @@ export function parseLinkReturn(raw: string): { code: string; state: string } | 
   return url.searchParams.get('error') ? { denied: true, state } : null;
 }
 
-export const stopLink = (): void => sessionStorage.removeItem(PENDING_KEY);
-export const linkPending = (): boolean => !!sessionStorage.getItem(PENDING_KEY);
+export const stopLink = (): void => {
+  try {
+    localStorage.removeItem(PENDING_KEY);
+  } catch {}
+};
+export const linkPending = (): boolean => readPending() !== null;
 
 /**
  * Finishes a sign-in from the deep link: checks the state, swaps the code for the device token and keeps it.
@@ -180,9 +228,9 @@ export const linkPending = (): boolean => !!sessionStorage.getItem(PENDING_KEY);
  */
 export async function finishLink(raw: string, post: typeof fetch = fetch): Promise<{ site: string; login: string } | null> {
   const back = parseLinkReturn(raw);
-  const pending = sessionStorage.getItem(PENDING_KEY);
+  const pending = readPending();
   if (!back || !pending) return null;
-  const { site, verifier, state } = JSON.parse(pending) as { site: string; verifier: string; state: string };
+  const { site, verifier, state } = pending;
   if (back.state !== state) return null;
   stopLink();
   if ('denied' in back) throw new Error('Sign-in cancelled. Press Sign in to try again.');
@@ -194,7 +242,9 @@ export async function finishLink(raw: string, post: typeof fetch = fetch): Promi
   });
   if (!res.ok) throw new Error('Your friend’s Pronis refused that sign-in. Press Sign in to try again.');
   const body = await res.json();
-  if (typeof body?.token !== 'string' || !body.token) throw new Error('Your friend’s Pronis answered something this app does not know.');
+  if (typeof body?.token !== 'string' || !body.token.startsWith('pdt_')) {
+    throw new Error('Your friend’s Pronis answered with an unexpected key; it may be too old for this. Use Tailscale instead.');
+  }
   saveDoorToken(body.token);
   saveDoor(site);
   return { site, login: typeof body.login === 'string' ? body.login : '' };
@@ -221,9 +271,9 @@ export async function leaveDoor(send: typeof fetch = fetch): Promise<void> {
 /** The signed-out notice the door form shows after a revoked token cleared itself. */
 export const SIGNED_OUT_EVENT = 'pronis-door-signed-out';
 
-/** A 401 `signed_out` from the door: the token is dead, so it goes and the app asks for a sign-in. Returns whether it was one. */
-export async function handleSignedOut(res: Response): Promise<boolean> {
-  if (res.status !== 401 || !doorToken()) return false;
+/** A 401 `signed_out` from the door (a request to `url`; another origin's 401 never clears it): the token is dead, so it goes and the app asks for a sign-in. Returns whether it was one. */
+export async function handleSignedOut(res: Response, url: string): Promise<boolean> {
+  if (res.status !== 401 || !doorTokenFor(url)) return false;
   try {
     const body = await res.clone().json();
     if (body?.error?.type !== 'signed_out') return false;

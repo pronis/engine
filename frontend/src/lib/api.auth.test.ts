@@ -365,6 +365,33 @@ describe('A phone signed in through a friend\'s website', () => {
     expect(api.authHeaders()).toEqual({ Authorization: 'Bearer pdt_door' });
   });
 
+  it('sends the door token to the door origin only, never to the Settings API URL', async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiKey: 'local-key', apiUrl: 'https://own-server.example' }));
+    localStorage.setItem('pronis-door', 'https://friend.example');
+    localStorage.setItem('pronis-door-token', 'pdt_door');
+    const api = await freshApi();
+    expect(api.getBase()).toBe('https://own-server.example');
+    expect(api.authHeaders()).toEqual({ Authorization: 'Bearer local-key' });
+    expect(api.authHeaders({}, 'https://friend.example/agent/v1/models')).toEqual({ Authorization: 'Bearer pdt_door' });
+    fetchMock.mockResolvedValue(new Response('{}', { status: 200 }));
+    await api.apiFetch('/v1/models');
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({ Authorization: 'Bearer local-key' });
+  });
+
+  it('a signed_out 401 from the Settings API URL does not clear the door token', async () => {
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal('window', { dispatchEvent });
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiUrl: 'https://own-server.example' }));
+    localStorage.setItem('pronis-door', 'https://friend.example');
+    localStorage.setItem('pronis-door-token', 'pdt_door');
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: { type: 'signed_out' } }), { status: 401 }));
+    const { apiFetch } = await freshApi();
+    await apiFetch('/v1/models');
+    expect(localStorage.getItem('pronis-door-token')).toBe('pdt_door');
+    expect(dispatchEvent).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
   it('drops a revoked token on a 401 signed_out from the door', async () => {
     const dispatchEvent = vi.fn();
     vi.stubGlobal('window', { dispatchEvent });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   SIGN_IN_NEEDED, SIGNED_OUT, challengeFor, checkDoor, clearDoorToken, desktopDoorToken, doorAuth, doorModel, doorToken, engineUrl,
   finishLink, forgetDesktopDoorToken, handleSignedOut, isSiteDoor, leaveDoor, linkUrl, needsSignIn, normalizeDoor, parseLinkReturn,
-  randomToken, beginLink, saveDoor, saveDoorToken, savedDoor, signOutDoor,
+  randomToken, beginLink, doorTokenFor, linkPending, saveDoor, saveDoorToken, savedDoor, signOutDoor,
 } from './door';
 
 const store = new Map<string, string>();
@@ -12,15 +12,7 @@ vi.stubGlobal('localStorage', {
   removeItem: (k: string) => void store.delete(k),
 });
 
-const session = new Map<string, string>();
-vi.stubGlobal('sessionStorage', {
-  getItem: (k: string) => session.get(k) ?? null,
-  setItem: (k: string, v: string) => void session.set(k, v),
-  removeItem: (k: string) => void session.delete(k),
-});
-
 afterEach(() => {
-  session.clear();
   forgetDesktopDoorToken();
   store.clear();
   vi.unstubAllEnvs();
@@ -84,6 +76,14 @@ describe('site or tailnet door', () => {
       expect(isSiteDoor(tail)).toBe(false);
     }
   });
+  it('counts tailnet, private and local addresses as tailnet, never a site', () => {
+    for (const host of ['100.64.0.1', '100.127.255.254', '10.0.0.5', '172.16.0.1', '172.31.9.9', '192.168.1.20', '127.0.0.1', '169.254.1.1', 'localhost', 'LOCALHOST', 'box.TS.NET', '[fd7a:115c:a1e0::1]']) {
+      expect(isSiteDoor(`https://${host}`), host).toBe(false);
+    }
+    for (const host of ['100.63.0.1', '100.128.0.1', '172.32.0.1', '11.0.0.1', '8.8.8.8']) {
+      expect(isSiteDoor(`https://${host}`), host).toBe(true);
+    }
+  });
   it('reads the two openings the desktop writes as a call for a sign-in', () => {
     expect(needsSignIn(SIGN_IN_NEEDED)).toBe(true);
     expect(needsSignIn(SIGNED_OUT)).toBe(true);
@@ -130,13 +130,13 @@ describe('the return from the browser', () => {
 
   it('swaps the code for a token when the state is ours, keeps it, and clears the verifier', async () => {
     const { state, challenge } = await start();
-    const verifier = JSON.parse(session.get('pronis-link-pending') ?? '{}').verifier;
+    const verifier = JSON.parse(store.get('pronis-link-pending') ?? '{}').verifier;
     expect(await challengeFor(verifier)).toBe(challenge);
     const post = reply(200, { token: 'pdt_x', login: 'a@b.c', device: 'Pronis on Android' });
     expect(await finishLink(`pronis://link?code=pdc_1&state=${state}`, post)).toEqual({ site: 'https://friend.example', login: 'a@b.c' });
     expect(doorToken()).toBe('pdt_x');
     expect(savedDoor()).toBe('https://friend.example');
-    expect(session.size).toBe(0);
+    expect(store.has('pronis-link-pending')).toBe(false);
     const [url, init] = (post as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
     expect(url).toBe('https://friend.example/app/token');
     expect(JSON.parse((init as RequestInit).body as string)).toEqual({ code: 'pdc_1', verifier });
@@ -149,7 +149,25 @@ describe('the return from the browser', () => {
     expect(await finishLink('pronis://link?code=c&state=forged', post)).toBeNull();
     expect(post).not.toHaveBeenCalled();
     expect(doorToken()).toBe('');
-    expect(session.size).toBe(1);
+    expect(store.has('pronis-link-pending')).toBe(true);
+  });
+
+  it('refuses a token without the device prefix with a plain message instead of keeping it', async () => {
+    const { state } = await start();
+    await expect(finishLink(`pronis://link?code=c&state=${state}`, reply(200, { token: 'sk-not-ours' }))).rejects.toThrow('unexpected key');
+    expect(doorToken()).toBe('');
+    expect(linkPending()).toBe(false);
+  });
+
+  it('survives the app being killed (kept in localStorage) and expires after ten minutes', async () => {
+    const { state } = await start();
+    expect(linkPending()).toBe(true);
+    const saved = JSON.parse(store.get('pronis-link-pending') ?? '{}');
+    expect(typeof saved.at).toBe('number');
+    store.set('pronis-link-pending', JSON.stringify({ ...saved, at: Date.now() - 11 * 60 * 1000 }));
+    expect(await finishLink(`pronis://link?code=c&state=${state}`, reply(200, { token: 'pdt_x' }))).toBeNull();
+    expect(store.has('pronis-link-pending')).toBe(false);
+    expect(doorToken()).toBe('');
   });
 
   it('says so when the person pressed Cancel or the code is refused, and keeps no token', async () => {
@@ -206,15 +224,26 @@ describe('signing out', () => {
   it('a 401 signed_out clears the token and tells the app; any other 401 does not', async () => {
     const heard = vi.fn();
     vi.stubGlobal('window', { dispatchEvent: heard });
+    saveDoor('https://friend.example');
     saveDoorToken('pdt_x');
     const other = new Response(JSON.stringify({ error: { type: 'unauthenticated' } }), { status: 401 });
-    expect(await handleSignedOut(other)).toBe(false);
+    expect(await handleSignedOut(other, 'https://friend.example/agent/x')).toBe(false);
     expect(doorToken()).toBe('pdt_x');
     const out = new Response(JSON.stringify({ error: { type: 'signed_out' } }), { status: 401 });
-    expect(await handleSignedOut(out)).toBe(true);
+    expect(await handleSignedOut(out, 'https://friend.example/agent/x')).toBe(true);
     expect(doorToken()).toBe('');
     expect(heard).toHaveBeenCalledTimes(1);
-    vi.unstubAllGlobals();
+    vi.stubGlobal('window', undefined);
+  });
+  it('a signed_out from another origin never clears the door token, and the token goes to the door origin only', async () => {
+    saveDoor('https://friend.example');
+    saveDoorToken('pdt_x');
+    const out = () => new Response(JSON.stringify({ error: { type: 'signed_out' } }), { status: 401 });
+    expect(await handleSignedOut(out(), 'https://settings-api.example/v1/models')).toBe(false);
+    expect(doorToken()).toBe('pdt_x');
+    expect(doorTokenFor('https://friend.example/agent/v1/models')).toBe('pdt_x');
+    expect(doorTokenFor('https://settings-api.example/v1/models')).toBe('');
+    expect(doorTokenFor('/v1/models')).toBe('');
   });
 });
 
@@ -227,5 +256,12 @@ describe('the desktop token for the webview', () => {
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(store.size).toBe(0);
     expect(await doorAuth()).toEqual({ Authorization: 'Bearer pdt_d' });
+  });
+  it('is read again after the source changes', async () => {
+    const invoke = vi.fn().mockResolvedValueOnce('pdt_a').mockResolvedValueOnce(null);
+    expect(await desktopDoorToken(invoke)).toBe('pdt_a');
+    forgetDesktopDoorToken();
+    expect(await desktopDoorToken(invoke)).toBe('');
+    expect(invoke).toHaveBeenCalledTimes(2);
   });
 });

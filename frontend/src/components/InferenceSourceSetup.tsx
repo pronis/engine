@@ -45,11 +45,14 @@ export async function persistAndStartInferenceSource(
   try {
     await persist(source);
     persisted = true;
+    // A new source is saved: the webview re-reads which token, if any, belongs to it.
+    forgetDesktopDoorToken();
     await start();
   } catch (error) {
     if (persisted) {
       await rollback().catch(() => {});
     }
+    forgetDesktopDoorToken();
     throw error;
   }
 }
