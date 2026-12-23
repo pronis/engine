@@ -17,6 +17,41 @@ export function previewText(markdown: string): string {
 
 const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
+const webNotifyAvailable = () =>
+  typeof window !== 'undefined' && !inShell() && 'Notification' in window;
+
+/** Browser build: ask once, from a user gesture (the first send); never from a background event. */
+export function askWebNotifyPermission(): void {
+  if (!webNotifyAvailable() || Notification.permission !== 'default') return;
+  void Notification.requestPermission();
+}
+
+let titleFlagged = false;
+function flagTabTitle(): void {
+  if (titleFlagged) return;
+  titleFlagged = true;
+  document.title = `(1) ${document.title}`;
+  const restore = () => {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', restore);
+    document.title = document.title.replace(/^\(1\) /, '');
+    titleFlagged = false;
+  };
+  document.addEventListener('visibilitychange', restore);
+}
+
+/** Hidden browser tab: Web Notification when the user granted it, plus a title flag either way. */
+function notifyInBrowser(title: string, body: string): void {
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return;
+  flagTabTitle();
+  if (!webNotifyAvailable() || Notification.permission !== 'granted') return;
+  try {
+    new Notification(title, { body });
+  } catch {
+    // a notification is a courtesy; never break the caller over it
+  }
+}
+
 /**
  * One system notification while the app is in the background; silent in front.
  * The Android build runs with VITE_REMOTE_AGENT, so `isTauri()` is false there: test the shell
@@ -27,7 +62,8 @@ const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNAL
  * window, the plugin's onAction is mobile-only.
  */
 export async function notifyWhenAway(title: string, body: string): Promise<void> {
-  if (!inShell() || !body) return;
+  if (!body) return;
+  if (!inShell()) return notifyInBrowser(title, body);
   const away =
     document.visibilityState === 'hidden' ||
     (!import.meta.env.VITE_REMOTE_AGENT && !document.hasFocus());

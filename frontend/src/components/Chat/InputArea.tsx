@@ -7,7 +7,7 @@ import { answerAfter, streamChat, streamResearch, readNotice } from '../../lib/s
 import { ChatError, MODEL_DOWN, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline, waitingOwnerNote } from '../../lib/chat-error';
 import { savedLang } from '../../lib/guestGuide';
 import { registry, useSource } from '../../lib/sources';
-import { notifyAnswerReady } from '../../lib/answer-notify';
+import { askWebNotifyPermission, notifyAnswerReady } from '../../lib/answer-notify';
 import { extractDocumentText, fetchSavings, transcribeAudio } from '../../lib/api';
 import {
   ATTACH_ACCEPT,
@@ -301,6 +301,7 @@ export function InputArea() {
   const sendMessage = useCallback(async (resent?: string) => {
     const content = resent ?? composeMessage(input, attachments);
     if (!content || streamState.isStreaming || (attachStatus && resent === undefined)) return;
+    askWebNotifyPermission();
     // offline, the model list never came: the message waits and gets a model when it is sent
     if (!selectedModel && !apiOffline()) {
       toast.error('Pick a model first (⌘K)');

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle, ChevronDown, ChevronUp, Clock, XCircle } from 'lucide-react';
+import { notifyWhenAway } from '../../lib/answer-notify';
 import { approveAction, denyAction } from '../../lib/api';
 import type { PendingApproval } from '../../lib/api';
 import { registry, useSource } from '../../lib/sources';
@@ -49,7 +50,9 @@ export function useApprovalCardDuringChat(streaming: boolean): void {
   useEffect(() => {
     const fresh = pending.filter((a) => !seen.current.has(a.id));
     fresh.forEach((a) => seen.current.add(a.id));
-    if (streaming && fresh.length) openDock('approvals');
+    if (!streaming) return;
+    if (fresh.length) openDock('approvals');
+    fresh.forEach((a) => void notifyWhenAway('Approval needed', `${a.action_type}: ${a.description}`.slice(0, 100)));
   }, [pending, streaming, openDock]);
 }
 
