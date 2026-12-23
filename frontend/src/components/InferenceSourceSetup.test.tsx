@@ -179,6 +179,22 @@ describe('a friend\'s Pronis as a first-run choice', () => {
     expect(readModel).not.toHaveBeenCalled();
   });
 
+  it('asks for a sign-in when a friend\'s website (https, no port) refuses an unsigned app', async () => {
+    const msg = 'Your friend’s Pronis has a website. Sign in there to connect this computer.';
+    const result = await friendSource('https://friend.example', async () => { throw new Error(msg); });
+    expect(result).toEqual({ signIn: 'https://friend.example', problem: msg });
+    // a signed-out token on the same site is asked the same way
+    const out = await friendSource('https://friend.example', async () => { throw new Error('Signed out of your friend’s Pronis: sign in again.'); });
+    expect('signIn' in out && out.signIn).toBe('https://friend.example');
+  });
+
+  it('never offers a sign-in for a tailnet door, even when the text matches', async () => {
+    const msg = 'Your friend’s Pronis has a website. Sign in there to connect this computer.';
+    for (const door of ['https://box.tail1234.ts.net', 'https://friend.example:18710']) {
+      expect(await friendSource(door, async () => { throw new Error(msg); })).toEqual({ problem: msg });
+    }
+  });
+
   it('stages the door source through the one persist path, with the door flag', async () => {
     const persist = vi.fn(async () => {});
     const start = vi.fn(async () => {});

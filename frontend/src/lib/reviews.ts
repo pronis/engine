@@ -1,5 +1,5 @@
 import { doorOf } from './androidUpdate';
-import { engineUrl } from './door';
+import { doorAuth, engineUrl } from './door';
 import { isTauri } from './api';
 import { remoteGuestMode } from './guest';
 import type { Lang } from './guestGuide';
@@ -65,7 +65,7 @@ export async function shareChat(
     const flagged = flaggedId === undefined ? -1 : ids.indexOf(flaggedId);
     const res = await fetch(`${door}/reviews`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...(await doorAuth()) },
       body: JSON.stringify({
         conversation: turns,
         model: (conversation.model ?? '').slice(0, SHORT_MAX),
@@ -93,7 +93,7 @@ export async function fetchOwner(door: string): Promise<string> {
     }
   };
   try {
-    const res = await fetch(`${door}/reviews/owner`);
+    const res = await fetch(`${door}/reviews/owner`, { headers: await doorAuth() });
     if (!res.ok) return stored();
     const data = await res.json();
     const name = typeof data?.owner === 'string' ? data.owner.trim() : '';

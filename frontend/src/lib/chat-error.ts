@@ -54,8 +54,8 @@ export function waitingOwnerNote(lang: Lang, owner: string, web: boolean = webBu
       : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. It may be off or restarting. Messages you send stay on this device and go out when it answers.`;
   }
   return lang === 'fr'
-    ? `En attente de l’ordinateur de ${who || 'l’hôte'}. Vérifiez que Tailscale est activé sur cet appareil ; sinon il est peut-être éteint ou en train de redémarrer. Les messages que vous envoyez restent sur cet appareil et partent quand il répond.`
-    : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. Check that Tailscale is on on this device; otherwise it may be off or restarting. Messages you send stay on this device and go out when it answers.`;
+    ? `En attente de l’ordinateur de ${who || 'l’hôte'}. Vérifiez que Tailscale est activé sur cet appareil (sauf si vous êtes connecté par le site web) ; sinon il est peut-être éteint ou en train de redémarrer. Les messages que vous envoyez restent sur cet appareil et partent quand il répond.`
+    : `Waiting for ${who ? `${who}’s` : 'the owner’s'} computer. Check that Tailscale is on on this device (unless you signed in on the website); otherwise it may be off or restarting. Messages you send stay on this device and go out when it answers.`;
 }
 
 export const WAITING_MARK: Record<Lang, string> = {
@@ -107,8 +107,8 @@ export const BY_CODE: Record<string, Text> = {
     fr: 'Trop de requêtes. Patientez un instant et réessayez.',
   },
   unauthenticated: {
-    en: 'You are signed out. Sign in again (Tailscale) and retry.',
-    fr: 'Vous êtes déconnecté. Reconnectez-vous (Tailscale) puis réessayez.',
+    en: 'You are signed out. Sign in again (Tailscale, or your friend’s website) and retry.',
+    fr: 'Vous êtes déconnecté. Reconnectez-vous (Tailscale, ou le site de votre ami) puis réessayez.',
   },
   not_a_guest: {
     en: 'This account is not on the owner’s guest list.',

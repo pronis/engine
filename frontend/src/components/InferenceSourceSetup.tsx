@@ -6,7 +6,7 @@ import {
   startBackend,
   type InferenceSource,
 } from '../lib/api';
-import { doorModel, normalizeDoor } from '../lib/door';
+import { doorModel, forgetDesktopDoorToken, isSiteDoor, needsSignIn, normalizeDoor } from '../lib/door';
 
 export type InferenceSetupStep = 'choose' | 'ollama' | 'custom' | 'friend';
 export type InferenceSetupAction = 'choose_ollama' | 'choose_custom' | 'choose_friend' | 'back';
@@ -119,7 +119,7 @@ export function InferenceSourceChooser({
               A friend's Pronis
             </span>
             <span className="block text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Use the AI that runs on a friend's computer. Nothing is installed or downloaded here. You need their address and Tailscale.
+              Use the AI that runs on a friend's computer. Nothing is installed or downloaded here. You need their address: Tailscale, or their website to sign in with.
             </span>
           </span>
         </button>
@@ -363,7 +363,7 @@ export function CustomEndpointSetup({
 export async function friendSource(
   text: string,
   readModel: (door: string) => Promise<string>,
-): Promise<{ source: InferenceSourceSubmission } | { problem: string }> {
+): Promise<{ source: InferenceSourceSubmission } | { problem: string } | { signIn: string; problem: string }> {
   const door = normalizeDoor(text);
   if (!door) {
     return { problem: "That does not look like an address. It starts with https:// and is shown on your friend's Sharing panel." };
@@ -372,7 +372,29 @@ export async function friendSource(
     const model = await readModel(door);
     return { source: { kind: 'custom', host: door, model, engine: 'lmstudio', door: true } };
   } catch (err) {
-    return { problem: err instanceof Error ? err.message : String(err) };
+    const problem = err instanceof Error ? err.message : String(err);
+    // A friend's website, not a tailnet door: the way in is a sign-in in the browser.
+    return needsSignIn(problem) && isSiteDoor(door) ? { signIn: door, problem } : { problem };
+  }
+}
+
+async function linkDoor(door: string): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  try {
+    await invoke('link_door', { door });
+  } catch (e) {
+    throw new Error(typeof e === 'string' ? e : e instanceof Error ? e.message : 'The sign-in did not finish.');
+  } finally {
+    forgetDesktopDoorToken();
+  }
+}
+
+async function cancelLink(): Promise<void> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('cancel_link_door');
+  } catch {
+    // nothing is waiting, or not in the desktop app
   }
 }
 
@@ -382,37 +404,67 @@ export function FriendDoorSetup({
   busy = false,
   error = '',
   readModel = doorModel,
+  link = linkDoor,
+  cancel = cancelLink,
 }: {
   onCancel: () => void;
   onConfirm: (source: InferenceSourceSubmission) => void;
   busy?: boolean;
   error?: string;
   readModel?: (door: string) => Promise<string>;
+  link?: (door: string) => Promise<void>;
+  cancel?: () => Promise<void>;
 }) {
   const [text, setText] = useState('');
   const [reading, setReading] = useState(false);
   const [problem, setProblem] = useState('');
+  // The address is a friend's website: the person signs in there, in the browser, then the read runs again with the token.
+  const [signIn, setSignIn] = useState('');
+  const [waiting, setWaiting] = useState(false);
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
+  const read = async () => {
     setReading(true);
     setProblem('');
     const result = await friendSource(text, readModel);
     setReading(false);
-    if ('problem' in result) setProblem(result.problem);
-    else onConfirm(result.source);
+    if ('source' in result) {
+      setSignIn('');
+      onConfirm(result.source);
+    } else {
+      setSignIn('signIn' in result ? result.signIn : '');
+      setProblem(result.problem);
+    }
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void read();
+  };
+
+  const signInNow = async () => {
+    setWaiting(true);
+    setProblem('');
+    try {
+      await link(signIn);
+    } catch (err) {
+      setWaiting(false);
+      setProblem(err instanceof Error ? err.message : String(err));
+      return;
+    }
+    setWaiting(false);
+    await read();
   };
 
   return (
     <SetupFrame>
-      <BackButton onClick={onCancel} label="Cancel" disabled={busy || reading} />
-      <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-4">
+      <BackButton onClick={() => { void cancel(); onCancel(); }} label="Cancel" disabled={busy || reading} />
+      <form onSubmit={submit} className="flex flex-col gap-4">
         <div>
           <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--color-text)' }}>
             Connect to a friend's Pronis
           </h2>
           <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Your friend shows their address on their Sharing panel. Tailscale must be signed in on this computer with the account they added. Nothing is installed or downloaded.
+            Your friend shows their address on their Sharing panel. Either Tailscale is signed in on this computer with the account they added, or the address is your friend's website (no Tailscale needed): you sign in there in your browser. Nothing is installed or downloaded.
           </p>
         </div>
         <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
@@ -423,16 +475,32 @@ export function FriendDoorSetup({
             required
             autoCapitalize="none"
             value={text}
-            onChange={(event) => { setText(event.target.value); setProblem(''); }}
-            placeholder="https://friend-box.example:18710"
+            onChange={(event) => { setText(event.target.value); setProblem(''); setSignIn(''); }}
+            placeholder="https://friend-box.example"
             className="block w-full mt-1.5 px-3 py-2 rounded-lg text-sm outline-none"
             style={{ background: 'var(--color-surface)', color: 'var(--color-text)', border: '1px solid var(--color-border)' }}
           />
         </label>
         {(problem || error) && <SetupError message={problem || error} />}
+        {signIn && !waiting && (
+          <button
+            type="button"
+            onClick={() => void signInNow()}
+            className="w-full py-3 px-4 rounded-xl font-semibold text-sm cursor-pointer"
+            style={{ background: 'var(--color-accent)', color: 'white' }}
+          >
+            Sign in
+          </button>
+        )}
+        {waiting && (
+          <div role="status" className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg text-sm" style={{ border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
+            <span className="flex items-center gap-2"><Loader2 size={16} className="animate-spin" />Finish signing in in your browser…</span>
+            <button type="button" onClick={() => void cancel()} className="underline cursor-pointer">Cancel</button>
+          </div>
+        )}
         <button
           type="submit"
-          disabled={busy || reading || !text.trim()}
+          disabled={busy || reading || waiting || !text.trim()}
           className="w-full py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
           style={{ background: 'var(--color-accent)', color: 'white' }}
         >

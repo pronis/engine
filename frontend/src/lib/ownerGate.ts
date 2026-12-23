@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from 'react';
 import { doorOf } from './androidUpdate';
 import { isTauri } from './api';
-import { engineUrl } from './door';
+import { doorAuth, engineUrl } from './door';
 
 const ASK_TIMEOUT_MS = 8000;
 // A check the door never answered (Tailscale still connecting at cold start: `online` never fires
@@ -78,7 +78,7 @@ export async function ownerDoor(): Promise<string | null> {
 export async function askDoor(door: string, get: typeof fetch = fetch): Promise<boolean | null> {
   let res: Response;
   try {
-    res = await get(`${door}/owner`, { cache: 'no-store', signal: AbortSignal.timeout(ASK_TIMEOUT_MS) });
+    res = await get(`${door}/owner`, { cache: 'no-store', headers: await doorAuth(), signal: AbortSignal.timeout(ASK_TIMEOUT_MS) });
   } catch {
     return null;
   }

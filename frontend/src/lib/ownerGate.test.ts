@@ -8,7 +8,7 @@ let tauri = false;
 let guestDoor: string | null = null;
 const startTalk = vi.fn();
 const stopTalk = vi.fn();
-vi.mock('./door', () => ({ engineUrl: () => engine }));
+vi.mock('./door', () => ({ engineUrl: () => engine, doorAuth: async () => ({}) }));
 vi.mock('./api', () => ({ isTauri: () => tauri }));
 vi.mock('./talkLive', () => ({ startTalk, stopTalk }));
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => guestDoor }));
