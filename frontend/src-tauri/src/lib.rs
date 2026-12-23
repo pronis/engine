@@ -277,26 +277,38 @@ fn recorded_engine(text: &str) -> Option<(u32, u16)> {
     Some((pid, port))
 }
 
-/// Whether `pid` still runs the engine this app spawned, so a recycled pid reads as gone.
-#[cfg(target_os = "linux")]
+/// Whether `pid` still runs the engine this app spawned: `jarvis serve` with this app's
+/// OPENJARVIS_HOME, so a recycled pid, or a person's own `jarvis serve`, reads as not ours.
 fn engine_pid_alive(pid: u32) -> bool {
-    std::fs::read(format!("/proc/{pid}/cmdline"))
-        .map(|c| is_engine_cmdline(&String::from_utf8_lossy(&c).replace('\0', " ")))
-        .unwrap_or(false)
+    engine_pid_alive_in(pid, &app_engine_home())
 }
 
+#[cfg(target_os = "linux")]
+fn engine_pid_alive_in(pid: u32, home: &std::path::Path) -> bool {
+    let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+    let want = format!("OPENJARVIS_HOME={}", home.display());
+    is_engine_cmdline(&String::from_utf8_lossy(&cmd).replace('\0', " "))
+        && env.split(|b| *b == 0).any(|v| v == want.as_bytes())
+}
+
+/// `ps e` appends the environment to the command line (own processes only).
 #[cfg(target_os = "macos")]
-fn engine_pid_alive(pid: u32) -> bool {
+fn engine_pid_alive_in(pid: u32, home: &std::path::Path) -> bool {
+    let want = format!("OPENJARVIS_HOME={}", home.display());
     std::process::Command::new("ps")
-        .args(["-p", &pid.to_string(), "-o", "command="])
+        .args(["eww", "-p", &pid.to_string(), "-o", "command="])
         .output()
-        .map(|o| o.status.success() && is_engine_cmdline(&String::from_utf8_lossy(&o.stdout)))
+        .map(|o| {
+            let line = String::from_utf8_lossy(&o.stdout);
+            o.status.success() && is_engine_cmdline(&line) && line.split_whitespace().any(|w| w == want)
+        })
         .unwrap_or(false)
 }
 
 /// Windows: the job object ends the engine with the app, even on a crash, so a record is always stale.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn engine_pid_alive(_pid: u32) -> bool {
+fn engine_pid_alive_in(_pid: u32, _home: &std::path::Path) -> bool {
     false
 }
 
@@ -687,9 +699,8 @@ async fn stop_recorded_engine(grace: Duration) {
         while engine_pid_alive(pid) && tokio::time::Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        if engine_pid_alive(pid) {
-            let _ = run_group_signal("KILL", pid);
-        }
+        // Also reaches a grandchild still running after the leader exited, as `stop_group` does.
+        let _ = run_group_signal("KILL", pid);
     }
     #[cfg(not(unix))]
     let _ = grace;
@@ -7469,6 +7480,28 @@ mod tests {
         // This test process is alive but is not `jarvis serve`: a recycled pid must read as gone.
         assert!(!crate::engine_pid_alive(std::process::id()));
         assert!(!crate::engine_pid_alive(u32::MAX));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_jarvis_serve_is_ours_only_with_this_apps_engine_home() {
+        let home = std::path::Path::new("/tmp/app-home-test/engine");
+        let spawn = |h: &str| {
+            std::process::Command::new("sh")
+                .args(["-c", "sleep 5; true", "jarvis", "serve"])
+                .env("OPENJARVIS_HOME", h)
+                .spawn()
+                .unwrap()
+        };
+        let mut ours = spawn("/tmp/app-home-test/engine");
+        let mut theirs = spawn("/home/someone/.openjarvis");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(crate::engine_pid_alive_in(ours.id(), home));
+        assert!(!crate::engine_pid_alive_in(theirs.id(), home));
+        let _ = ours.kill();
+        let _ = theirs.kill();
+        let _ = ours.wait();
+        let _ = theirs.wait();
     }
 
     #[test]
