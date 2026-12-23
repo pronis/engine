@@ -298,7 +298,7 @@ export function InputArea() {
   const apiOffline = () => offlineKnown(apiSeenOk.current);
   const offlineNow = api.state === 'offline' && apiOffline();
 
-  const sendMessage = useCallback(async (resent?: string) => {
+  const sendMessage = useCallback(async (resent?: string, gesture = false) => {
     const content = resent ?? composeMessage(input, attachments);
     if (!content || streamState.isStreaming || (attachStatus && resent === undefined)) return;
     // offline, the model list never came: the message waits and gets a model when it is sent
@@ -306,6 +306,8 @@ export function InputArea() {
       toast.error('Pick a model first (⌘K)');
       return;
     }
+    // only a send the person just made, accepted by the checks above, may raise the browser prompt
+    if (gesture) askWebNotifyPermission();
     const pictures =
       resent === undefined
         ? attachments.flatMap((a) => (a.kind === 'picture' && a.url ? [{ name: a.name, url: a.url }] : []))
@@ -824,8 +826,7 @@ export function InputArea() {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (sendsOnEnter(e)) {
       e.preventDefault();
-      askWebNotifyPermission();
-      sendMessage();
+      sendMessage(undefined, true);
     }
   };
 
@@ -983,10 +984,7 @@ export function InputArea() {
               reason={micReason}
             />
             <button
-              onClick={() => {
-                askWebNotifyPermission();
-                void sendMessage();
-              }}
+              onClick={() => sendMessage(undefined, true)}
               disabled={streamState.isStreaming || (!input.trim() && !attachments.length) || !!attachStatus || modelLoading || (!selectedModel && !offlineNow)}
               title={selectedModel || offlineNow ? 'Send message' : 'Pick a model first (⌘K)'}
               className={SEND_BUTTON_CLASS}

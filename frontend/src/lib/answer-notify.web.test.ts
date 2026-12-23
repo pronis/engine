@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { askWebNotifyPermission, notifyWhenAway } from './answer-notify';
-import { notifyApprovalWaiting } from '../components/Dock/ApprovalsTab';
+import { notifyApprovalWaiting, onFreshApprovals } from '../components/Dock/ApprovalsTab';
 
 const overTalk = vi.hoisted(() => {
   // importing the dock pulls in modules that read localStorage at load
@@ -81,7 +81,7 @@ describe('web notifications', () => {
   it('hidden + granted builds a Notification and flags the tab title', async () => {
     setup('granted');
     await notifyWhenAway('Answer ready', 'hi');
-    expect(made).toEqual([{ title: 'Answer ready', opts: { body: 'hi', tag: 'Answer ready' } }]);
+    expect(made).toEqual([{ title: 'Answer ready', opts: { body: 'hi', tag: 'pronis-answer' } }]);
     expect(doc.title).toBe('(1) Chat');
     visibility = 'visible';
     listeners.visibilitychange.slice().forEach((f) => f());
@@ -120,7 +120,23 @@ describe('web notifications', () => {
     askWebNotifyPermission();
     askWebNotifyPermission();
     expect(requestPermission).toHaveBeenCalledTimes(1);
-    expect(store.size).toBe(1);
+  });
+
+  it('remembers the ask only after the prompt returns', async () => {
+    setup('default');
+    let answer!: (v: string) => void;
+    requestPermission.mockImplementationOnce(() => new Promise((r) => { answer = r; }));
+    askWebNotifyPermission();
+    expect(store.size).toBe(0);
+    answer('granted');
+    await vi.waitFor(() => expect(store.size).toBe(1));
+  });
+
+  it('still asks when localStorage throws', () => {
+    setup('default');
+    vi.stubGlobal('localStorage', { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('blocked'); } });
+    askWebNotifyPermission();
+    expect(requestPermission).toHaveBeenCalledTimes(1);
   });
 
   it('does not ask when asked before, not default, or in the Tauri shell', () => {
@@ -137,9 +153,10 @@ describe('web notifications', () => {
 
   it('a rejected permission request does not escape', async () => {
     setup('default');
+    // an unhandled rejection would fail the whole vitest run
     requestPermission.mockRejectedValueOnce(new Error('blocked'));
     expect(() => askWebNotifyPermission()).not.toThrow();
-    await Promise.resolve();
+    await new Promise((r) => setTimeout(r, 0));
   });
 
   it('a throwing constructor does not crash and the title is still flagged', async () => {
@@ -159,21 +176,28 @@ describe('web notifications', () => {
     expect(lastInstance!.close).toHaveBeenCalled();
   });
 
-  it('uses the service worker registration when one controls the page', async () => {
+  it('uses the registration even when no worker controls the page yet', async () => {
     setup('granted');
     const showNotification = vi.fn(async () => {});
     vi.stubGlobal('navigator', {
-      serviceWorker: { controller: {}, ready: Promise.resolve({ showNotification }) },
+      serviceWorker: { controller: null, getRegistration: async () => ({ showNotification }) },
     });
-    await notifyWhenAway('a', 'x');
-    expect(showNotification).toHaveBeenCalledWith('a', { body: 'x', tag: 'a' });
+    await notifyWhenAway('Answer ready', 'x');
+    expect(showNotification).toHaveBeenCalledWith('Answer ready', { body: 'x', tag: 'pronis-answer', renotify: true });
     expect(made).toEqual([]);
+  });
+
+  it('no registration: plain Notification', async () => {
+    setup('granted');
+    vi.stubGlobal('navigator', { serviceWorker: { controller: null, getRegistration: async () => undefined } });
+    await notifyWhenAway('a', 'x');
+    expect(made.length).toBe(1);
   });
 
   it('a failing service worker call does not crash', async () => {
     setup('granted');
     vi.stubGlobal('navigator', {
-      serviceWorker: { controller: {}, ready: Promise.reject(new Error('no sw')) },
+      serviceWorker: { getRegistration: async () => { throw new Error('no sw'); } },
     });
     await expect(notifyWhenAway('a', 'x')).resolves.toBeUndefined();
   });
@@ -215,7 +239,7 @@ describe('approval waiting notification', () => {
     setup('granted');
     await notifyApprovalWaiting(true);
     expect(made).toEqual([
-      { title: 'Approval needed', opts: { body: 'An action is waiting for your approval', tag: 'Approval needed' } },
+      { title: 'Approval needed', opts: { body: 'An action is waiting for your approval', tag: 'pronis-approval' } },
     ]);
   });
 
@@ -236,5 +260,20 @@ describe('approval waiting notification', () => {
     overTalk.on = true;
     await notifyApprovalWaiting(true);
     expect(made).toEqual([]);
+  });
+
+  it('the hook body: opens the dock and notifies once per fresh batch, not for seen rows', async () => {
+    setup('granted');
+    const openDock = vi.fn();
+    const seen = new Set<string>(['a']);
+    const row = (id: string) => ({ id }) as never;
+    onFreshApprovals([row('a')], seen, true, openDock);
+    expect(openDock).not.toHaveBeenCalled();
+    onFreshApprovals([row('a'), row('b'), row('c')], seen, true, openDock);
+    await vi.waitFor(() => expect(made.length).toBe(1));
+    expect(openDock).toHaveBeenCalledWith('approvals');
+    expect(seen.has('c')).toBe(true);
+    onFreshApprovals([row('d')], seen, false, openDock);
+    expect(openDock).toHaveBeenCalledTimes(1);
   });
 });

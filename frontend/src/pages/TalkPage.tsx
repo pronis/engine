@@ -7,6 +7,7 @@ import {
   TALK_MARK, answeringView, deleteFrame, editFrame, lastAsked, partsOf, shownMessages, stopping, submitFrame,
   type LinkStatus, type TalkApproval, type TalkMessage, type TalkPart,
 } from '../lib/talk';
+import { askWebNotifyPermission } from '../lib/answer-notify';
 import { answerApproval, leaveView, sendTalk, startTalk, useTalkLive } from '../lib/talkLive';
 
 const STATUS_WORDS: Record<LinkStatus, string> = {
@@ -98,7 +99,10 @@ export default function TalkPage() {
   const halt = stopping(talk);
   const submit = () => {
     const frame = submitFrame(talk, draft, live);
-    if (frame && ask(frame) && frame.type === 'chat') setDraft('');
+    if (frame && ask(frame) && frame.type === 'chat') {
+      setDraft('');
+      askWebNotifyPermission();
+    }
   };
 
   return (

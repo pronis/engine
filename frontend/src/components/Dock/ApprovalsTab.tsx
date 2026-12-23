@@ -33,21 +33,36 @@ export function usePendingApprovals(): PendingApproval[] {
 }
 
 /**
- * A chat run that asks for an approval waits on the card, and the dock may be
- * collapsed or on another tab: while a chat streams, poll the queue every 2s
- * (the shared probe runs every 10s) and open the approvals tab when a new row
- * shows up, so the staff member sees what the run is waiting for.
- */
-/**
  * Browser build only: the shell keeps its own behaviour, and the owner web build already gets
  * "Approval needed" from talkLive over the Talk socket. The body is fixed: the description can
  * hold a shell command or a path, which an OS notification would show on a lock screen.
  */
 export async function notifyApprovalWaiting(streaming: boolean): Promise<void> {
   if (!streaming || inShell() || approvalsOverTalk()) return;
-  await notifyWhenAway('Approval needed', 'An action is waiting for your approval');
+  await notifyWhenAway('Approval needed', 'An action is waiting for your approval', 'pronis-approval');
 }
 
+/** Marks the rows as seen; a fresh one during a chat opens the dock and notifies once per batch. */
+export function onFreshApprovals(
+  pending: PendingApproval[],
+  seen: Set<string>,
+  streaming: boolean,
+  openDock: (tab: 'approvals') => void,
+): void {
+  const fresh = pending.filter((a) => !seen.has(a.id));
+  fresh.forEach((a) => seen.add(a.id));
+  if (streaming && fresh.length) {
+    openDock('approvals');
+    void notifyApprovalWaiting(streaming);
+  }
+}
+
+/**
+ * A chat run that asks for an approval waits on the card, and the dock may be
+ * collapsed or on another tab: while a chat streams, poll the queue every 2s
+ * (the shared probe runs every 10s) and open the approvals tab when a new row
+ * shows up, so the staff member sees what the run is waiting for.
+ */
 export function useApprovalCardDuringChat(streaming: boolean): void {
   const pending = usePendingApprovals();
   const openDock = useAppStore((s) => s.openDock);
@@ -58,12 +73,7 @@ export function useApprovalCardDuringChat(streaming: boolean): void {
     return () => clearInterval(id);
   }, [streaming]);
   useEffect(() => {
-    const fresh = pending.filter((a) => !seen.current.has(a.id));
-    fresh.forEach((a) => seen.current.add(a.id));
-    if (streaming && fresh.length) {
-      openDock('approvals');
-      void notifyApprovalWaiting(streaming);
-    }
+    onFreshApprovals(pending, seen.current, streaming, openDock);
   }, [pending, streaming, openDock]);
 }
 
