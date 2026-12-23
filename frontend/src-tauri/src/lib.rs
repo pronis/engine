@@ -7,7 +7,6 @@ use tauri_plugin_autostart::MacosLauncher;
 use tokio::sync::Mutex;
 
 const OLLAMA_PORT: u16 = 11434;
-const JARVIS_PORT: u16 = 8000;
 #[cfg(not(all(target_os = "windows", target_arch = "aarch64")))]
 const DESKTOP_UV_SYNC_COMMAND: &str =
     "uv sync --extra desktop --extra inference-cloud --extra inference-google --group desktop-native --inexact";
@@ -143,7 +142,7 @@ struct BootPlan {
     model_to_pull: Option<String>,
     /// Optional `(engine_key, bare_host)` override for a custom endpoint,
     /// e.g. `("lmstudio", "http://localhost:1234")`. Written into
-    /// ~/.openjarvis/config.toml so `jarvis serve` picks it up.
+    /// config.toml in the app's engine home so `jarvis serve` picks it up.
     engine_host: Option<(String, String)>,
     /// Args appended after `uv run jarvis serve --port <port>`.
     serve_args: Vec<String>,
@@ -218,6 +217,145 @@ fn ready_path(plan: &BootPlan) -> &'static str {
     } else {
         "/health"
     }
+}
+
+/// The port the engine this app starts listens on, decided once: our own engine from an
+/// earlier run (named by `desktop-engine.json`), else 8000, else any free port, so a machine that
+/// already runs its own engine on 8000 is never attached to.
+fn jarvis_port() -> u16 {
+    static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *PORT.get_or_init(|| {
+        let state = std::fs::read_to_string(engine_state_path()).ok();
+        let bind_8000 = std::net::TcpListener::bind(("127.0.0.1", 8000)).is_ok();
+        decide_port(state.as_deref(), pid_alive, bind_8000, || {
+            std::net::TcpListener::bind(("127.0.0.1", 0))
+                .and_then(|l| l.local_addr())
+                .map(|a| a.port())
+                .unwrap_or(8000)
+        })
+    })
+}
+
+/// Where the app records the engine it spawned (`{"pid", "port"}`), so a later launch
+/// finds it again if the app crashed and left it running.
+fn engine_state_path() -> std::path::PathBuf {
+    app_engine_home().join("desktop-engine.json")
+}
+
+/// Atomic: temp file, then rename.
+fn write_engine_state_at(path: &std::path::Path, pid: u32, port: u16) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    let body = serde_json::json!({ "pid": pid, "port": port }).to_string();
+    std::fs::write(&tmp, body + "\n")
+        .and_then(|_| std::fs::rename(&tmp, path))
+        .map_err(|e| format!("Could not record the engine: {e}"))
+}
+
+/// Pure port decision over `desktop-engine.json`'s text, a pid check, whether 8000 binds and a
+/// free-port source.
+fn decide_port(
+    server_json: Option<&str>,
+    alive: impl Fn(u32) -> bool,
+    bind_8000_ok: bool,
+    free_port: impl FnOnce() -> u16,
+) -> u16 {
+    let ours = server_json
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
+        .and_then(|v| {
+            let pid = u32::try_from(v.get("pid")?.as_u64()?).ok()?;
+            let port = u16::try_from(v.get("port")?.as_u64()?).ok()?;
+            (port != 0 && alive(pid)).then_some(port)
+        });
+    match ours {
+        Some(port) => port,
+        None if bind_8000_ok => 8000,
+        None => free_port(),
+    }
+}
+
+/// shortcut: only the pid is checked, so a recycled pid reads as alive; the attach probe then fails and the port check picks another port.
+#[cfg(target_os = "windows")]
+fn pid_alive(_pid: u32) -> bool {
+    true
+}
+
+#[cfg(not(target_os = "windows"))]
+fn pid_alive(pid: u32) -> bool {
+    if std::path::Path::new("/proc/self").exists() {
+        return std::path::Path::new(&format!("/proc/{pid}")).exists();
+    }
+    kill_probe(pid)
+}
+
+/// macOS has no /proc.
+#[cfg(not(target_os = "windows"))]
+fn kill_probe(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Tauri's app data dir for `com.openjarvis.desktop`, plus `engine`, computed without an
+/// AppHandle. The engine's home for everything this app owns.
+fn app_engine_home() -> std::path::PathBuf {
+    let os = if cfg!(windows) {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    };
+    app_engine_home_for(
+        os,
+        std::env::var("XDG_DATA_HOME").ok().as_deref(),
+        std::env::var("APPDATA").ok().as_deref(),
+        &home_dir(),
+    )
+}
+
+fn app_engine_home_for(
+    os: &str,
+    xdg_data_home: Option<&str>,
+    appdata: Option<&str>,
+    home: &str,
+) -> std::path::PathBuf {
+    let base = match os {
+        "windows" => std::path::PathBuf::from(appdata.unwrap_or("")),
+        "macos" => std::path::PathBuf::from(home).join("Library/Application Support"),
+        _ => match xdg_data_home.filter(|d| !d.is_empty()) {
+            Some(dir) => std::path::PathBuf::from(dir),
+            None => std::path::PathBuf::from(home).join(".local/share"),
+        },
+    };
+    base.join("com.openjarvis.desktop").join("engine")
+}
+
+/// An earlier app version saved its source in the machine-wide `~/.openjarvis`. Copy only
+/// `inference.json` (never a database: on a machine with its own engine those are the
+/// owner's private memory; keys live in the OS keychain), never over a choice already made
+/// here, and never touch the old place. A door source also gets its guest tool restrictions.
+fn migrate_legacy_inference_at(
+    old_home: &std::path::Path,
+    new_home: &std::path::Path,
+) -> Result<bool, String> {
+    let old = old_home.join("inference.json");
+    let new = new_home.join("inference.json");
+    if new.exists() || !old.is_file() {
+        return Ok(false);
+    }
+    let text = std::fs::read_to_string(&old).map_err(|e| format!("Could not read {}: {e}", old.display()))?;
+    std::fs::create_dir_all(new_home).map_err(|e| format!("Could not create {}: {e}", new_home.display()))?;
+    if let Some(profile) = parse_configured_inference_config(&text)
+        .as_ref()
+        .and_then(saved_door_profile)
+    {
+        write_guest_tools_at(&profile, &new_home.join("config.toml"))?;
+    }
+    std::fs::write(&new, text).map_err(|e| format!("Could not write {}: {e}", new.display()))?;
+    Ok(true)
 }
 
 /// Get the user home directory, handling both Unix (HOME) and Windows (USERPROFILE).
@@ -480,6 +618,48 @@ impl ChildHandle {
     async fn kill(&mut self) {
         let _ = self.child.kill().await;
     }
+
+    /// Stop a child spawned with `in_own_group`: SIGTERM to its whole group, a grace period,
+    /// SIGKILL to the group, then the child itself. `uv run` does not forward a kill, so
+    /// killing only the child orphaned the engine behind it.
+    async fn stop_group(&mut self, grace: Duration) {
+        #[cfg(unix)]
+        if let Some(pgid) = self.child.id() {
+            let _ = run_group_signal("TERM", pgid);
+            let deadline = tokio::time::Instant::now() + grace;
+            while matches!(self.child.try_wait(), Ok(None)) && tokio::time::Instant::now() < deadline {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            // Also reaches a grandchild that outlived the leader (the group lives while it does).
+            let _ = run_group_signal("KILL", pgid);
+        }
+        let _ = grace;
+        self.kill().await;
+    }
+}
+
+/// `kill -<sig> -- -<pgid>`: the arguments that signal a whole process group.
+#[cfg(unix)]
+fn group_signal_args(sig: &str, pgid: u32) -> Vec<String> {
+    vec![format!("-{sig}"), "--".into(), format!("-{pgid}")]
+}
+
+#[cfg(not(target_os = "windows"))]
+fn run_group_signal(sig: &str, pgid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(group_signal_args(sig, pgid))
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+/// Put the child in its own process group (Unix), so `stop_group` can end the whole tree.
+fn in_own_group(cmd: &mut tokio::process::Command) {
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(not(unix))]
+    let _ = cmd;
 }
 
 /// Spawn a subprocess whose lifetime cannot escape the async operation that
@@ -579,9 +759,10 @@ impl BackendManager {
             let _ = task.await;
         }
         if let Some(ref mut h) = self.jarvis {
-            h.kill().await;
+            h.stop_group(Duration::from_secs(5)).await;
         }
         self.jarvis = None;
+        let _ = std::fs::remove_file(engine_state_path());
         if let Some(ref mut h) = self.ollama {
             h.kill().await;
         }
@@ -1272,9 +1453,9 @@ async fn verify_openjarvis_rust_extension(
 
 fn port_owner_hint() -> String {
     if cfg!(target_os = "windows") {
-        format!("netstat -ano | findstr :{}", JARVIS_PORT)
+        format!("netstat -ano | findstr :{}", jarvis_port())
     } else {
-        format!("lsof -i :{}", JARVIS_PORT)
+        format!("lsof -i :{}", jarvis_port())
     }
 }
 
@@ -1289,12 +1470,12 @@ fn format_port_unavailable(port: u16, reason: &str) -> String {
 }
 
 fn check_jarvis_port_available() -> Result<(), String> {
-    match std::net::TcpListener::bind(("127.0.0.1", JARVIS_PORT)) {
+    match std::net::TcpListener::bind(("127.0.0.1", jarvis_port())) {
         Ok(listener) => {
             drop(listener);
             Ok(())
         }
-        Err(err) => Err(format_port_unavailable(JARVIS_PORT, &err.to_string())),
+        Err(err) => Err(format_port_unavailable(jarvis_port(), &err.to_string())),
     }
 }
 
@@ -1483,7 +1664,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             return;
         }
         // Point `jarvis serve` at the user's endpoint by writing the engine
-        // host into ~/.openjarvis/config.toml (the env var alone is shadowed by
+        // host into the engine home's config.toml (the env var alone is shadowed by
         // the engine's non-empty default host in the Python layer).
         if let Some((engine, host)) = &plan.engine_host {
             if let Err(e) = set_engine_host_in_config(engine, host) {
@@ -1686,14 +1867,14 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     //
     // TODO(#455 follow-up): validate /health response body before attaching
     // so a multi-user host can't trivially spoof us. Also accept a port
-    // override from config instead of hard-coding JARVIS_PORT.
+    // override from config instead of hard-coding the port.
     {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(2))
             .build()
             .unwrap();
         match client
-            .get(format!("http://127.0.0.1:{}{}", JARVIS_PORT, ready_path(&plan)))
+            .get(format!("http://127.0.0.1:{}{}", jarvis_port(), ready_path(&plan)))
             .send()
             .await
         {
@@ -1704,7 +1885,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                 // snapshot. Small sleep between to give the server room.
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let confirm = client
-                    .get(format!("http://127.0.0.1:{}{}", JARVIS_PORT, ready_path(&plan)))
+                    .get(format!("http://127.0.0.1:{}{}", jarvis_port(), ready_path(&plan)))
                     .send()
                     .await
                     .map(|r| r.status().is_success())
@@ -1724,7 +1905,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                             let mut s = status.lock().await;
                             s.error = Some(format!(
                                 "An API server is already running on port {}, but OpenJarvis cannot securely apply your new inference API key to a server it did not start. Stop that server, then try setup again.",
-                                JARVIS_PORT,
+                                jarvis_port(),
                             ));
                             return;
                         }
@@ -1750,7 +1931,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     let mut s = status.lock().await;
                     s.phase = "ready".into();
                     s.detail =
-                        format!("Connected to existing API server on port {}.", JARVIS_PORT,);
+                        format!("Connected to existing API server on port {}.", jarvis_port(),);
                     s.server_ready = true;
                     s.model_ready = true;
                     s.ollama_ready = true;
@@ -1764,7 +1945,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                      inference engine isn't ready (HTTP 503). If this is your \
                      `jarvis serve`, wait for it to finish loading and relaunch. \
                      Otherwise, stop that service or change the port.",
-                    JARVIS_PORT,
+                    jarvis_port(),
                 ));
                 return;
             }
@@ -1777,7 +1958,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                     "Port {} is already in use by another service (it answered \
                      /health with HTTP {}). Stop that service or change the \
                      OpenJarvis port, then relaunch.\n\nTo identify it:\n  {}",
-                    JARVIS_PORT,
+                    jarvis_port(),
                     resp.status(),
                     port_owner_hint(),
                 ));
@@ -1926,7 +2107,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     let mut cmd = tokio::process::Command::new(&uv_bin);
     let mut serve_argv = uv_run_args(
         &exe_wheel_args(),
-        ["jarvis".into(), "serve".into(), "--port".into(), JARVIS_PORT.to_string()],
+        ["jarvis".into(), "serve".into(), "--port".into(), jarvis_port().to_string()],
     );
     serve_argv.extend(plan.serve_args.iter().cloned());
     // If the Ollama pull fell back to a different tag than planned, serve the
@@ -1986,6 +2167,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             cmd.env(&key, &value);
         }
     }
+    in_own_group(&mut cmd);
     let jarvis_child = spawn_owned_child(&mut cmd);
 
     match jarvis_child {
@@ -1997,6 +2179,11 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
             // buffer during startup logging and hanging the child before
             // it can bind its HTTP port — exactly the symptom in #309.
             let stderr_handle = child.stderr.take();
+            if let Some(pid) = child.id() {
+                if let Err(e) = write_engine_state_at(&engine_state_path(), pid, jarvis_port()) {
+                    eprintln!("Warning: {e}");
+                }
+            }
             let mut mgr = backend.lock().await;
             let tail = mgr.jarvis_stderr_tail.clone();
             mgr.jarvis = Some(ChildHandle { child });
@@ -2017,7 +2204,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
         }
     }
 
-    let server_url = format!("http://127.0.0.1:{}{}", JARVIS_PORT, ready_path(&plan));
+    let server_url = format!("http://127.0.0.1:{}{}", jarvis_port(), ready_path(&plan));
     let health = wait_for_jarvis_health(&server_url, Duration::from_secs(600), &backend);
     tokio::pin!(health);
     let started = tokio::time::Instant::now();
@@ -2041,7 +2228,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
                  Check the server logs, or run 'uv run jarvis serve --port {}{}' \
                  from {} to see the engine error.\n\n\
                  Server response:\n{}",
-                JARVIS_PORT,
+                jarvis_port(),
                 // Show the args actually passed (after `serve --port <port>`),
                 // including any post-fallback `--model` override.
                 match serve_argv
@@ -2135,7 +2322,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
 // ---------------------------------------------------------------------------
 
 fn api_base() -> String {
-    format!("http://127.0.0.1:{}", JARVIS_PORT)
+    format!("http://127.0.0.1:{}", jarvis_port())
 }
 
 #[tauri::command]
@@ -2446,7 +2633,7 @@ async fn run_jarvis_command(args: Vec<String>) -> Result<String, String> {
         .timeout(Duration::from_secs(2))
         .build()
         .map_err(|e| format!("Failed to build HTTP client: {}", e))?;
-    let url = format!("http://127.0.0.1:{}/health", JARVIS_PORT);
+    let url = format!("http://127.0.0.1:{}/health", jarvis_port());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
 
     loop {
@@ -2466,14 +2653,14 @@ async fn run_jarvis_command(args: Vec<String>) -> Result<String, String> {
                 // kill_on_drop defaults to false); `stop` tears it down.
                 return Ok(format!(
                     "jarvis serve is ready on http://127.0.0.1:{}",
-                    JARVIS_PORT
+                    jarvis_port()
                 ));
             }
         }
         if tokio::time::Instant::now() >= deadline {
             return Err(format!(
                 "jarvis serve did not become healthy on port {} within 120s.",
-                JARVIS_PORT
+                jarvis_port()
             ));
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
@@ -3069,7 +3256,7 @@ async fn reload_cloud_keys_for_owned_backend(
     status: &SharedStatus,
     keys: Vec<(String, String)>,
 ) {
-    let reload_url = format!("http://127.0.0.1:{}/v1/cloud/reload", JARVIS_PORT);
+    let reload_url = format!("http://127.0.0.1:{}/v1/cloud/reload", jarvis_port());
     reload_cloud_keys_for_owned_backend_at(backend, status, keys, &reload_url).await;
 }
 
@@ -3497,7 +3684,7 @@ async fn delete_ollama_model(model_name: String) -> Result<serde_json::Value, St
 }
 
 // ---------------------------------------------------------------------------
-// Inference-source selection (~/.openjarvis/inference.json)
+// Inference-source selection (<engine home>/inference.json)
 // ---------------------------------------------------------------------------
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -3539,11 +3726,9 @@ fn legacy_config_is_confirmed() -> bool {
     true
 }
 
-/// Path to the inference-source config (~/.openjarvis/inference.json).
+/// Path to the inference-source config (`inference.json` in the app's engine home).
 fn inference_config_path() -> std::path::PathBuf {
-    std::path::PathBuf::from(home_dir())
-        .join(".openjarvis")
-        .join("inference.json")
+    app_engine_home().join("inference.json")
 }
 
 fn remove_inference_config_at(path: &std::path::Path) -> Result<(), String> {
@@ -4624,7 +4809,7 @@ fn engine_config_dir(
     std::path::PathBuf::from(home).join(".openjarvis")
 }
 
-/// Write the custom-endpoint host into ~/.openjarvis/config.toml so
+/// Write the custom-endpoint host into the engine home's config.toml so
 /// `jarvis serve` (which reads that file via load_config) points at it.
 /// The `<ENGINE>_HOST` env var is unreliable — it is shadowed by the engine's
 /// non-empty default host in the Python layer — so config.toml is the override.
@@ -4716,9 +4901,7 @@ mod native_overlay {
     // ------------------------------------------------------------------
 
     fn conversation_path() -> std::path::PathBuf {
-        std::path::PathBuf::from(super::home_dir())
-            .join(".openjarvis")
-            .join("overlay-conversation.json")
+        super::app_engine_home().join("overlay-conversation.json")
     }
 
     pub fn load_conversation() -> String {
@@ -5071,6 +5254,14 @@ fn clear_service_workers(webview_data: &std::path::Path) {
 }
 
 pub fn run() {
+    // The app owns its engine home: a machine that already runs its own engine may export
+    // OPENJARVIS_HOME (or use ~/.openjarvis), and the engine child inherits this.
+    let engine_home = app_engine_home();
+    let _ = std::fs::create_dir_all(&engine_home);
+    std::env::set_var("OPENJARVIS_HOME", &engine_home);
+    if let Err(e) = migrate_legacy_inference_at(&std::path::Path::new(&home_dir()).join(".openjarvis"), &engine_home) {
+        eprintln!("Warning: could not carry the earlier source over: {e}");
+    }
     let context = tauri::generate_context!();
     // Before any webview exists, so the old worker cannot hold its files open.
     #[cfg(windows)]
@@ -5202,7 +5393,7 @@ pub fn run() {
             // Create native macOS overlay panel
             #[cfg(target_os = "macos")]
             unsafe {
-                native_overlay::create(include_str!("overlay.html"), JARVIS_PORT);
+                native_overlay::create(include_str!("overlay.html"), jarvis_port());
             }
 
             // Register Cmd+Shift+Space to toggle the overlay
@@ -5277,8 +5468,9 @@ pub fn run() {
         .expect("error while building OpenJarvis Desktop")
         .run(move |_app, event| {
             if let tauri::RunEvent::ExitRequested { .. } = event {
+                // Blocks: the runtime may exit before a spawned stop finishes, orphaning the engine.
                 let b = backend.clone();
-                tauri::async_runtime::spawn(async move {
+                tauri::async_runtime::block_on(async move {
                     b.lock().await.stop_all().await;
                 });
             }
@@ -6384,6 +6576,39 @@ mod tests {
         assert_eq!(error.kind(), std::io::ErrorKind::WouldBlock);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn group_signal_args_name_the_whole_group() {
+        assert_eq!(crate::group_signal_args("TERM", 123), ["-TERM", "--", "-123"]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_a_group_ends_the_shell_and_its_grandchild() {
+        use tokio::io::AsyncBufReadExt;
+        let mut cmd = tokio::process::Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo $!; wait"]).stdout(std::process::Stdio::piped());
+        crate::in_own_group(&mut cmd);
+        let mut child = crate::spawn_owned_child(&mut cmd).unwrap();
+        let shell = child.id().unwrap();
+        let mut line = String::new();
+        tokio::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).await.unwrap();
+        let sleeper: u32 = line.trim().parse().unwrap();
+        let gone = |pid: u32| match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            Err(_) => true,
+            Ok(stat) => stat.rsplit(')').next().unwrap_or("").trim_start().starts_with('Z'),
+        };
+        assert!(!gone(sleeper), "the grandchild runs before the stop");
+        crate::ChildHandle { child }.stop_group(std::time::Duration::from_secs(5)).await;
+        for _ in 0..40 {
+            if gone(sleeper) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(gone(sleeper), "grandchild {sleeper} of shell {shell} survived");
+    }
+
     #[tokio::test]
     async fn stopping_backend_aborts_the_tracked_boot_task() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -7123,6 +7348,131 @@ mod tests {
         assert_eq!(crate::engine_config_dir(None, Some("/xdg"), "/h"), p("/xdg/openjarvis"));
         assert_eq!(crate::engine_config_dir(Some(""), Some(""), "/h"), p("/h/.openjarvis"));
         assert_eq!(crate::engine_config_dir(None, None, "/h"), p("/h/.openjarvis"));
+    }
+
+    fn own_tmp(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "oj-{tag}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn app_engine_home_is_the_apps_own_data_dir_per_os() {
+        let p = std::path::PathBuf::from;
+        let id = "com.openjarvis.desktop";
+        assert_eq!(
+            crate::app_engine_home_for("linux", Some("/xdg"), None, "/h"),
+            p("/xdg").join(id).join("engine")
+        );
+        assert_eq!(
+            crate::app_engine_home_for("linux", Some(""), None, "/h"),
+            p("/h/.local/share").join(id).join("engine")
+        );
+        assert_eq!(
+            crate::app_engine_home_for("macos", Some("/xdg"), None, "/h"),
+            p("/h/Library/Application Support").join(id).join("engine")
+        );
+        assert_eq!(
+            crate::app_engine_home_for("windows", None, Some("C:\\U\\AppData\\Roaming"), "C:\\U"),
+            p("C:\\U\\AppData\\Roaming").join(id).join("engine")
+        );
+        // Never the machine's own engine home.
+        assert_ne!(
+            crate::app_engine_home_for("linux", None, None, "/h"),
+            p("/h/.openjarvis")
+        );
+    }
+
+    #[test]
+    fn port_decision_follows_our_own_engine_else_8000_else_a_free_port() {
+        let live = r#"{"pid": 42, "port": 8123}"#;
+        let alive = |pid: u32| pid == 42;
+        let dead = |_: u32| false;
+        // Our earlier engine is still running: its port, even when 8000 is free.
+        assert_eq!(crate::decide_port(Some(live), alive, true, || 9999), 8123);
+        // Dead pid, junk or no file: 8000 when it binds.
+        assert_eq!(crate::decide_port(Some(live), dead, true, || 9999), 8000);
+        assert_eq!(crate::decide_port(Some("{nope"), alive, true, || 9999), 8000);
+        assert_eq!(crate::decide_port(None, alive, true, || 9999), 8000);
+        // 8000 is foreign: a free port instead.
+        assert_eq!(crate::decide_port(None, alive, false, || 9999), 9999);
+        assert_eq!(crate::decide_port(Some(live), dead, false, || 9999), 9999);
+        // Port 0 in the file is no port.
+        let zero = r#"{"pid": 42, "port": 0}"#;
+        assert_eq!(crate::decide_port(Some(zero), alive, true, || 9999), 8000);
+    }
+
+    #[test]
+    fn the_engine_record_is_written_atomically_and_round_trips() {
+        let dir = own_tmp("engine-state");
+        let path = dir.join("desktop-engine.json");
+        crate::write_engine_state_at(&path, 42, 8123).unwrap();
+        crate::write_engine_state_at(&path, 43, 8124).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(crate::decide_port(Some(&text), |p| p == 43, true, || 1), 8124);
+        assert_eq!(crate::decide_port(Some(&text), |p| p == 42, true, || 1), 8000);
+        let names: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names.len(), 1, "no temp file left: {names:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_inference_json_is_copied_once_and_nothing_else() {
+        let root = own_tmp("migrate");
+        let (old, new) = (root.join("old"), root.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("inference.json"), "{\"kind\":\"ollama\",\"model\":\"m\"}").unwrap();
+        for private in ["memory.db", "knowledge.db", "config.toml", "cloud-keys.env"] {
+            std::fs::write(old.join(private), "owner private").unwrap();
+        }
+        assert!(crate::migrate_legacy_inference_at(&old, &new).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(new.join("inference.json")).unwrap(),
+            "{\"kind\":\"ollama\",\"model\":\"m\"}"
+        );
+        let mut names: Vec<_> = std::fs::read_dir(&new)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names, vec!["inference.json"]);
+        assert!(old.join("inference.json").exists(), "the old file stays");
+        // A later choice in the new home is never overwritten.
+        std::fs::write(new.join("inference.json"), "{\"kind\":\"custom\"}").unwrap();
+        assert!(!crate::migrate_legacy_inference_at(&old, &new).unwrap());
+        assert_eq!(
+            std::fs::read_to_string(new.join("inference.json")).unwrap(),
+            "{\"kind\":\"custom\"}"
+        );
+        // Nothing old: nothing happens.
+        let empty = root.join("none");
+        let fresh = root.join("fresh");
+        assert!(!crate::migrate_legacy_inference_at(&empty, &fresh).unwrap());
+        assert!(!fresh.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrating_a_door_source_writes_the_guest_tools_into_the_new_home() {
+        let root = own_tmp("migrate-door");
+        let (old, new) = (root.join("old"), root.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        let door = format!(
+            "{{\"kind\":\"custom\",\"host\":\"{DOOR}\",\"model\":\"some-model\",\"door\":true}}"
+        );
+        std::fs::write(old.join("inference.json"), door).unwrap();
+        assert!(crate::migrate_legacy_inference_at(&old, &new).unwrap());
+        let toml = std::fs::read_to_string(new.join("config.toml")).unwrap();
+        assert!(toml.contains("[tools"), "{toml}");
+        assert!(!old.join("config.toml").exists());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
