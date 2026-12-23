@@ -632,6 +632,9 @@ def test_401_triggers_refresh_and_retries_with_new_token(tmp_path: Path) -> None
     get_calls: list[dict] = []
 
     def fake_get(url, *, headers, params, timeout):
+        # The patch is process-wide: another test's leftover thread may call it too.
+        if not url.startswith(gmail_mod._GMAIL_API_BASE):
+            return _FakeResponse(status_code=404, text="not the Gmail API")
         get_calls.append({"url": url, "headers": dict(headers), "params": dict(params)})
         if len(get_calls) == 1:
             return _FakeResponse(status_code=401, text="unauthorized")
