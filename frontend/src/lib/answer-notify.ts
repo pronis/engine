@@ -69,7 +69,7 @@ async function showWebNotification(title: string, body: string, tag: string): Pr
   try {
     const reg =
       typeof navigator !== 'undefined' ? await navigator.serviceWorker?.getRegistration() : undefined;
-    if (reg) {
+    if (reg?.active) {
       await reg.showNotification(title, { body, tag, renotify: true } as NotificationOptions);
       return;
     }

@@ -180,11 +180,22 @@ describe('web notifications', () => {
     setup('granted');
     const showNotification = vi.fn(async () => {});
     vi.stubGlobal('navigator', {
-      serviceWorker: { controller: null, getRegistration: async () => ({ showNotification }) },
+      serviceWorker: { controller: null, getRegistration: async () => ({ active: {}, showNotification }) },
     });
     await notifyWhenAway('Answer ready', 'x');
     expect(showNotification).toHaveBeenCalledWith('Answer ready', { body: 'x', tag: 'pronis-answer', renotify: true });
     expect(made).toEqual([]);
+  });
+
+  it('a registration still installing (no active worker): plain Notification', async () => {
+    setup('granted');
+    const showNotification = vi.fn(async () => {});
+    vi.stubGlobal('navigator', {
+      serviceWorker: { controller: null, getRegistration: async () => ({ active: null, showNotification }) },
+    });
+    await notifyWhenAway('a', 'x');
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(made.length).toBe(1);
   });
 
   it('no registration: plain Notification', async () => {
