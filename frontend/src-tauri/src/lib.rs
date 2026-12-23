@@ -1956,6 +1956,12 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     for (key, value) in cloud_keys_for_inference(&cfg) {
         cmd.env(&key, &value);
     }
+    // The friend's website sign-in, for the engine's calls that carry no API key of their own
+    // (search, speech, images, the door's MCP): `core/door.py` adds it for that one URL, and it is
+    // never written into a config file.
+    if let Some((token, host)) = door_env_token(&cfg, &cloud_keys_for_inference(&cfg)) {
+        cmd.env("OPENJARVIS_DOOR_TOKEN", token).env("OPENJARVIS_DOOR_URL", host);
+    }
     cmd.envs(google_client_env(
         option_env!("OPENJARVIS_GOOGLE_CLIENT_ID"),
         option_env!("OPENJARVIS_GOOGLE_CLIENT_SECRET"),
@@ -2989,6 +2995,7 @@ fn install_bundle(
 // Parsed by build.rs too; compiled here only so its tests run with `cargo test --lib`.
 #[cfg(test)]
 mod google_client;
+mod door_link;
 
 /// The Google OAuth client a guest build carries (read by the engine's
 /// `get_client_credentials`). Both values or nothing: Gmail stays unconfigured.
@@ -3173,9 +3180,19 @@ async fn set_inference_source(
         engine: engine.filter(|e| !e.is_empty()),
         door: door.unwrap_or(false) && kind == SourceKind::Custom,
     };
-    let api_key = api_key
+    let store = SystemInferenceCredentialStore;
+    let mut api_key = api_key
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty());
+    // A website sign-in just made for this door is the key this source keeps (and clears from its
+    // parking slot once saved).
+    let parked = match (&api_key, cfg.door, cfg.host.as_deref()) {
+        (None, true, Some(host)) => parked_door_token(&store, host),
+        _ => None,
+    };
+    if parked.is_some() {
+        api_key = parked.clone();
+    }
     if let SourceKind::Custom = cfg.kind {
         if cfg.host.is_none() {
             return Err("A server URL is required for a custom endpoint.".into());
@@ -3186,16 +3203,31 @@ async fn set_inference_source(
     }
 
     let previous = read_inference_config();
+    let previous_token = saved_door_token(&store, &previous);
     if cfg.door {
         // A friend's Pronis: the same tool restrictions a guest build starts with.
         let profile = saved_door_profile(&cfg).ok_or("The door address or model is missing.")?;
         write_guest_tools_at(&profile, &config_toml_path())?;
     }
-    let store = SystemInferenceCredentialStore;
     if cfg.confirmed {
         persist_confirmed_inference_config(&cfg, api_key.as_deref(), &store)?;
     } else {
         stage_pending_inference_config(&cfg, api_key.as_deref(), &store)?;
+    }
+    if parked.is_some() {
+        let _ = secure_store_set(DOOR_LINK_KEY, "");
+    }
+    // A website sign-in the source no longer keeps (another door, another source, a fresh
+    // sign-in): ended at the friend's site, and its key goes unless this save replaced it.
+    if let (Some(token), Some(old_host)) = (previous_token, previous.host.as_deref()) {
+        if api_key.as_deref() != Some(token.as_str()) {
+            sign_out_of_door(old_host, &token).await;
+            let keeps_slot = cfg.door && cfg.host == previous.host;
+            if api_key.is_none() && !keeps_slot {
+                let engine = previous.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE);
+                let _ = secure_store_set(&engine_api_key_name(engine), "");
+            }
+        }
     }
     // Leaving a friend's door (for another door, a local model or a key): what names that door goes,
     // so searches, speech and pages stop reaching it. Done only once the new choice is saved, and
@@ -3215,19 +3247,32 @@ async fn set_inference_source(
     Ok(())
 }
 
+/// What the friend step shows when a friend's website wants a sign-in. The setup card tells this
+/// text apart (`door.ts`, `needsSignIn`), so the two move together.
+const SIGN_IN_NEEDED: &str = "Your friend's Pronis has a website. Sign in there to connect this computer.";
+const SIGNED_OUT: &str = "Signed out of your friend's Pronis: sign in again.";
+
 /// The first model a door lists on `/v1/models`, or a plain-English reason it could not be read.
-/// Pure, so tests pass the status and body explicitly.
-fn door_model_from(status: u16, body: &str) -> Result<String, String> {
+/// `site` is a friend's website (no `*.ts.net`, no port): there a refusal means "sign in", not
+/// "Tailscale". Pure, so tests pass the status and body explicitly.
+fn door_model_from(status: u16, body: &str, site: bool) -> Result<String, String> {
     match status {
         200 => {}
+        401 if site && body.contains("signed_out") => return Err(SIGNED_OUT.into()),
+        403 if body.contains("owner_on_web") => return Err("That is your own Pronis: it is not reached through its website. Use Tailscale, or sign in with a friend's address.".into()),
+        301 | 302 | 303 | 307 | 308 | 401 | 403 if site => return Err(SIGN_IN_NEEDED.into()),
         401 => return Err("Tailscale is not signed in on this computer. Sign in with the account your friend added, then try again.".into()),
         403 => return Err("This computer is not on your friend's list yet. Ask them to add your Tailscale account on their Sharing panel.".into()),
         503 => return Err("Your friend has turned sharing off for now. Ask them to turn it on.".into()),
         404 => return Err("That address does not look like a Pronis. Check it on your friend's Sharing panel.".into()),
         other => return Err(format!("Your friend's Pronis answered with an error ({other}). Try again in a moment.")),
     }
-    let value: serde_json::Value = serde_json::from_str(body)
-        .map_err(|_| "That address answered, but not like a Pronis. Check it on your friend's Sharing panel.".to_string())?;
+    let value: serde_json::Value = match serde_json::from_str(body) {
+        Ok(v) => v,
+        // A website behind sign-in answers 200 with its login page.
+        Err(_) if site && body.trim_start().starts_with('<') => return Err(SIGN_IN_NEEDED.into()),
+        Err(_) => return Err("That address answered, but not like a Pronis. Check it on your friend's Sharing panel.".into()),
+    };
     value["data"]
         .as_array()
         .and_then(|models| models.iter().find_map(|m| m["id"].as_str()))
@@ -3236,26 +3281,118 @@ fn door_model_from(status: u16, body: &str) -> Result<String, String> {
         .ok_or_else(|| "Your friend's Pronis is reachable but offers no model right now. Ask them to check it.".to_string())
 }
 
+/// Where a friend's website sign-in parks its token until the source is saved (a cancelled setup
+/// keeps nothing): `"<site> <token>"`, so a token made for one site is never saved for another.
+const DOOR_LINK_KEY: &str = "OPENJARVIS_DOOR_LINK_API_KEY";
+/// Device tokens a friend's website hands out; the only keys sent as the door's bearer elsewhere
+/// than the engine's own `<ENGINE>_API_KEY` slot.
+const DOOR_TOKEN_PREFIX: &str = "pdt_";
+
+fn parked_door_token(store: &dyn InferenceCredentialStore, host: &str) -> Option<String> {
+    let parked = store.get(DOOR_LINK_KEY).ok().flatten()?;
+    let (site, token) = parked.split_once(' ')?;
+    (site == host && token.starts_with(DOOR_TOKEN_PREFIX)).then(|| token.to_string())
+}
+
+/// The device token for the door at `host`: one just parked by a sign-in, else the saved door's
+/// own key when this source already is that door.
+fn door_token_for(store: &dyn InferenceCredentialStore, cfg: &InferenceConfig, host: &str) -> Option<String> {
+    parked_door_token(store, host).or_else(|| saved_door_token(store, cfg).filter(|_| cfg.host.as_deref() == Some(host)))
+}
+
+/// The token the saved source (a friend's Pronis) sends, if it holds one.
+fn saved_door_token(store: &dyn InferenceCredentialStore, cfg: &InferenceConfig) -> Option<String> {
+    if !cfg.door || cfg.kind != SourceKind::Custom {
+        return None;
+    }
+    let key = engine_api_key_name(cfg.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE));
+    store.get(&key).ok().flatten().filter(|t| t.starts_with(DOOR_TOKEN_PREFIX))
+}
+
+/// The device token and door URL the engine's own env gets, from the keys it is started with
+/// (which already overlay a first-run key not yet confirmed).
+fn door_env_token(cfg: &InferenceConfig, keys: &[(String, String)]) -> Option<(String, String)> {
+    if !cfg.door || cfg.kind != SourceKind::Custom {
+        return None;
+    }
+    let name = engine_api_key_name(cfg.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE));
+    let token = keys.iter().find(|(k, _)| *k == name)?.1.clone();
+    token.starts_with(DOOR_TOKEN_PREFIX).then_some((token, cfg.host.clone()?))
+}
+
+fn door_https(door: &str) -> Result<String, String> {
+    let host = normalize_host(door);
+    if host.starts_with("https://") {
+        Ok(host)
+    } else {
+        Err("The address must start with https://".into())
+    }
+}
+
 /// Read the model a friend's Pronis offers (the first on its `/v1/models`). Done here, not in
-/// the webview: the door sets no cross-origin headers on that route.
+/// the webview: the door sets no cross-origin headers on that route. Carries the device token
+/// when this computer has signed in to the friend's website.
 #[tauri::command]
 async fn door_model(door: String) -> Result<String, String> {
-    let host = normalize_host(&door);
-    if !host.starts_with("https://") {
-        return Err("The address must start with https://".into());
-    }
+    let host = door_https(&door)?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        // A website behind sign-in answers with a redirect: that is the signal, not a page to follow.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let resp = client
-        .get(format!("{host}/v1/models"))
+    let mut req = client.get(format!("{host}/v1/models"));
+    if let Some(token) = door_token_for(&SystemInferenceCredentialStore, &read_inference_config(), &host) {
+        req = req.bearer_auth(token);
+    }
+    let resp = req
         .send()
         .await
         .map_err(|_| "Could not reach that address. Check it, and that Tailscale is on, then try again.".to_string())?;
     let status = resp.status().as_u16();
     let body = resp.text().await.unwrap_or_default();
-    door_model_from(status, &body)
+    door_model_from(status, &body, !door_link::is_tailnet_door(&host))
+}
+
+/// Sign in to a friend's website: the system browser, then a token parked in the keychain for
+/// `set_inference_source` to keep. Returns who signed in and the device's name there.
+#[tauri::command]
+#[allow(deprecated)] // shell open: the desktop has no opener plugin and the capability is already granted
+async fn link_door(app: tauri::AppHandle, door: String) -> Result<serde_json::Value, String> {
+    use tauri_plugin_shell::ShellExt;
+    let site = door_https(&door)?;
+    if door_link::is_tailnet_door(&site) {
+        return Err("That is a Tailscale address: it needs no website sign-in.".into());
+    }
+    let linked = door_link::link(
+        &site,
+        |url| app.shell().open(url, None).map_err(|e| format!("Could not open your browser: {e}")),
+        door_link::WAIT,
+    )
+    .await?;
+    secure_store_set(DOOR_LINK_KEY, &format!("{site} {}", linked.token))?;
+    Ok(serde_json::json!({ "login": linked.login, "device": linked.device }))
+}
+
+/// The Cancel button of the sign-in wait.
+#[tauri::command]
+fn cancel_link_door() {
+    door_link::cancel();
+}
+
+/// The saved friend's Pronis device token, for the webview's own calls to it (reviews, queue).
+/// None on every other source: no other key leaves the keychain this way.
+#[tauri::command]
+fn door_token() -> Option<String> {
+    saved_door_token(&SystemInferenceCredentialStore, &read_inference_config())
+}
+
+/// End this computer's sign-in at the friend's website: tell it, then forget the token. The
+/// server call may fail (offline, already revoked); the token goes either way.
+async fn sign_out_of_door(host: &str, token: &str) {
+    if let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(5)).build() {
+        let _ = client.delete(format!("{host}/app/token")).bearer_auth(token).send().await;
+    }
 }
 
 /// Pull a model via Ollama (called from frontend download button).
@@ -5021,6 +5158,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_setup_status,
             door_model,
+            link_door,
+            cancel_link_door,
+            door_token,
             get_api_base,
             start_backend,
             stop_backend,
@@ -6696,18 +6836,79 @@ mod tests {
     #[test]
     fn door_model_reads_the_first_listed_model() {
         let body = r#"{"object":"list","data":[{"id":"first-model"},{"id":"second"}]}"#;
-        assert_eq!(super::door_model_from(200, body).unwrap(), "first-model");
+        assert_eq!(super::door_model_from(200, body, false).unwrap(), "first-model");
+    }
+
+    #[test]
+    fn a_friends_website_asks_for_a_sign_in_and_a_tailnet_door_still_says_tailscale() {
+        for status in [301, 302, 401, 403] {
+            assert_eq!(super::door_model_from(status, "", true).unwrap_err(), super::SIGN_IN_NEEDED, "{status}");
+        }
+        // The website's login page, answered 200.
+        assert_eq!(super::door_model_from(200, "<!doctype html>", true).unwrap_err(), super::SIGN_IN_NEEDED);
+        let signed_out = r#"{"error":{"type":"signed_out"}}"#;
+        assert!(super::door_model_from(401, signed_out, true).unwrap_err().starts_with("Signed out"));
+        assert!(super::door_model_from(403, r#"{"error":{"type":"owner_on_web"}}"#, true).unwrap_err().contains("your own"));
+        assert!(super::door_model_from(401, signed_out, false).unwrap_err().contains("Tailscale"));
+        assert!(super::door_model_from(302, "", false).is_err());
+    }
+
+    #[test]
+    fn the_sign_in_card_recognises_both_sign_in_messages() {
+        // door.ts `needsSignIn` matches these two openings.
+        assert!(super::SIGN_IN_NEEDED.starts_with("Your friend's Pronis has a website"));
+        assert!(super::SIGNED_OUT.starts_with("Signed out of your friend's Pronis"));
+    }
+
+    const SITE: &str = "https://friend.example";
+
+    #[test]
+    fn a_parked_token_is_for_its_site_only_and_a_saved_door_keeps_its_own() {
+        let store = MemoryCredentialStore::default();
+        let cfg = saved_door(SITE, "m");
+        assert_eq!(super::door_token_for(&store, &cfg, SITE), None);
+        store.put(super::DOOR_LINK_KEY, &format!("{SITE} pdt_new"));
+        assert_eq!(super::door_token_for(&store, &cfg, SITE).as_deref(), Some("pdt_new"));
+        assert_eq!(super::door_token_for(&store, &cfg, "https://other.example"), None);
+        store.put(super::DOOR_LINK_KEY, "");
+        store.put("LMSTUDIO_API_KEY", "pdt_saved");
+        assert_eq!(super::door_token_for(&store, &cfg, SITE).as_deref(), Some("pdt_saved"));
+        assert_eq!(super::saved_door_token(&store, &cfg).as_deref(), Some("pdt_saved"));
+    }
+
+    #[test]
+    fn only_a_door_source_holding_a_device_token_hands_it_out() {
+        let store = MemoryCredentialStore::default();
+        store.put("LMSTUDIO_API_KEY", "pdt_saved");
+        let mut own = saved_door(SITE, "m");
+        own.door = false;
+        assert_eq!(super::saved_door_token(&store, &own), None, "a custom source's own key stays in the keychain");
+        store.put("LMSTUDIO_API_KEY", "sk-not-a-device-token");
+        assert_eq!(super::saved_door_token(&store, &saved_door(SITE, "m")), None);
+    }
+
+    #[test]
+    fn the_engine_env_gets_the_token_and_door_only_for_a_door_with_a_device_token() {
+        let cfg = saved_door(SITE, "m");
+        let keys = vec![("LMSTUDIO_API_KEY".to_string(), "pdt_x".to_string())];
+        assert_eq!(super::door_env_token(&cfg, &keys), Some(("pdt_x".into(), SITE.into())));
+        assert_eq!(super::door_env_token(&cfg, &[]), None);
+        let other = vec![("LMSTUDIO_API_KEY".to_string(), "sk-x".to_string())];
+        assert_eq!(super::door_env_token(&cfg, &other), None);
+        let mut own = saved_door(SITE, "m");
+        own.door = false;
+        assert_eq!(super::door_env_token(&own, &keys), None);
     }
 
     #[test]
     fn door_model_says_why_in_plain_words() {
         for (status, word) in [(401, "Tailscale"), (403, "list"), (503, "off"), (404, "Pronis"), (500, "error")] {
-            let err = super::door_model_from(status, "").unwrap_err();
+            let err = super::door_model_from(status, "", false).unwrap_err();
             assert!(err.contains(word), "{status}: {err}");
         }
-        assert!(super::door_model_from(200, "<html>").unwrap_err().contains("not like a Pronis"));
-        assert!(super::door_model_from(200, r#"{"data":[]}"#).unwrap_err().contains("no model"));
-        assert!(super::door_model_from(200, r#"{"data":[{"id":" "}]}"#).is_err());
+        assert!(super::door_model_from(200, "<html>", false).unwrap_err().contains("not like a Pronis"));
+        assert!(super::door_model_from(200, r#"{"data":[]}"#, false).unwrap_err().contains("no model"));
+        assert!(super::door_model_from(200, r#"{"data":[{"id":" "}]}"#, false).is_err());
     }
 
     #[test]
