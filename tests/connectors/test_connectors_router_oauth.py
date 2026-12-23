@@ -28,6 +28,7 @@ shared file when the caller-supplied path does not yet exist on disk).
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any, Iterator
 from unittest.mock import patch
@@ -123,6 +124,22 @@ def hermetic_connectors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
         module = sys.modules.get(name)
         if module is not None:
             importlib.reload(module)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_sync() -> Iterator[None]:
+    """A callback starts a sync thread per granted service; a real one would call
+    Google's token endpoint and outlive the test, landing in a later test's patch
+    of httpx (seen in test_gmail's refresh test under -n auto)."""
+    from openjarvis.connectors.sync_engine import SyncEngine
+
+    with patch.object(SyncEngine, "sync", lambda self, connector, **_: 0):
+        yield
+        # Still patched while they finish: a thread reaching sync() after the test would
+        # run the real one.
+        for t in threading.enumerate():
+            if t.name.endswith("(_run_sync)"):
+                t.join(10)
 
 
 @pytest.fixture()
