@@ -252,7 +252,7 @@ const EN: GuideText = {
         title: 'Cannot reach the AI',
         paragraphs: ['Go through these in order and stop at the first that explains it:'],
         steps: [
-          'Does the app say your friend’s Pronis has a website, or that you are signed out? Press Sign in and finish in your browser. Using Tailscale instead: is it running and signed in? On Windows, click the Tailscale icon near the clock; on Linux run “tailscale status”. If it says you are logged out, sign in with the account that accepted the host’s link (on Linux, “sudo tailscale up”).',
+          'Does the app say your friend’s Pronis has a website, or that you are signed out? Press Sign in with Google and finish in your browser. Using Tailscale instead: is it running and signed in? On Windows, click the Tailscale icon near the clock; on Linux run “tailscale status”. If it says you are logged out, sign in with the account that accepted the host’s link (on Linux, “sudo tailscale up”).',
           'Is the host’s computer in the list of devices? If not, the sharing link was not accepted, or it was accepted with a different account from the one on this laptop.',
           'Is the host’s computer on? It may be off, asleep, or busy with the host’s own work. Try again later.',
           'Does the app mention a daily limit? Your share for today is used and comes back tomorrow. A web search that no longer works also means a daily limit, or the host’s computer being off.',

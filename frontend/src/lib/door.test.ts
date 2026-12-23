@@ -303,8 +303,8 @@ describe('the desktop door errors are recognized', () => {
     const failures = [
       'Could not reach that address.',
       'Could not open your browser. Open it yourself and try again.',
-      'Sign-in cancelled. Press Sign in to try again.',
-      'Your friend’s Pronis refused that sign-in. Press Sign in to try again.',
+      'Sign-in cancelled. Press Sign in with Google to try again.',
+      'Your friend’s Pronis refused that sign-in. Press Sign in with Google to try again.',
       'Your friend’s Pronis answered with an unexpected key; it may be too old for this. Use Tailscale instead.',
       "Your friend's Pronis did not accept the sign-in (it may have expired). Try again.",
     ];

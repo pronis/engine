@@ -401,6 +401,51 @@ async function cancelLink(): Promise<void> {
   }
 }
 
+/** While a sign-in is offered or under way it is the one action: Connect comes back when the address changes. */
+export function FriendDoorActions({
+  signIn, waiting, reading, busy, disabled, onSignIn, onCancelSignIn,
+}: {
+  signIn: string;
+  waiting: boolean;
+  reading: boolean;
+  busy: boolean;
+  disabled: boolean;
+  onSignIn: () => void;
+  onCancelSignIn: () => void;
+}) {
+  if (waiting) {
+    return (
+      <div role="status" className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg text-sm" style={{ border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
+        <span className="flex items-center gap-2"><Loader2 size={16} className="animate-spin" />Finish signing in in your browser…</span>
+        <button type="button" onClick={onCancelSignIn} className="underline cursor-pointer">Cancel</button>
+      </div>
+    );
+  }
+  if (signIn) {
+    return (
+      <button
+        type="button"
+        onClick={onSignIn}
+        className="w-full py-3 px-4 rounded-xl font-semibold text-sm cursor-pointer"
+        style={{ background: 'var(--color-accent)', color: 'white' }}
+      >
+        Sign in with Google
+      </button>
+    );
+  }
+  return (
+    <button
+      type="submit"
+      disabled={disabled}
+      className="w-full py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
+      style={{ background: 'var(--color-accent)', color: 'white' }}
+    >
+      {(busy || reading) && <Loader2 size={16} className="animate-spin" />}
+      {reading ? 'Looking for your friend...' : busy ? 'Connecting...' : 'Connect'}
+    </button>
+  );
+}
+
 export function FriendDoorSetup({
   onCancel,
   onConfirm,
@@ -467,7 +512,7 @@ export function FriendDoorSetup({
             Connect to a friend's Pronis
           </h2>
           <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-            Your friend shows their address on their Sharing panel. Either Tailscale is signed in on this computer with the account they added, or the address is your friend's website (no Tailscale needed): you sign in there in your browser. Nothing is installed or downloaded.
+            Your friend shows their address on their Sharing panel. If it is their website, you sign in with Google in your browser (no Tailscale needed); otherwise Tailscale must be signed in on this computer with the account they added. Nothing is installed or downloaded.
           </p>
         </div>
         <label className="text-xs font-medium" style={{ color: 'var(--color-text-secondary)' }}>
@@ -485,31 +530,15 @@ export function FriendDoorSetup({
           />
         </label>
         {(problem || error) && <SetupError message={problem || error} />}
-        {signIn && !waiting && (
-          <button
-            type="button"
-            onClick={() => void signInNow()}
-            className="w-full py-3 px-4 rounded-xl font-semibold text-sm cursor-pointer"
-            style={{ background: 'var(--color-accent)', color: 'white' }}
-          >
-            Sign in
-          </button>
-        )}
-        {waiting && (
-          <div role="status" className="flex items-center justify-between gap-3 px-3.5 py-3 rounded-lg text-sm" style={{ border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
-            <span className="flex items-center gap-2"><Loader2 size={16} className="animate-spin" />Finish signing in in your browser…</span>
-            <button type="button" onClick={() => void cancel()} className="underline cursor-pointer">Cancel</button>
-          </div>
-        )}
-        <button
-          type="submit"
+        <FriendDoorActions
+          signIn={signIn}
+          waiting={waiting}
+          reading={reading}
+          busy={busy}
           disabled={busy || reading || waiting || !text.trim()}
-          className="w-full py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ background: 'var(--color-accent)', color: 'white' }}
-        >
-          {(busy || reading) && <Loader2 size={16} className="animate-spin" />}
-          {reading ? 'Looking for your friend...' : busy ? 'Connecting...' : 'Connect'}
-        </button>
+          onSignIn={() => void signInNow()}
+          onCancelSignIn={() => void cancel()}
+        />
       </form>
     </SetupFrame>
   );

@@ -237,14 +237,14 @@ export async function finishLink(raw: string, post: typeof fetch = fetch): Promi
   const { site, verifier, state } = pending;
   if (back.state !== state) return null;
   stopLink();
-  if ('denied' in back) throw new Error('Sign-in cancelled. Press Sign in to try again.');
+  if ('denied' in back) throw new Error('Sign-in cancelled. Press Sign in with Google to try again.');
   const res = await post(`${site}/app/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ code: back.code, verifier }),
     redirect: 'manual',
   });
-  if (!res.ok) throw new Error('Your friend’s Pronis refused that sign-in. Press Sign in to try again.');
+  if (!res.ok) throw new Error('Your friend’s Pronis refused that sign-in. Press Sign in with Google to try again.');
   const body = await res.json();
   if (typeof body?.token !== 'string' || !body.token.startsWith('pdt_')) {
     throw new Error('Your friend’s Pronis answered with an unexpected key; it may be too old for this. Use Tailscale instead.');

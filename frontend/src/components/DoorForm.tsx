@@ -119,7 +119,7 @@ export function DoorForm({
           className="w-full py-3 px-4 rounded-xl font-semibold text-sm cursor-pointer"
           style={{ background: 'var(--color-accent)', color: 'white' }}
         >
-          Sign in
+          Sign in with Google
         </button>
       )}
       {waiting && (

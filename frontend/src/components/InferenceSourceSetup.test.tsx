@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import {
   CustomEndpointSetup,
+  FriendDoorActions,
   FriendDoorSetup,
   friendSource,
   InferenceRecoveryButton,
@@ -167,6 +168,36 @@ describe('a friend\'s Pronis as a first-run choice', () => {
     expect(html).toContain('Sharing panel');
     expect(html).toContain('Nothing is installed or downloaded');
     expect(html).toContain('Cancel');
+  });
+
+  it('says a website address signs in with Google in the browser', () => {
+    const html = renderToStaticMarkup(<FriendDoorSetup onCancel={vi.fn()} onConfirm={vi.fn()} />);
+    expect(html).toContain('you sign in with Google in your browser');
+  });
+
+  it('offers one primary action: Sign in with Google while a sign-in is offered, no Connect', () => {
+    const html = renderToStaticMarkup(
+      <FriendDoorActions signIn="https://friend.example" waiting={false} reading={false} busy={false} disabled={false} onSignIn={vi.fn()} onCancelSignIn={vi.fn()} />,
+    );
+    expect(html).toContain('Sign in with Google');
+    expect(html).not.toContain('Connect');
+  });
+
+  it('hides Connect while the browser sign-in is under way', () => {
+    const html = renderToStaticMarkup(
+      <FriendDoorActions signIn="https://friend.example" waiting reading={false} busy={false} disabled onSignIn={vi.fn()} onCancelSignIn={vi.fn()} />,
+    );
+    expect(html).toContain('Finish signing in');
+    expect(html).not.toContain('Sign in with Google');
+    expect(html).not.toContain('Connect');
+  });
+
+  it('shows Connect, and no sign-in button, once the address is edited (signIn cleared)', () => {
+    const html = renderToStaticMarkup(
+      <FriendDoorActions signIn="" waiting={false} reading={false} busy={false} disabled={false} onSignIn={vi.fn()} onCancelSignIn={vi.fn()} />,
+    );
+    expect(html).toContain('Connect');
+    expect(html).not.toContain('Sign in with Google');
   });
 
   it('reads the model from the door and saves a door source with the generic engine', async () => {
