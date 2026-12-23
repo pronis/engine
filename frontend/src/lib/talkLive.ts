@@ -76,14 +76,14 @@ function set(next: TalkLive): void {
   }
   if (next.talk.pending !== before) {
     // Only where Talk feeds the bell: a desktop owner's bell reads the computer's own engine.
-    if (!keepAlive() && approvalsOverTalk()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body);
+    if (!keepAlive() && approvalsOverTalk()) for (const n of untold(next.talk.pending, told)) void notifyWhenAway(n.title, n.body, 'pronis-approval');
     // The bell and the dock read the approvals source; it re-reads from here at once.
     void registry.refresh('approvals');
   }
   if (next.talk.questions !== questions && !keepAlive() && approvalsOverTalk()) {
     // A session's question id is the same every time it asks: an answered one must ring again.
     for (const id of toldQuestions) if (!next.talk.questions.some((q) => q.id === id)) toldQuestions.delete(id);
-    for (const n of untoldQuestions(next.talk.questions, toldQuestions)) void notifyWhenAway(n.title, n.body);
+    for (const n of untoldQuestions(next.talk.questions, toldQuestions)) void notifyWhenAway(n.title, n.body, 'pronis-approval');
   }
   for (const l of listeners) l();
 }
