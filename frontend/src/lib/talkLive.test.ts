@@ -48,7 +48,7 @@ describe('startTalk and the Android background listener', () => {
     const { startTalk } = await import('./talkLive');
     startTalk();
     onFrame(ask);
-    expect(notifyWhenAway.mock.calls).toEqual([['Question waiting', 'claude-9 asks you a question']]);
+    expect(notifyWhenAway.mock.calls).toEqual([['Question waiting', 'claude-9 asks you a question', 'pronis-approval']]);
     // A snapshot listing what is already told does not ring it again.
     onFrame({ type: 'CUSTOM', name: 'question.snapshot', value: { questions: [ask.value] } });
     expect(notifyWhenAway).toHaveBeenCalledTimes(1);
@@ -73,7 +73,7 @@ describe('startTalk and the Android background listener', () => {
     const { startTalk } = await import('./talkLive');
     startTalk();
     onFrame(pendingFrame);
-    expect(notifyWhenAway).toHaveBeenCalledWith('Approval waiting', 'shell_exec · coder');
+    expect(notifyWhenAway).toHaveBeenCalledWith('Approval waiting', 'shell_exec · coder', 'pronis-approval');
   });
 });
 

@@ -58,6 +58,8 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
         navigateFallbackDenylist,
+        // the click handler for notifications the page shows through the worker
+        importScripts: ['notify-sw.js'],
       },
     }),
   ],

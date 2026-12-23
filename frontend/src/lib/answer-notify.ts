@@ -15,7 +15,81 @@ export function previewText(markdown: string): string {
   return plain.length > BODY_MAX ? `${plain.slice(0, BODY_MAX).trimEnd()}…` : plain;
 }
 
-const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+export const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+
+const webNotifyAvailable = () =>
+  typeof window !== 'undefined' && !inShell() && 'Notification' in window;
+
+const ASKED_KEY = 'notify-permission-asked';
+
+/** Browser build: ask once per browser, from a real user gesture (an accepted send); never from an effect. */
+let asking = false;
+export function askWebNotifyPermission(): void {
+  if (asking || !webNotifyAvailable() || Notification.permission !== 'default') return;
+  try {
+    if (localStorage.getItem(ASKED_KEY)) return;
+  } catch {
+    // storage blocked: ask anyway, it just cannot be remembered
+  }
+  asking = true;
+  Promise.resolve(Notification.requestPermission())
+    .then(() => {
+      try {
+        localStorage.setItem(ASKED_KEY, '1');
+      } catch {
+        // see above
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      asking = false;
+    });
+}
+
+let titleFlagged = false;
+/** Kept without permission too: iOS and denied tabs still see it. */
+function flagTabTitle(): void {
+  if (titleFlagged) return;
+  titleFlagged = true;
+  document.title = `(1) ${document.title}`;
+  const restore = () => {
+    if (document.visibilityState !== 'visible') return;
+    document.removeEventListener('visibilitychange', restore);
+    document.title = document.title.replace(/^\(1\) /, '');
+    titleFlagged = false;
+  };
+  document.addEventListener('visibilitychange', restore);
+}
+
+/**
+ * Chrome on Android and installed PWAs refuse `new Notification`: the service worker shows it
+ * there. A registration may exist while `controller` is still null (hard reload, first load).
+ */
+async function showWebNotification(title: string, body: string, tag: string): Promise<void> {
+  try {
+    const reg =
+      typeof navigator !== 'undefined' ? await navigator.serviceWorker?.getRegistration() : undefined;
+    if (reg?.active) {
+      await reg.showNotification(title, { body, tag, renotify: true } as NotificationOptions);
+      return;
+    }
+    const n = new Notification(title, { body, tag });
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
+  } catch {
+    // a notification is a courtesy; never break the caller over it
+  }
+}
+
+/** Hidden browser tab: a title flag always, a Web Notification when the user granted it. */
+async function notifyInBrowser(title: string, body: string, tag: string): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return;
+  flagTabTitle();
+  if (!webNotifyAvailable() || Notification.permission !== 'granted') return;
+  await showWebNotification(title, body, tag);
+}
 
 /**
  * One system notification while the app is in the background; silent in front.
@@ -26,8 +100,13 @@ const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNAL
  * service would be needed to notify reliably after that. shortcut: clicking does not focus the
  * window, the plugin's onAction is mobile-only.
  */
-export async function notifyWhenAway(title: string, body: string): Promise<void> {
-  if (!inShell() || !body) return;
+export async function notifyWhenAway(
+  title: string,
+  body: string,
+  tag: 'pronis-answer' | 'pronis-approval' = 'pronis-answer',
+): Promise<void> {
+  if (!body) return;
+  if (!inShell()) return notifyInBrowser(title, body, tag);
   const away =
     document.visibilityState === 'hidden' ||
     (!import.meta.env.VITE_REMOTE_AGENT && !document.hasFocus());
