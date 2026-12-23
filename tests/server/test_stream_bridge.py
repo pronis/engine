@@ -189,6 +189,10 @@ def test_an_upstream_refusal_reaches_the_app_with_its_code_before_the_text():
 @pytest.mark.parametrize("status,code,expected", [
     (500, "", "http_error"), (None, "read_timeout", "read_timeout"),
     (503, "<private body>", "http_error"),
+    # a door's own refusal codes reach the app, which words each one (chat-error.ts)
+    (429, "daily_cap", "daily_cap"), (429, "rate_limited", "rate_limited"),
+    (503, "box_busy", "box_busy"), (500, "Daily Cap!", "http_error"),
+    (500, "a" * 41, "http_error"), (500, "4xx", "http_error"), (500, None, "http_error"),
 ])
 async def test_stream_failure_before_legacy_text(
     monkeypatch, route, status, code, expected
