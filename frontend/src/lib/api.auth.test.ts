@@ -353,3 +353,29 @@ describe('tool credentials', () => {
     );
   });
 });
+
+describe('A phone signed in through a friend\'s website', () => {
+  it('sends the door token, which wins over a local API key, and none to a build with no door', async () => {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify({ apiKey: 'local-key' }));
+    localStorage.setItem('pronis-door-token', 'pdt_door');
+    let api = await freshApi();
+    expect(api.authHeaders()).toEqual({ Authorization: 'Bearer local-key' });
+    localStorage.setItem('pronis-door', 'https://friend.example');
+    api = await freshApi();
+    expect(api.authHeaders()).toEqual({ Authorization: 'Bearer pdt_door' });
+  });
+
+  it('drops a revoked token on a 401 signed_out from the door', async () => {
+    const dispatchEvent = vi.fn();
+    vi.stubGlobal('window', { dispatchEvent });
+    localStorage.setItem('pronis-door', 'https://friend.example');
+    localStorage.setItem('pronis-door-token', 'pdt_door');
+    fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: { type: 'signed_out' } }), { status: 401 }));
+    const { apiFetch } = await freshApi();
+    const res = await apiFetch('/v1/models');
+    expect(res.status).toBe(401);
+    expect(localStorage.getItem('pronis-door-token')).toBeNull();
+    expect(dispatchEvent).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
+  });
+});

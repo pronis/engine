@@ -1,5 +1,5 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
-import { engineUrl } from './door';
+import { doorToken, engineUrl, handleSignedOut } from './door';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
 import { phoneBuild } from './guest';
@@ -107,7 +107,8 @@ export const getApiKey = (): string => {
 export const authHeaders = (
   extra: Record<string, string> = {},
 ): Record<string, string> => {
-  const key = getApiKey();
+  // A phone signed in through a friend's website: the door token wins over any local API key.
+  const key = (engineUrl() && doorToken()) || getApiKey();
   return key ? { ...extra, Authorization: `Bearer ${key}` } : { ...extra };
 };
 
@@ -152,7 +153,9 @@ export const apiFetch = async (
   const headers = authHeaders(
     (init.headers as Record<string, string> | undefined) ?? {},
   );
-  return fetch(url, { ...init, headers });
+  const res = await fetch(url, { ...init, headers });
+  if (res.status === 401) await handleSignedOut(res);
+  return res;
 };
 
 async function tauriInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
