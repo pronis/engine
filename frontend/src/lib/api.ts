@@ -335,7 +335,11 @@ export async function healthState(): Promise<Health> {
     try {
       // a switched-off laptop on the tailnet never refuses: the connect would hang for minutes
       const signal = AbortSignal.timeout(8000);
-      return (await fetch(`${getBase().replace(/\/+$/, '')}/health`, { cache: 'no-store', signal })).ok ? 'ok' : 'down';
+      const url = `${getBase().replace(/\/+$/, '')}/health`;
+      // A friend's website routes only a bearer request to the door; without it the answer is a sign-in redirect.
+      const res = await fetch(url, { cache: 'no-store', signal, headers: authHeaders({}, url) });
+      if (res.status === 401) await handleSignedOut(res, url);
+      return res.ok ? 'ok' : 'down';
     } catch {
       return 'down';
     }
