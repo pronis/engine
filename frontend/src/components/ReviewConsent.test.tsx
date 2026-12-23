@@ -32,7 +32,7 @@ describe('share chat dialog', () => {
     expect(html).toContain('Report this answer to Sam');
     expect(html).toContain('sent to Sam&#x27;s laptop');
     expect(html).toContain('Attached documents are not sent');
-    expect(html).toContain('deleted automatically 24 hours');
+    expect(html).toContain('deleted automatically 72 hours');
     expect(html).toContain('One honest limit');
     expect(html).toContain('Send report');
     expect(html).toContain('<textarea');
