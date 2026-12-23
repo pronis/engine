@@ -227,7 +227,7 @@ fn jarvis_port() -> u16 {
     *PORT.get_or_init(|| {
         let state = std::fs::read_to_string(engine_state_path()).ok();
         let bind_8000 = std::net::TcpListener::bind(("127.0.0.1", 8000)).is_ok();
-        decide_port(state.as_deref(), pid_alive, bind_8000, || {
+        decide_port(state.as_deref(), engine_pid_alive, bind_8000, || {
             std::net::TcpListener::bind(("127.0.0.1", 0))
                 .and_then(|l| l.local_addr())
                 .map(|a| a.port())
@@ -260,12 +260,8 @@ fn decide_port(
     free_port: impl FnOnce() -> u16,
 ) -> u16 {
     let ours = server_json
-        .and_then(|t| serde_json::from_str::<serde_json::Value>(t).ok())
-        .and_then(|v| {
-            let pid = u32::try_from(v.get("pid")?.as_u64()?).ok()?;
-            let port = u16::try_from(v.get("port")?.as_u64()?).ok()?;
-            (port != 0 && alive(pid)).then_some(port)
-        });
+        .and_then(recorded_engine)
+        .and_then(|(pid, port)| (port != 0 && alive(pid)).then_some(port));
     match ours {
         Some(port) => port,
         None if bind_8000_ok => 8000,
@@ -273,29 +269,42 @@ fn decide_port(
     }
 }
 
-/// shortcut: only the pid is checked, so a recycled pid reads as alive; the attach probe then fails and the port check picks another port.
-#[cfg(target_os = "windows")]
-fn pid_alive(_pid: u32) -> bool {
-    true
+/// `desktop-engine.json`'s `(pid, port)`.
+fn recorded_engine(text: &str) -> Option<(u32, u16)> {
+    let v = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let pid = u32::try_from(v.get("pid")?.as_u64()?).ok()?;
+    let port = u16::try_from(v.get("port")?.as_u64()?).ok()?;
+    Some((pid, port))
 }
 
-#[cfg(not(target_os = "windows"))]
-fn pid_alive(pid: u32) -> bool {
-    if std::path::Path::new("/proc/self").exists() {
-        return std::path::Path::new(&format!("/proc/{pid}")).exists();
-    }
-    kill_probe(pid)
-}
-
-/// macOS has no /proc.
-#[cfg(not(target_os = "windows"))]
-fn kill_probe(pid: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
+/// Whether `pid` still runs the engine this app spawned, so a recycled pid reads as gone.
+#[cfg(target_os = "linux")]
+fn engine_pid_alive(pid: u32) -> bool {
+    std::fs::read(format!("/proc/{pid}/cmdline"))
+        .map(|c| is_engine_cmdline(&String::from_utf8_lossy(&c).replace('\0', " ")))
         .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn engine_pid_alive(pid: u32) -> bool {
+    std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "command="])
+        .output()
+        .map(|o| o.status.success() && is_engine_cmdline(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(false)
+}
+
+/// Windows: the job object ends the engine with the app, even on a crash, so a record is always stale.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn engine_pid_alive(_pid: u32) -> bool {
+    false
+}
+
+/// The spawn is `uv run … jarvis serve --port N`.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+fn is_engine_cmdline(cmd: &str) -> bool {
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    words.windows(2).any(|w| w == ["jarvis", "serve"])
 }
 
 /// Tauri's app data dir for `com.openjarvis.desktop`, plus `engine`, computed without an
@@ -354,7 +363,10 @@ fn migrate_legacy_inference_at(
     {
         write_guest_tools_at(&profile, &new_home.join("config.toml"))?;
     }
-    std::fs::write(&new, text).map_err(|e| format!("Could not write {}: {e}", new.display()))?;
+    let tmp = new.with_extension("json.tmp");
+    std::fs::write(&tmp, text)
+        .and_then(|_| std::fs::rename(&tmp, &new))
+        .map_err(|e| format!("Could not write {}: {e}", new.display()))?;
     Ok(true)
 }
 
@@ -654,6 +666,35 @@ fn run_group_signal(sig: &str, pgid: u32) -> bool {
         .unwrap_or(false)
 }
 
+/// An engine an earlier run left behind (the app crashed) that this run attached to and never
+/// spawned: its group is ended too, so quitting stops it.
+async fn stop_recorded_engine(grace: Duration) {
+    #[cfg(unix)]
+    {
+        let Some((pid, _)) = std::fs::read_to_string(engine_state_path())
+            .ok()
+            .as_deref()
+            .and_then(recorded_engine)
+        else {
+            return;
+        };
+        if !engine_pid_alive(pid) {
+            return;
+        }
+        // The spawn made the engine its own group leader, so its pid is the group id.
+        let _ = run_group_signal("TERM", pid);
+        let deadline = tokio::time::Instant::now() + grace;
+        while engine_pid_alive(pid) && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        if engine_pid_alive(pid) {
+            let _ = run_group_signal("KILL", pid);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = grace;
+}
+
 /// Put the child in its own process group (Unix), so `stop_group` can end the whole tree.
 fn in_own_group(cmd: &mut tokio::process::Command) {
     #[cfg(unix)]
@@ -760,6 +801,8 @@ impl BackendManager {
         }
         if let Some(ref mut h) = self.jarvis {
             h.stop_group(Duration::from_secs(5)).await;
+        } else {
+            stop_recorded_engine(Duration::from_secs(5)).await;
         }
         self.jarvis = None;
         let _ = std::fs::remove_file(engine_state_path());
@@ -5256,11 +5299,14 @@ fn clear_service_workers(webview_data: &std::path::Path) {
 pub fn run() {
     // The app owns its engine home: a machine that already runs its own engine may export
     // OPENJARVIS_HOME (or use ~/.openjarvis), and the engine child inherits this.
-    let engine_home = app_engine_home();
-    let _ = std::fs::create_dir_all(&engine_home);
-    std::env::set_var("OPENJARVIS_HOME", &engine_home);
-    if let Err(e) = migrate_legacy_inference_at(&std::path::Path::new(&home_dir()).join(".openjarvis"), &engine_home) {
-        eprintln!("Warning: could not carry the earlier source over: {e}");
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let engine_home = app_engine_home();
+        let _ = std::fs::create_dir_all(&engine_home);
+        std::env::set_var("OPENJARVIS_HOME", &engine_home);
+        if let Err(e) = migrate_legacy_inference_at(&std::path::Path::new(&home_dir()).join(".openjarvis"), &engine_home) {
+            eprintln!("Warning: could not carry the earlier source over: {e}");
+        }
     }
     let context = tauri::generate_context!();
     // Before any webview exists, so the old worker cannot hold its files open.
@@ -7407,6 +7453,22 @@ mod tests {
         // Port 0 in the file is no port.
         let zero = r#"{"pid": 42, "port": 0}"#;
         assert_eq!(crate::decide_port(Some(zero), alive, true, || 9999), 8000);
+    }
+
+    #[test]
+    fn only_a_jarvis_serve_command_line_is_our_engine() {
+        assert!(crate::is_engine_cmdline("/home/u/.local/bin/uv run --no-sources jarvis serve --port 8123"));
+        assert!(!crate::is_engine_cmdline("/usr/bin/firefox --new-window"));
+        assert!(!crate::is_engine_cmdline("python -m jarvis"));
+        assert!(!crate::is_engine_cmdline(""));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_pid_running_something_else_is_not_our_engine() {
+        // This test process is alive but is not `jarvis serve`: a recycled pid must read as gone.
+        assert!(!crate::engine_pid_alive(std::process::id()));
+        assert!(!crate::engine_pid_alive(u32::MAX));
     }
 
     #[test]

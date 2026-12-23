@@ -486,6 +486,8 @@ export function FriendDoorSetup({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    // Enter in the address field submits even with no Connect button shown.
+    if (waiting || signIn) return;
     void read();
   };
 
