@@ -1,5 +1,5 @@
 import type { ModelInfo, SavingsData, ServerInfo } from '../types';
-import { engineUrl } from './door';
+import { doorTokenFor, engineUrl, forgetDesktopDoorToken, handleSignedOut } from './door';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
 import { phoneBuild } from './guest';
@@ -106,8 +106,10 @@ export const getApiKey = (): string => {
 // header when no key is set, so keyless local dev is byte-for-byte unchanged.
 export const authHeaders = (
   extra: Record<string, string> = {},
+  url: string = getBase(),
 ): Record<string, string> => {
-  const key = getApiKey();
+  // A phone signed in through a friend's website: the door token wins over any local API key, for the door's own origin only.
+  const key = doorTokenFor(url) || getApiKey();
   return key ? { ...extra, Authorization: `Bearer ${key}` } : { ...extra };
 };
 
@@ -151,8 +153,11 @@ export const apiFetch = async (
   const url = resolveApiUrl(path);
   const headers = authHeaders(
     (init.headers as Record<string, string> | undefined) ?? {},
+    url,
   );
-  return fetch(url, { ...init, headers });
+  const res = await fetch(url, { ...init, headers });
+  if (res.status === 401) await handleSignedOut(res, url);
+  return res;
 };
 
 async function tauriInvoke<T>(command: string, args: Record<string, unknown> = {}): Promise<T> {
@@ -205,6 +210,9 @@ export async function resetInferenceSource(): Promise<void> {
     await invoke<void>('reset_inference_source');
   } catch (e: any) {
     throw new Error(e?.message ?? e ?? 'Failed to reset inference setup');
+  } finally {
+    // The source is going: the token read for the old door must not outlive it.
+    forgetDesktopDoorToken();
   }
 }
 
@@ -327,7 +335,11 @@ export async function healthState(): Promise<Health> {
     try {
       // a switched-off laptop on the tailnet never refuses: the connect would hang for minutes
       const signal = AbortSignal.timeout(8000);
-      return (await fetch(`${getBase().replace(/\/+$/, '')}/health`, { cache: 'no-store', signal })).ok ? 'ok' : 'down';
+      const url = `${getBase().replace(/\/+$/, '')}/health`;
+      // A friend's website routes only a bearer request to the door; without it the answer is a sign-in redirect.
+      const res = await fetch(url, { cache: 'no-store', signal, headers: authHeaders({}, url) });
+      if (res.status === 401) await handleSignedOut(res, url);
+      return res.ok ? 'ok' : 'down';
     } catch {
       return 'down';
     }

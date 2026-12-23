@@ -5,6 +5,8 @@
 import { useSyncExternalStore } from 'react';
 import { approvalsOverTalk } from './ownerGate';
 import { getApiKey, getBase } from './api';
+import { doorToken, isSiteDoor } from './door';
+import { doorOf } from './androidUpdate';
 import type { PendingApproval } from './api';
 import { ANSWER_READY_TITLE, notifyWhenAway } from './answer-notify';
 import { registry } from './sources';
@@ -98,6 +100,11 @@ export function startTalk(given?: string): void {
     set({ talk: initialTalk, status: 'connecting', reason: '' });
   }
   const base = given ?? getBase();
+  // A friend's website serves no websocket: no socket, no background listener, no retry loop. Chat is plain HTTP and works without it.
+  if (doorToken() && isSiteDoor(doorOf(base))) {
+    set({ ...live, status: 'refused', reason: 'Not available through a website sign-in' });
+    return;
+  }
   let url: string;
   try {
     url = talkSocketUrl(base);

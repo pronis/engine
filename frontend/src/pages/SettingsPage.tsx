@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { engineUrl, savedDoor } from '../lib/door';
+import { doorToken, engineUrl, leaveDoor, savedDoor } from '../lib/door';
 import { DoorForm } from '../components/DoorForm';
 import {
   Palette,
@@ -777,9 +777,19 @@ export function SettingsPage() {
               </div>
             </SettingRow>
             {phone && !import.meta.env.VITE_API_URL && (
-              <SettingRow label="Friend’s Pronis" description="The address on their Sharing panel. Changing it restarts the app’s connection.">
+              <SettingRow label="Friend’s Pronis" description="The address on their Sharing panel, or their website. Changing it restarts the app’s connection.">
                 <div className="w-56">
                   <DoorForm initial={savedDoor()} submitLabel="Save" onSaved={() => window.location.reload()} />
+                  {doorToken() && (
+                    <button
+                      type="button"
+                      onClick={() => void leaveDoor().then(() => window.location.reload())}
+                      className="mt-3 text-xs underline cursor-pointer"
+                      style={{ color: 'var(--color-text-secondary)' }}
+                    >
+                      Sign out of this friend’s Pronis
+                    </button>
+                  )}
                 </div>
               </SettingRow>
             )}

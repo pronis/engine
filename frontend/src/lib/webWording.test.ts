@@ -109,7 +109,7 @@ describe('phone and desktop wording is unchanged', () => {
     }
   });
   it('errors and offline note keep the Tailscale texts', () => {
-    expect(describeChatError(door(401, 'unauthenticated'), 'en', false)).toBe('You are signed out. Sign in again (Tailscale) and retry.');
+    expect(describeChatError(door(401, 'unauthenticated'), 'en', false)).toBe('You are signed out. Sign in again (Tailscale, or your friend’s website) and retry.');
     expect(describeChatError(door(403, 'not_a_guest'), 'en', false)).toBe('This account is not on the owner’s guest list.');
     expect(waitingOwnerNote('en', 'Sam', false)).toContain('Check that Tailscale is on');
   });

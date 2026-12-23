@@ -116,6 +116,35 @@ class TestStreamableHTTPTransport:
         headers = mock_client.post.call_args[1]["headers"]
         assert headers["Authorization"] == "Bearer ha-long-lived-token-xyz"
 
+    def test_the_door_sign_in_token_goes_to_the_door_only(
+        self, _mock_httpx_client, monkeypatch
+    ):
+        """The friend's-website device token rides on the door's own /mcp only."""
+        from openjarvis.mcp.transport import StreamableHTTPTransport
+
+        monkeypatch.setenv("OPENJARVIS_DOOR_TOKEN", "pdt_abc")
+        monkeypatch.setenv("OPENJARVIS_DOOR_URL", "https://friend.example")
+        mock_client = _mock_httpx_client
+        mock_client.post.return_value = _make_http_response({})
+        for url, expected in (
+            ("https://friend.example/mcp", "Bearer pdt_abc"),
+            ("https://other.example/mcp", None),
+        ):
+            StreamableHTTPTransport(url).send(MCPRequest(method="tools/list", id=1))
+            headers = mock_client.post.call_args[1]["headers"]
+            assert headers.get("Authorization") == expected, url
+        # At the door the sign-in wins over a configured token; elsewhere the config's.
+        for url, expected in (
+            ("https://friend.example/mcp", "Bearer pdt_abc"),
+            ("https://other.example/mcp", "Bearer own"),
+        ):
+            StreamableHTTPTransport(url, token="own").send(
+                MCPRequest(method="tools/list", id=1)
+            )
+            assert (
+                mock_client.post.call_args[1]["headers"]["Authorization"] == expected
+            )
+
     def test_no_authorization_header_without_token(self, _mock_httpx_client):
         """Backward compat — no token kwarg → no Authorization header."""
         from openjarvis.mcp.transport import StreamableHTTPTransport

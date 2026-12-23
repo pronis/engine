@@ -124,7 +124,7 @@ const EN: GuideText = {
         title: 'Choosing where the AI comes from',
         paragraphs: [
           'The first time you open the app on a computer, it asks where the AI should come from. There are three choices, and nothing is installed or downloaded until you confirm one.',
-          'A friend’s Pronis: the AI runs on a friend’s computer, and your app talks to it. You need their address, which is shown on their Sharing panel and starts with “https”, and Tailscale signed in with the account they added. Nothing is downloaded on your computer.',
+          'A friend’s Pronis: the AI runs on a friend’s computer, and your app talks to it. You need their address, which is shown on their Sharing panel and starts with “https”. Either Tailscale is signed in with the account they added, or the address is their website (no port) and you sign in there with Google, with no Tailscale needed. Nothing is downloaded on your computer.',
           'Local Ollama: the AI runs on your own computer. Ollama comes with the app, so there is nothing else to install. The app downloads one model chosen for your computer, which can take several gigabytes.',
           'Your own server: if you already run an OpenAI-compatible server (LM Studio, vLLM, llama.cpp and similar), enter its address and model name.',
           'On an Android phone there is no choice to make: the phone has no AI of its own, so the app asks for your friend’s address the first time you open it. To change it later, open Settings and edit the friend’s Pronis address.',
@@ -193,9 +193,9 @@ const EN: GuideText = {
         id: 'door',
         title: 'How the app reaches the AI: the door',
         paragraphs: [
-          'The model does not run on your laptop. The host runs a small gateway on their computer, called the door, and publishes it on a private Tailscale network. Your app sends its chat requests to the door over an encrypted tunnel, and the door passes them to the host’s model server. In an app made for one host, the door’s address was set when it was built and you never type it; in the public app you type it once, on first start (or, on a phone, when you open the app).',
-          'The door knows who you are from your Tailscale account, and only accepts accounts on the host’s list. Each person has a daily token limit and a daily number of web searches. The host’s own requests go first: while the host is using the model, the door makes you wait or, if the host chose that setting, stops your answer and asks you to retry.',
-          'To use it you need Tailscale signed in with the account that accepted the host’s sharing link. The host’s computer should appear in the list of devices (on Linux, run “tailscale status”).',
+          'The model does not run on your laptop. The host runs a small gateway on their computer, called the door, and publishes it on a private Tailscale network, and on their website for people who sign in there. Your app sends its chat requests to the door over an encrypted connection, and the door passes them to the host’s model server. In an app made for one host, the door’s address was set when it was built and you never type it; in the public app you type it once, on first start (or, on a phone, when you open the app).',
+          'The door knows who you are from your Tailscale account, or from the Google account you signed in with on the host’s website, and only accepts accounts on the host’s list. Each person has a daily token limit and a daily number of web searches. The host’s own requests go first: while the host is using the model, the door makes you wait or, if the host chose that setting, stops your answer and asks you to retry.',
+          'To use it you need either Tailscale signed in with the account that accepted the host’s sharing link, or the host’s website address: the app opens your browser, you sign in with Google and press Allow, and no Tailscale is needed. With Tailscale, the host’s computer should appear in the list of devices (on Linux, run “tailscale status”).',
         ],
       },
       {
@@ -252,11 +252,11 @@ const EN: GuideText = {
         title: 'Cannot reach the AI',
         paragraphs: ['Go through these in order and stop at the first that explains it:'],
         steps: [
-          'Is Tailscale running and signed in? On Windows, click the Tailscale icon near the clock; on Linux run “tailscale status”. If it says you are logged out, sign in with the account that accepted the host’s link (on Linux, “sudo tailscale up”).',
+          'Does the app say your friend’s Pronis has a website, or that you are signed out? Press Sign in and finish in your browser. Using Tailscale instead: is it running and signed in? On Windows, click the Tailscale icon near the clock; on Linux run “tailscale status”. If it says you are logged out, sign in with the account that accepted the host’s link (on Linux, “sudo tailscale up”).',
           'Is the host’s computer in the list of devices? If not, the sharing link was not accepted, or it was accepted with a different account from the one on this laptop.',
           'Is the host’s computer on? It may be off, asleep, or busy with the host’s own work. Try again later.',
           'Does the app mention a daily limit? Your share for today is used and comes back tomorrow. A web search that no longer works also means a daily limit, or the host’s computer being off.',
-          'Is your account on the host’s list? If the computer shows in Tailscale but the app is still refused, send the host the email address of your Tailscale account.',
+          'Is your account on the host’s list? If the computer shows in Tailscale but the app is still refused, send the host the email address of your Tailscale account (or, with the website, the Google address you signed in with).',
           'Does Google say it cannot connect? Reconnect: it has probably been 7 days.',
         ],
         note: 'Still stuck: write down what the app said and the time, and send it to the host.',
@@ -353,7 +353,7 @@ const FR: GuideText = {
         title: 'Choisir d’où vient l’IA',
         paragraphs: [
           'La première fois que vous ouvrez l’application sur un ordinateur, elle demande d’où l’IA doit venir. Il y a trois choix, et rien n’est installé ni téléchargé avant que vous en confirmiez un.',
-          'Le Pronis d’un ami : l’IA tourne sur l’ordinateur d’un ami et votre application lui parle. Il vous faut son adresse, affichée sur son panneau de partage (Sharing) et qui commence par « https », et Tailscale connecté avec le compte qu’il a ajouté. Rien n’est téléchargé sur votre ordinateur.',
+          'Le Pronis d’un ami : l’IA tourne sur l’ordinateur d’un ami et votre application lui parle. Il vous faut son adresse, affichée sur son panneau de partage (Sharing) et qui commence par « https ». Soit Tailscale est connecté avec le compte qu’il a ajouté, soit l’adresse est celle de son site web (sans port) et vous vous y connectez avec Google, sans Tailscale. Rien n’est téléchargé sur votre ordinateur.',
           'Ollama en local : l’IA tourne sur votre propre ordinateur. Ollama est fourni avec l’application, il n’y a donc rien d’autre à installer. L’application télécharge un modèle choisi pour votre ordinateur, ce qui peut représenter plusieurs gigaoctets.',
           'Votre propre serveur : si vous faites déjà tourner un serveur compatible OpenAI (LM Studio, vLLM, llama.cpp et autres), indiquez son adresse et le nom du modèle.',
           'Sur un téléphone Android, il n’y a rien à choisir : le téléphone n’a pas d’IA propre, donc l’application demande l’adresse de votre ami à la première ouverture. Pour la changer plus tard, ouvrez les réglages et modifiez l’adresse du Pronis de votre ami.',
@@ -422,9 +422,9 @@ const FR: GuideText = {
         id: 'door',
         title: 'Comment l’application joint l’IA : la porte',
         paragraphs: [
-          'Le modèle ne tourne pas sur votre portable. L’hôte fait tourner une petite passerelle sur son ordinateur, la porte, publiée sur un réseau privé Tailscale. Votre application envoie ses demandes de discussion à la porte par un tunnel chiffré, et la porte les transmet au serveur de modèle de l’hôte. Dans une application faite pour un hôte, l’adresse de la porte a été fixée à la construction et vous ne la tapez jamais ; dans l’application publique, vous la tapez une fois, au premier démarrage (ou, sur téléphone, à l’ouverture).',
-          'La porte vous reconnaît par votre compte Tailscale et n’accepte que les comptes de la liste de l’hôte. Chaque personne a une limite quotidienne de jetons et un nombre quotidien de recherches web. Les demandes de l’hôte passent d’abord : tant que l’hôte utilise le modèle, la porte vous fait attendre ou, si l’hôte a choisi ce réglage, interrompt votre réponse et vous demande de réessayer.',
-          'Pour l’utiliser, il faut Tailscale connecté avec le compte qui a accepté le lien de partage de l’hôte. L’ordinateur de l’hôte doit figurer dans la liste des appareils (sous Linux, lancez « tailscale status »).',
+          'Le modèle ne tourne pas sur votre portable. L’hôte fait tourner une petite passerelle sur son ordinateur, la porte, publiée sur un réseau privé Tailscale, et sur son site web pour ceux qui s’y connectent. Votre application envoie ses demandes de discussion à la porte par une connexion chiffrée, et la porte les transmet au serveur de modèle de l’hôte. Dans une application faite pour un hôte, l’adresse de la porte a été fixée à la construction et vous ne la tapez jamais ; dans l’application publique, vous la tapez une fois, au premier démarrage (ou, sur téléphone, à l’ouverture).',
+          'La porte vous reconnaît par votre compte Tailscale, ou par le compte Google avec lequel vous vous êtes connecté sur le site de l’hôte, et n’accepte que les comptes de la liste de l’hôte. Chaque personne a une limite quotidienne de jetons et un nombre quotidien de recherches web. Les demandes de l’hôte passent d’abord : tant que l’hôte utilise le modèle, la porte vous fait attendre ou, si l’hôte a choisi ce réglage, interrompt votre réponse et vous demande de réessayer.',
+          'Pour l’utiliser, il faut soit Tailscale connecté avec le compte qui a accepté le lien de partage de l’hôte, soit l’adresse du site web de l’hôte : l’application ouvre votre navigateur, vous vous connectez avec Google et appuyez sur Autoriser, sans Tailscale. Avec Tailscale, l’ordinateur de l’hôte doit figurer dans la liste des appareils (sous Linux, lancez « tailscale status »).',
         ],
       },
       {
@@ -481,11 +481,11 @@ const FR: GuideText = {
         title: 'Impossible de joindre l’IA',
         paragraphs: ['Passez ces points dans l’ordre et arrêtez-vous au premier qui explique le problème :'],
         steps: [
-          'Tailscale tourne-t-il et est-il connecté ? Sous Windows, cliquez sur l’icône Tailscale près de l’horloge ; sous Linux, lancez « tailscale status ». S’il indique que vous êtes déconnecté, connectez-vous avec le compte qui a accepté le lien de l’hôte (sous Linux, « sudo tailscale up »).',
+          'L’application indique-t-elle que le Pronis de votre ami a un site web, ou que vous êtes déconnecté ? Appuyez sur Se connecter et terminez dans votre navigateur. Avec Tailscale : tourne-t-il et est-il connecté ? Sous Windows, cliquez sur l’icône Tailscale près de l’horloge ; sous Linux, lancez « tailscale status ». S’il indique que vous êtes déconnecté, connectez-vous avec le compte qui a accepté le lien de l’hôte (sous Linux, « sudo tailscale up »).',
           'L’ordinateur de l’hôte est-il dans la liste des appareils ? Sinon, le lien de partage n’a pas été accepté, ou il l’a été avec un autre compte que celui de ce portable.',
           'L’ordinateur de l’hôte est-il allumé ? Il peut être éteint, en veille ou occupé par le travail de l’hôte. Réessayez plus tard.',
           'L’application parle-t-elle d’une limite quotidienne ? Votre part du jour est utilisée et revient demain. Une recherche web qui ne marche plus signale aussi une limite quotidienne, ou l’ordinateur de l’hôte éteint.',
-          'Votre compte est-il sur la liste de l’hôte ? Si l’ordinateur apparaît dans Tailscale mais que l’application est refusée, envoyez à l’hôte l’adresse e-mail de votre compte Tailscale.',
+          'Votre compte est-il sur la liste de l’hôte ? Si l’ordinateur apparaît dans Tailscale mais que l’application est refusée, envoyez à l’hôte l’adresse e-mail de votre compte Tailscale (ou, avec le site web, l’adresse Google utilisée).',
           'Google dit-il qu’il ne peut pas se connecter ? Reconnectez-vous : cela fait probablement 7 jours.',
         ],
         note: 'Toujours bloqué : notez ce que l’application a dit et l’heure, et envoyez-le à l’hôte.',

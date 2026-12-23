@@ -30,6 +30,15 @@
                 <!-- AndroidTV support -->
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <!-- The friend's website sends the browser back here after the sign-in: pronis://link?code=...&state=...
+                 Written by hand (the deep-link plugin is used without a tauri.conf entry, so its build never rewrites this file);
+                 singleTask above makes the running activity receive it through onNewIntent. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pronis" android:host="link" />
+            </intent-filter>
         </activity>
 
         <service

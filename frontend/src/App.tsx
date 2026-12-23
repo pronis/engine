@@ -17,7 +17,8 @@ import { OptInModal } from './components/OptInModal';
 import { LEADERBOARD_ENABLED } from './lib/supabase';
 import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, toasterPlacement, useGuestMode } from './lib/guest';
 import { DoorSetup } from './components/DoorForm';
-import { engineUrl } from './lib/door';
+import { SIGNED_OUT, SIGNED_OUT_EVENT, engineUrl, savedDoor } from './lib/door';
+import { resumeLinkFromLaunch } from './lib/doorLink';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
@@ -62,7 +63,24 @@ export default function App() {
   }, [owner, navigate]);
   // A public phone build has no door until the person enters one; nothing may call the engine before.
   const [door, setDoor] = useState(engineUrl);
+  // The friend's website revoked this phone's sign-in (a 401 signed_out cleared the token): ask for it again.
+  const [signedOut, setSignedOut] = useState(false);
+  useEffect(() => {
+    const hear = () => setSignedOut(true);
+    window.addEventListener(SIGNED_OUT_EVENT, hear);
+    return () => window.removeEventListener(SIGNED_OUT_EVENT, hear);
+  }, []);
   const [setupDone, setSetupDone] = useState(!isTauri() && (!phoneBuild() || !!engineUrl()));
+  // The phone killed the app while the person signed in in the browser: the return link started it, so finish from it.
+  const [linkNotice, setLinkNotice] = useState('');
+  useEffect(() => {
+    if (!phoneBuild()) return;
+    void resumeLinkFromLaunch().then((back) => {
+      if (!back) return;
+      if ('error' in back) { setLinkNotice(back.error); return; }
+      setSignedOut(false); setDoor(engineUrl()); setSetupDone(true);
+    });
+  }, []);
   // Asked once the app is connected (setup done), and again when the network or the app comes back.
   useEffect(() => (setupDone ? watchOwner() : undefined), [setupDone]);
   const handleSetupReady = useCallback(() => {
@@ -269,8 +287,14 @@ export default function App() {
   }, [commandPaletteOpen, setCommandPaletteOpen, toggleSystemPanel]);
 
 
-  if (phoneBuild() && !door) {
-    return <DoorSetup onSaved={() => { setDoor(engineUrl()); setSetupDone(true); }} />;
+  if (phoneBuild() && (!door || signedOut)) {
+    return (
+      <DoorSetup
+        notice={linkNotice || (signedOut ? SIGNED_OUT : '')}
+        initial={signedOut ? savedDoor() : ''}
+        onSaved={() => { setSignedOut(false); setDoor(engineUrl()); setSetupDone(true); }}
+      />
+    );
   }
 
   if (!setupDone) {

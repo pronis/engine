@@ -1,6 +1,7 @@
 import type { QueueInfo, ResearchEvent, SSEEvent } from '../types';
 import { getBase, authHeaders } from './api';
 import { chatErrorFromResponse } from './chat-error';
+import { handleSignedOut } from './door';
 import { watchHidden, whenResumed } from './resume';
 import { timeZoneHeaders } from './timezone';
 
@@ -53,13 +54,15 @@ async function* streamChatOnce(
   signal?: AbortSignal,
 ): AsyncGenerator<SSEEvent> {
   const base = getBase();
-  const response = await fetch(`${base}/v1/chat/completions`, {
+  const url = `${base}/v1/chat/completions`;
+  const response = await fetch(url, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json', ...timeZoneHeaders() }),
+    headers: authHeaders({ 'Content-Type': 'application/json', ...timeZoneHeaders() }, url),
     body: JSON.stringify(request),
     signal,
   });
 
+  if (response.status === 401) await handleSignedOut(response, url);
   if (!response.ok) {
     throw await chatErrorFromResponse(response);
   }
@@ -108,9 +111,10 @@ export async function* streamResearch(
   // /api/research is mounted at the server root — strip any trailing /v1
   // from the base so configurations like "http://host:8000/v1" still resolve.
   const base = getBase().replace(/\/v1\/?$/, '');
-  const response = await fetch(`${base}/api/research`, {
+  const url = `${base}/api/research`;
+  const response = await fetch(url, {
     method: 'POST',
-    headers: authHeaders({ 'Content-Type': 'application/json' }),
+    headers: authHeaders({ 'Content-Type': 'application/json' }, url),
     body: JSON.stringify({
       query,
       ...(model ? { model } : {}),
@@ -119,6 +123,7 @@ export async function* streamResearch(
     signal,
   });
 
+  if (response.status === 401) await handleSignedOut(response, url);
   if (!response.ok) {
     throw new Error(`Research request failed: ${response.status}`);
   }

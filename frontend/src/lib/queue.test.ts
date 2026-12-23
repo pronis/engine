@@ -12,7 +12,7 @@ describe('fetchQueue', () => {
     expect(await fetchQueue('https://door', 'a b')).toEqual({
       busy: true, owner_requests: 1, friend_answered: false, friends_waiting: 2,
     });
-    expect(f).toHaveBeenCalledWith('https://door/queue?model=a%20b');
+    expect(f).toHaveBeenCalledWith('https://door/queue?model=a%20b', { headers: {} });
   });
 
   it('gives null on an error status, a network failure or a body without busy', async () => {
