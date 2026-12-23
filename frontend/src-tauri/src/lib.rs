@@ -536,7 +536,8 @@ fn resolve_bin(name: &str) -> String {
 
 /// Find the OpenJarvis project root (contains pyproject.toml).
 /// Checks OPENJARVIS_ROOT env var, the checkout beside the executable,
-/// then walks up from the executable before probing common clone locations.
+/// then walks up from the executable. A build that carries its engine then uses
+/// only ~/OpenJarvis; any other build probes common clone locations.
 fn find_project_root() -> Option<std::path::PathBuf> {
     // 1. Explicit env var override
     if let Ok(root) = std::env::var("OPENJARVIS_ROOT") {
@@ -554,8 +555,20 @@ fn find_project_root() -> Option<std::path::PathBuf> {
         }
     }
 
-    // 3. Fallback: well-known direct paths
     let home = home_dir();
+
+    // 3. A build that carries its engine installs it in ~/OpenJarvis: an OpenJarvis clone
+    //    elsewhere on the machine is another engine, without the tools this app ships.
+    if bundle_dir()
+        .map(|p| p.join("engine"))
+        .as_deref()
+        .and_then(read_stamp)
+        .is_some()
+    {
+        return bundled_engine_root(&home);
+    }
+
+    // 4. Fallback: well-known direct paths
     let direct = [
         format!("{home}/OpenJarvis"),
         format!("{home}/projects/hazy/OpenJarvis"),
@@ -577,7 +590,7 @@ fn find_project_root() -> Option<std::path::PathBuf> {
         }
     }
 
-    // 4. Shallow scan: look for OpenJarvis one level inside common parent dirs.
+    // 5. Shallow scan: look for OpenJarvis one level inside common parent dirs.
     //    This catches clones like ~/Documents/my-stuff/OpenJarvis without
     //    needing to enumerate every possible intermediate folder.
     let scan_parents = [
@@ -613,6 +626,12 @@ fn find_project_root() -> Option<std::path::PathBuf> {
     }
 
     None
+}
+
+/// The engine a bundle-carrying build runs: the copy it installed in `~/OpenJarvis`, if any.
+fn bundled_engine_root(home: &str) -> Option<std::path::PathBuf> {
+    let own = std::path::PathBuf::from(home).join("OpenJarvis");
+    own.join("pyproject.toml").exists().then_some(own)
 }
 
 fn project_root_near_executable(exe: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -5623,7 +5642,7 @@ mod tests {
         guest_tools_config, managed_cloud_key_names, matching_installed_model, model_names_match,
         normalize_host, parse_configured_inference_config, parse_ollama_model_names,
         persist_confirmed_inference_config_at, preferred_installed_model,
-        project_root_near_executable, reload_cloud_keys_for_owned_backend_at,
+        bundled_engine_root, project_root_near_executable, reload_cloud_keys_for_owned_backend_at,
         seed_guest_profile_at, should_persist_resolved_model, spawn_owned_child,
         stage_pending_inference_config_at, startup_installed_model, upsert_engine_host,
         upsert_toml_value, uv_sync_stderr_tail, windows_total_memory_kb, BackendManager,
@@ -5875,6 +5894,23 @@ mod tests {
         assert_eq!(project_root_near_executable(&exe), Some(root.clone()));
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bundled_build_ignores_an_openjarvis_clone_elsewhere() {
+        let home = std::env::temp_dir().join(format!("oj-bundle-root-{}", std::process::id()));
+        let clone = home.join("Documents/GitHub/OpenJarvis");
+        std::fs::create_dir_all(&clone).unwrap();
+        std::fs::write(clone.join("pyproject.toml"), "").unwrap();
+        let home_str = home.to_str().unwrap();
+        assert_eq!(bundled_engine_root(home_str), None);
+
+        let own = home.join("OpenJarvis");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("pyproject.toml"), "").unwrap();
+        assert_eq!(bundled_engine_root(home_str), Some(own));
+
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]
