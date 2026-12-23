@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Loader2 } from 'lucide-react';
 import {
-  SIGN_IN_NEEDED, SIGNED_OUT, beginLink, checkDoor, isSiteDoor, normalizeDoor, saveDoor, savedDoor, signOutDoor, stopLink,
+  SIGN_IN_NEEDED, SIGNED_OUT, beginLink, checkDoor, isSiteDoor, needsSignIn, normalizeDoor, saveDoor, savedDoor, signOutDoor, stopLink,
 } from '../lib/door';
 import { openInBrowser, watchLinkReturn } from '../lib/doorLink';
 
@@ -107,7 +107,8 @@ export function DoorForm({
         </div>
       )}
       {error && (
-        <div role="alert" className="px-3.5 py-3 rounded-lg text-sm" style={{ color: 'var(--color-error)', border: '1px solid var(--color-border)' }}>
+        // a website asking for a sign-in is the next step, not a failure; a sign-in that then failed is one
+        <div role={needsSignIn(error) ? 'status' : 'alert'} className="px-3.5 py-3 rounded-lg text-sm" style={{ color: needsSignIn(error) ? 'var(--color-text)' : 'var(--color-error)', border: '1px solid var(--color-border)' }}>
           {error}
         </div>
       )}
@@ -127,7 +128,7 @@ export function DoorForm({
           <button type="button" onClick={cancel} className="underline cursor-pointer">Cancel</button>
         </div>
       )}
-      <button
+      {!site && <button
         type="submit"
         disabled={busy || waiting || !text.trim()}
         className="w-full py-3 px-4 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50"
@@ -135,7 +136,7 @@ export function DoorForm({
       >
         {busy && <Loader2 size={16} className="animate-spin" />}
         {busy ? 'Connecting...' : submitLabel}
-      </button>
+      </button>}
     </form>
   );
 }

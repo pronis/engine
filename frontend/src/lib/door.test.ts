@@ -286,3 +286,28 @@ describe('the desktop token for the webview', () => {
     expect(await doorAuth('https://x.example/queue')).toEqual({});
   });
 });
+
+// The desktop reads the door in Rust and hands its error text over; the app must know it as a sign-in step.
+describe('the desktop door errors are recognized', () => {
+  it('knows the Rust sign-in and signed-out messages, word for word', async () => {
+    const rust: string = (await import('../../src-tauri/src/lib.rs?raw')).default;
+    for (const name of ['SIGN_IN_NEEDED', 'SIGNED_OUT']) {
+      const text = new RegExp(`const ${name}: &str = "([^"]+)";`).exec(rust)?.[1];
+      expect(text, name).toBeTruthy();
+      expect(needsSignIn(text!), name).toBe(true);
+    }
+  });
+
+  it('does not take a failed sign-in for the next step', async () => {
+    // The door form shows these in red: each is something that went wrong after Sign in was pressed.
+    const failures = [
+      'Could not reach that address.',
+      'Could not open your browser. Open it yourself and try again.',
+      'Sign-in cancelled. Press Sign in to try again.',
+      'Your friend’s Pronis refused that sign-in. Press Sign in to try again.',
+      'Your friend’s Pronis answered with an unexpected key; it may be too old for this. Use Tailscale instead.',
+      "Your friend's Pronis did not accept the sign-in (it may have expired). Try again.",
+    ];
+    for (const message of failures) expect(needsSignIn(message), message).toBe(false);
+  });
+});

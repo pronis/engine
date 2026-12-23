@@ -37,7 +37,7 @@ export function engineUrl(): string {
 }
 
 /** The words the desktop (door_model) and the phone share for a site that wants a sign-in; the Rust side says the same. */
-export const SIGN_IN_NEEDED = 'Your friend’s Pronis has a website. Sign in there to connect this computer.';
+export const SIGN_IN_NEEDED = 'Your friend’s Pronis has a website. Sign in there to connect this phone.';
 export const SIGNED_OUT = 'Signed out of your friend’s Pronis: sign in again.';
 
 /** A tailnet or local address: an IP in a private range, loopback, link-local or 100.64.0.0/10, `localhost`, an IPv6 literal or `*.ts.net`. */
@@ -61,7 +61,11 @@ export function isSiteDoor(door: string): boolean {
 }
 
 /** Whether a `door_model` error asks for a sign-in (no token yet, or a revoked one), in the two openings the Rust side writes. */
-export const needsSignIn = (message: string): boolean => message === SIGN_IN_NEEDED || message.startsWith('Signed out of your friend');
+// The desktop's text comes from Rust with a straight apostrophe and its own device word: match the shared start.
+export const needsSignIn = (message: string): boolean => {
+  const plain = message.replace(/’/g, "'");
+  return plain.startsWith("Your friend's Pronis has a website. Sign in there") || plain.startsWith('Signed out of your friend');
+};
 
 // The phone's device token. Plain localStorage like the existing API key (`openjarvis-settings`); the
 // Android Keystore is a named later step. The desktop keeps its token in the OS keychain instead.

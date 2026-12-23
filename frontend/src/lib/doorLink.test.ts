@@ -51,3 +51,16 @@ describe('a cold start from the return link', () => {
     expect(await resumeLinkFromLaunch(async () => { throw new Error('no plugin'); })).toBeNull();
   });
 });
+
+// The deep-link plugin drops every URL its `mobile` config does not list (isDeepLink returns false on an empty
+// list), so without this entry Android delivers the return link and the page never hears of it.
+describe('the phone build listens for the return link', () => {
+  it('lists the redirect scheme and host in the deep-link plugin config', async () => {
+    const { LINK_REDIRECT } = await import('./door');
+    const conf = JSON.parse((await import('../../src-tauri-android/tauri.conf.json?raw')).default);
+    const want = new URL(LINK_REDIRECT);
+    const mobile: { scheme?: string[]; host?: string }[] = conf.plugins?.['deep-link']?.mobile ?? [];
+    expect(mobile.length).toBeGreaterThan(0);
+    expect(mobile.some((d) => (d.scheme ?? []).includes(want.protocol.replace(':', '')) && d.host === want.host)).toBe(true);
+  });
+});

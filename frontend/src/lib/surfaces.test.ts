@@ -10,6 +10,8 @@ describe('loadLayout', () => {
     expect(await loadLayout(json('', 404, 'text/plain'))).toEqual({ slots: SLOTS, status: null });
     // A SPA host answers a missing file with index.html — still absent, still silent.
     expect(await loadLayout(json('<!doctype html><html></html>', 200, 'text/html'))).toEqual({ slots: SLOTS, status: null });
+    // The Android app's asset host does the same, labelled by the name it was asked for.
+    expect(await loadLayout(json('<!DOCTYPE html><html lang="en"></html>', 200, 'application/json'))).toEqual({ slots: SLOTS, status: null });
   });
 
   it('valid file: reordered, retitled, moved between tabs, optional hidden', async () => {

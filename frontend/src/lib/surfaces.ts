@@ -125,7 +125,10 @@ export async function loadLayout(
     const res = await fetchImpl();
     // A SPA host answers a missing file with index.html: not a layout, not an error.
     if (!res.ok || !(res.headers.get('content-type') ?? '').includes('json')) return { slots: base, status: null };
-    const check = validateLayout(JSON.parse(await res.text()));
+    const text = await res.text();
+    // The Android asset host answers a missing file with index.html typed by the name asked for.
+    if (text.trimStart().startsWith('<')) return { slots: base, status: null };
+    const check = validateLayout(JSON.parse(text));
     if (!check.ok) throw new Error(check.error);
     return { slots: mergeLayout(base, check.entries), status: null };
   } catch (err) {
