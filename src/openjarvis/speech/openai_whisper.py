@@ -24,9 +24,10 @@ class OpenAIWhisperBackend(SpeechBackend):
     supports_hotwords = True
 
     def __init__(self, api_key: Optional[str] = None, base_url: str = "") -> None:
-        # A friend's door reached through its website takes the device token as the key.
+        # A friend's door reached through its website takes the device token as the key,
+        # before any OpenAI key, which would otherwise leak to the friend's box.
         self._api_key = (
-            api_key or os.environ.get("OPENAI_API_KEY", "") or door_token(base_url)
+            door_token(base_url) or api_key or os.environ.get("OPENAI_API_KEY", "")
         )
         self._base_url = base_url
         self._client: Optional[OpenAI] = None

@@ -27,10 +27,10 @@ def _openai_tts_request(
     url = f"{base_url.rstrip('/')}/audio/speech" if base_url else _OPENAI_TTS_URL
     resp = httpx.post(
         url,
+        # The door's device token wins: an OpenAI key must never reach a friend's box.
         headers=(
-            {"Authorization": f"Bearer {api_key}"}
-            if api_key
-            else door_headers(base_url)
+            door_headers(base_url)
+            or ({"Authorization": f"Bearer {api_key}"} if api_key else {})
         ),
         json={
             "model": model,

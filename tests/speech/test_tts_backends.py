@@ -920,6 +920,29 @@ def test_openai_tts_door_behind_a_website_sign_in_carries_the_device_token(
     assert seen == ["Bearer pdt_abc", None]
 
 
+def test_openai_tts_device_token_wins_over_a_saved_openai_key_at_the_door(
+    monkeypatch,
+):
+    import httpx
+
+    from openjarvis.speech.openai_tts import OpenAITTSBackend
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-mine")
+    monkeypatch.setenv("OPENJARVIS_DOOR_TOKEN", "pdt_abc")
+    monkeypatch.setenv("OPENJARVIS_DOOR_URL", "https://friend.example")
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, content=b"mp3")
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    with patch("openjarvis.speech.openai_tts.httpx.post", client.post):
+        OpenAITTSBackend(base_url="https://friend.example/v1").synthesize("Hi")
+        OpenAITTSBackend(base_url="https://other.example/v1").synthesize("Hi")
+    assert seen == ["Bearer pdt_abc", "Bearer sk-mine"]
+
+
 def test_openai_tts_without_key_or_base_is_unhealthy(monkeypatch):
     from openjarvis.speech.openai_tts import OpenAITTSBackend
 

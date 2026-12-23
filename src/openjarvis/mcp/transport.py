@@ -390,9 +390,9 @@ class StreamableHTTPTransport(MCPTransport):
             token = self._secret_proxy.substitute(token)
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        else:
-            # The friend's website sign-in, only for the door's own address.
-            headers.update(door_headers(self._url))
+        # The friend's website sign-in, for the door's own address only; it wins
+        # over a configured token, which the door's site would refuse.
+        headers.update(door_headers(self._url))
         if self._session_id is not None:
             headers["Mcp-Session-Id"] = self._session_id
         return headers

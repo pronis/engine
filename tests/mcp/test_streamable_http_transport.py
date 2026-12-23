@@ -133,11 +133,17 @@ class TestStreamableHTTPTransport:
             StreamableHTTPTransport(url).send(MCPRequest(method="tools/list", id=1))
             headers = mock_client.post.call_args[1]["headers"]
             assert headers.get("Authorization") == expected, url
-        # A token the config names wins over the sign-in.
-        StreamableHTTPTransport("https://friend.example/mcp", token="own").send(
-            MCPRequest(method="tools/list", id=1)
-        )
-        assert mock_client.post.call_args[1]["headers"]["Authorization"] == "Bearer own"
+        # At the door the sign-in wins over a configured token; elsewhere the config's.
+        for url, expected in (
+            ("https://friend.example/mcp", "Bearer pdt_abc"),
+            ("https://other.example/mcp", "Bearer own"),
+        ):
+            StreamableHTTPTransport(url, token="own").send(
+                MCPRequest(method="tools/list", id=1)
+            )
+            assert (
+                mock_client.post.call_args[1]["headers"]["Authorization"] == expected
+            )
 
     def test_no_authorization_header_without_token(self, _mock_httpx_client):
         """Backward compat — no token kwarg → no Authorization header."""

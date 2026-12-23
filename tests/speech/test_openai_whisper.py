@@ -92,3 +92,16 @@ def test_a_door_behind_a_website_sign_in_is_called_with_the_device_token(monkeyp
         assert client.call_args.kwargs["api_key"] == "pdt_abc"
         OpenAIWhisperBackend(base_url="https://other.example/v1")
         assert client.call_args.kwargs["api_key"] == "unused"
+
+
+def test_the_device_token_wins_over_a_saved_openai_key_at_the_door(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-mine")
+    monkeypatch.setenv("OPENJARVIS_DOOR_TOKEN", "pdt_abc")
+    monkeypatch.setenv("OPENJARVIS_DOOR_URL", "https://friend.example")
+    with patch("openjarvis.speech.openai_whisper.OpenAI") as client:
+        OpenAIWhisperBackend(base_url="https://friend.example/v1")
+        assert client.call_args.kwargs["api_key"] == "pdt_abc"
+        OpenAIWhisperBackend(api_key="sk-arg", base_url="https://friend.example/v1")
+        assert client.call_args.kwargs["api_key"] == "pdt_abc"
+        OpenAIWhisperBackend(base_url="https://other.example/v1")
+        assert client.call_args.kwargs["api_key"] == "sk-mine"
