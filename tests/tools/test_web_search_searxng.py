@@ -162,3 +162,24 @@ def test_a_url_alone_does_not_change_auto(searxng, monkeypatch):
     monkeypatch.setenv(SEARXNG_URL_ENV, searxng.url)
     assert WebSearchTool()._resolve_engine() == "youcom"
     assert "searxng" in WebSearchTool().spec.metadata["engines"]
+
+
+def test_a_door_behind_a_website_sign_in_gets_the_device_token(monkeypatch):
+    import httpx
+
+    seen = {}
+
+    def fake_get(url, **kwargs):
+        seen["headers"] = kwargs["headers"]
+        return httpx.Response(
+            200, json={"results": RESULTS}, request=httpx.Request("GET", url)
+        )
+
+    door = "https://friend.example"
+    monkeypatch.setenv("OPENJARVIS_DOOR_TOKEN", "pdt_abc")
+    monkeypatch.setenv("OPENJARVIS_DOOR_URL", door)
+    monkeypatch.setattr(httpx, "get", fake_get)
+    cases = ((f"{door}/v1", "Bearer pdt_abc"), ("https://other.example", None))
+    for url, expected in cases:
+        WebSearchTool(engine="searxng", searxng_url=url).execute(query="q")
+        assert seen["headers"].get("Authorization") == expected, url

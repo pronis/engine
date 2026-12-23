@@ -87,6 +87,20 @@ class TestImageGenerateTool:
             "response_format": "b64_json",
         }
 
+    def test_the_door_sign_in_token_is_sent_to_the_door(self, door, monkeypatch):
+        monkeypatch.setenv("OPENJARVIS_DOOR_TOKEN", "pdt_abc")
+        monkeypatch.setenv(
+            "OPENJARVIS_DOOR_URL", f"http://127.0.0.1:{door.server_port}"
+        )
+        ImageGenerateTool().execute(prompt="x")
+        assert door.seen[0]["auth"] == "Bearer pdt_abc"
+
+    def test_no_token_for_another_address(self, door, monkeypatch):
+        monkeypatch.setenv("OPENJARVIS_DOOR_TOKEN", "pdt_abc")
+        monkeypatch.setenv("OPENJARVIS_DOOR_URL", "https://friend.example")
+        ImageGenerateTool().execute(prompt="x")
+        assert door.seen[0]["auth"] is None
+
     def test_size_passes_through(self, door):
         ImageGenerateTool().execute(prompt="x", size="768x512")
         assert door.seen[0]["body"]["size"] == "768x512"

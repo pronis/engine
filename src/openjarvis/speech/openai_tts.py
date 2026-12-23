@@ -7,6 +7,7 @@ from typing import List
 
 import httpx
 
+from openjarvis.core.door import door_headers
 from openjarvis.core.registry import TTSRegistry
 from openjarvis.speech.tts import TTSBackend, TTSResult
 
@@ -26,7 +27,11 @@ def _openai_tts_request(
     url = f"{base_url.rstrip('/')}/audio/speech" if base_url else _OPENAI_TTS_URL
     resp = httpx.post(
         url,
-        headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+        headers=(
+            {"Authorization": f"Bearer {api_key}"}
+            if api_key
+            else door_headers(base_url)
+        ),
         json={
             "model": model,
             "input": text,

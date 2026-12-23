@@ -81,3 +81,14 @@ def test_openai_whisper_lent_server_needs_no_key_and_asks_plain_json():
     assert result.text == "lent words"
     kwargs = mock_client.audio.transcriptions.create.call_args.kwargs
     assert kwargs["response_format"] == "json"
+
+
+def test_a_door_behind_a_website_sign_in_is_called_with_the_device_token(monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENJARVIS_DOOR_TOKEN", "pdt_abc")
+    monkeypatch.setenv("OPENJARVIS_DOOR_URL", "https://friend.example")
+    with patch("openjarvis.speech.openai_whisper.OpenAI") as client:
+        OpenAIWhisperBackend(base_url="https://friend.example/v1")
+        assert client.call_args.kwargs["api_key"] == "pdt_abc"
+        OpenAIWhisperBackend(base_url="https://other.example/v1")
+        assert client.call_args.kwargs["api_key"] == "unused"

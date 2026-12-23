@@ -34,6 +34,7 @@ from typing import Any
 from urllib.parse import urljoin
 
 from openjarvis import __version__
+from openjarvis.core.door import door_headers
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.security.ssrf import check_ssrf
@@ -674,7 +675,10 @@ class WebSearchTool(BaseTool):
             response = httpx.get(
                 f"{self._searxng_url.rstrip('/')}/search",
                 params={"q": query, "format": "json"},
-                headers={"Accept": "application/json"},
+                headers={
+                    "Accept": "application/json",
+                    **door_headers(self._searxng_url),
+                },
                 timeout=30.0,
             )
             response.raise_for_status()

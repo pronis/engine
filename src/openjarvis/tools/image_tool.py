@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from openjarvis.core.door import door_headers
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
@@ -102,7 +103,7 @@ class ImageGenerateTool(BaseTool):
 
         cfg = load_config()
         base = cfg.speech.api_base.rstrip("/")
-        headers: dict[str, str] = {}
+        headers: dict[str, str] = door_headers(base)
         if not base:
             # The desktop engine has no door: its proxy serves the same route, behind
             # the bearer the engine already holds. Read now, never kept or echoed.
