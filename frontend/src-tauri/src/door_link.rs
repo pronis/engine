@@ -8,6 +8,7 @@ use base64::Engine as _;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -25,12 +26,19 @@ pub fn device_name() -> &'static str {
     }
 }
 
-static CANCEL: AtomicBool = AtomicBool::new(false);
+/// The flag of the sign-in now waiting, if any: each `link` makes its own, so a Cancel pressed
+/// for an earlier one can never end the next.
+static CURRENT: Mutex<Option<Arc<AtomicBool>>> = Mutex::new(None);
 
-/// Stop a `link` that waits for the browser (the Cancel button).
+/// Stop the `link` that waits for the browser (the Cancel button).
 pub fn cancel() {
-    CANCEL.store(true, Ordering::SeqCst);
+    if let Some(flag) = CURRENT.lock().unwrap().as_ref() {
+        flag.store(true, Ordering::SeqCst);
+    }
 }
+
+/// What a friend's site hands out: device tokens start with this.
+pub const TOKEN_PREFIX: &str = "pdt_";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Linked {
@@ -102,8 +110,16 @@ pub fn link_url(site: &str, challenge: &str, redirect: &str, state: &str, device
 pub fn is_tailnet_door(host: &str) -> bool {
     let rest = host.split("://").nth(1).unwrap_or(host);
     let authority = rest.split('/').next().unwrap_or("");
-    let name = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
-    name.to_ascii_lowercase().ends_with(".ts.net") || authority.contains(':')
+    if authority.starts_with('[') {
+        return true; // an IPv6 literal is never a public website's address
+    }
+    let name = authority.rsplit_once(':').map_or(authority, |(h, _)| h).to_ascii_lowercase();
+    let own_network = match name.parse::<std::net::Ipv4Addr>() {
+        // 100.64.0.0/10 is Tailscale's CGNAT range.
+        Ok(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
+        Err(_) => name == "localhost",
+    };
+    name.ends_with(".ts.net") || own_network || authority.contains(':')
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -163,11 +179,28 @@ fn page(ok: bool) -> String {
     )
 }
 
+/// A request's head: read until the blank line, at most 8 KiB and 2 seconds, so a request split
+/// over several packets is read whole and a stalled or oversized one is dropped.
+async fn read_head(stream: &mut tokio::net::TcpStream) -> Option<String> {
+    let mut buf = Vec::with_capacity(1024);
+    let read = async {
+        let mut chunk = [0u8; 1024];
+        while buf.len() < 8192 && !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+            match stream.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(2), read).await.ok()?;
+    Some(String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// Wait for the browser's callback on `listener`; answer it with the "go back" page.
-async fn wait_for_callback(listener: &TcpListener, state: &str, wait: Duration) -> Result<String, String> {
+async fn wait_for_callback(listener: &TcpListener, state: &str, wait: Duration, cancelled: &AtomicBool) -> Result<String, String> {
     let deadline = tokio::time::Instant::now() + wait;
     loop {
-        if CANCEL.load(Ordering::SeqCst) {
+        if cancelled.load(Ordering::SeqCst) {
             return Err("Signing in was cancelled.".into());
         }
         let accepted = tokio::select! {
@@ -178,12 +211,7 @@ async fn wait_for_callback(listener: &TcpListener, state: &str, wait: Duration) 
             return Err("Signing in timed out. If the browser showed a page not found, your friend's Pronis may be too old for this: use Tailscale instead, or try again.".into());
         }
         let Some(Ok((mut stream, _))) = accepted else { continue };
-        let mut buf = vec![0u8; 4096];
-        let n = match tokio::time::timeout(Duration::from_secs(2), stream.read(&mut buf)).await {
-            Ok(Ok(n)) => n,
-            _ => continue,
-        };
-        let head = String::from_utf8_lossy(&buf[..n]);
+        let Some(head) = read_head(&mut stream).await else { continue };
         let outcome = parse_callback(head.lines().next().unwrap_or(""), state);
         if outcome == Callback::Ignore {
             let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
@@ -217,8 +245,8 @@ async fn exchange(site: &str, code: &str, verifier: &str) -> Result<Linked, Stri
     let v: serde_json::Value = resp.json().await.map_err(|_| "Your friend's Pronis answered the sign-in in a way this app cannot read.".to_string())?;
     let field = |k: &str| v[k].as_str().unwrap_or("").to_string();
     let token = field("token");
-    if token.is_empty() {
-        return Err("Your friend's Pronis answered the sign-in without a token.".into());
+    if !token.starts_with(TOKEN_PREFIX) {
+        return Err("Your friend's Pronis answered with an unexpected key; it may be too old for this. Use Tailscale instead.".into());
     }
     Ok(Linked { token, login: field("login"), device: field("device") })
 }
@@ -230,14 +258,15 @@ pub async fn link(
     open_browser: impl FnOnce(&str) -> Result<(), String>,
     wait: Duration,
 ) -> Result<Linked, String> {
-    CANCEL.store(false, Ordering::SeqCst);
+    let cancelled = Arc::new(AtomicBool::new(false));
+    *CURRENT.lock().unwrap() = Some(cancelled.clone());
     let listener = TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("Could not listen for the browser: {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let (verifier, state) = (random_token(), random_token());
     let redirect = format!("http://127.0.0.1:{port}/callback");
     let url = link_url(site, &challenge_for(&verifier), &redirect, &state, device_name());
     open_browser(&url)?;
-    let code = wait_for_callback(&listener, &state, wait).await?;
+    let code = wait_for_callback(&listener, &state, wait, &cancelled).await?;
     drop(listener);
     exchange(site, &code, &verifier).await
 }
@@ -246,6 +275,9 @@ pub async fn link(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    /// `cancel` reaches the one sign-in now waiting, so the tests that sign in take turns.
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn the_challenge_of_the_rfc_7636_verifier_is_the_published_one() {
@@ -279,6 +311,19 @@ mod tests {
         assert!(is_tailnet_door("https://box.tail1234.ts.net"));
         assert!(is_tailnet_door("https://friend.example:18710"));
         assert!(is_tailnet_door("https://100.64.0.1:18710"));
+    }
+
+    #[test]
+    fn a_private_tailnet_or_local_address_is_never_a_site() {
+        for host in [
+            "https://100.64.0.1", "https://100.127.255.254", "https://10.0.0.5", "https://192.168.1.2", "https://172.16.0.9",
+            "https://169.254.1.1", "https://127.0.0.1", "https://localhost", "https://LOCALHOST/", "https://[::1]", "https://box.TS.NET",
+        ] {
+            assert!(is_tailnet_door(host), "{host}");
+        }
+        for host in ["https://100.128.0.1", "https://100.63.255.255", "https://8.8.8.8", "https://172.32.0.1", "https://friend.example"] {
+            assert!(!is_tailnet_door(host), "{host}");
+        }
     }
 
     #[test]
@@ -341,6 +386,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_sign_in_runs_from_browser_callback_to_token() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let (site, door) = fake_door(OK_REPLY);
         let linked = link(&site, browser(|st| format!("/callback?code=pdc_1&state={st}")), Duration::from_secs(10))
             .await
@@ -354,6 +400,7 @@ mod tests {
 
     #[tokio::test]
     async fn pressing_cancel_on_the_consent_page_ends_the_wait_without_a_token() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let err = link("http://127.0.0.1:9", browser(|st| format!("/callback?error=access_denied&state={st}")), Duration::from_secs(10))
             .await
             .unwrap_err();
@@ -362,6 +409,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_code_the_site_refuses_is_reported_plainly() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let (site, _door) = fake_door("HTTP/1.1 400 Bad Request\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
         let err = link(&site, browser(|st| format!("/callback?code=pdc_1&state={st}")), Duration::from_secs(10))
             .await
@@ -370,13 +418,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_token_without_the_device_prefix_is_an_unexpected_key_not_a_sign_in() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let reply = "HTTP/1.1 200 OK\r\nContent-Length: 18\r\nConnection: close\r\n\r\n{\"token\":\"abcdef\"}";
+        let (site, _door) = fake_door(reply);
+        let err = link(&site, browser(|st| format!("/callback?code=pdc_1&state={st}")), Duration::from_secs(10)).await.unwrap_err();
+        assert!(err.contains("unexpected key") && err.contains("too old"), "{err}");
+    }
+
+    #[tokio::test]
+    async fn a_request_that_arrives_in_pieces_is_read_whole() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let (site, _door) = fake_door(OK_REPLY);
+        let open = |url: &str| {
+            let redirect = query(url, "redirect");
+            let state = query(url, "state");
+            let addr = redirect.trim_start_matches("http://").split('/').next().unwrap().to_string();
+            std::thread::spawn(move || {
+                let mut s = std::net::TcpStream::connect(addr).unwrap();
+                s.write_all(b"GET /callback?code=pdc_1&sta").unwrap();
+                std::thread::sleep(Duration::from_millis(150));
+                s.write_all(format!("te={state} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).unwrap();
+                let mut page = String::new();
+                let _ = s.read_to_string(&mut page);
+            });
+            Ok(())
+        };
+        assert_eq!(link(&site, open, Duration::from_secs(10)).await.unwrap().token, "pdt_x");
+    }
+
+    #[tokio::test]
+    async fn a_cancel_pressed_before_this_sign_in_does_not_cancel_it() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        cancel();
+        let (site, _door) = fake_door(OK_REPLY);
+        let linked = link(&site, browser(|st| format!("/callback?code=pdc_1&state={st}")), Duration::from_secs(10)).await;
+        assert!(linked.is_ok(), "{linked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cancel_during_the_wait_ends_that_wait() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let waiting = link("http://127.0.0.1:9", |_| { std::thread::spawn(|| { std::thread::sleep(Duration::from_millis(300)); cancel(); }); Ok(()) }, Duration::from_secs(10));
+        assert!(waiting.await.unwrap_err().contains("cancelled"));
+    }
+
+    #[tokio::test]
     async fn a_browser_that_never_comes_back_times_out_naming_the_old_site() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let err = link("http://127.0.0.1:9", |_| Ok(()), Duration::from_millis(400)).await.unwrap_err();
         assert!(err.contains("too old"), "{err}");
     }
 
     #[tokio::test]
     async fn a_browser_that_cannot_open_fails_at_once() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let err = link("http://127.0.0.1:9", |_| Err("no browser".into()), Duration::from_secs(5)).await.unwrap_err();
         assert_eq!(err, "no browser");
     }

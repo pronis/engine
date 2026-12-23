@@ -1959,7 +1959,7 @@ async fn boot_backend(backend: SharedBackend, status: SharedStatus) {
     // The friend's website sign-in, for the engine's calls that carry no API key of their own
     // (search, speech, images, the door's MCP): `core/door.py` adds it for that one URL, and it is
     // never written into a config file.
-    if let Some((token, host)) = door_env_token(&cfg, &cloud_keys_for_inference(&cfg)) {
+    if let Some((token, host)) = door_env_token(&cfg, &SystemInferenceCredentialStore) {
         cmd.env("OPENJARVIS_DOOR_TOKEN", token).env("OPENJARVIS_DOOR_URL", host);
     }
     cmd.envs(google_client_env(
@@ -3012,6 +3012,27 @@ fn google_client_env(id: Option<&str>, secret: Option<&str>) -> Vec<(&'static st
 /// Overlay a staged first-run credential onto the child-process environment.
 /// The durable provider key remains untouched until setup is confirmed.
 fn cloud_keys_for_inference(cfg: &InferenceConfig) -> Vec<(String, String)> {
+    with_door_token(cloud_keys_with_staged(cfg), cfg, &SystemInferenceCredentialStore)
+}
+
+/// The engine's keys with the website sign-in of the saved door, and no other device token: a
+/// `pdt_` key belongs to one site, so it goes to the engine only as that site's door source, never
+/// as whatever key slot a later source reads.
+fn with_door_token(
+    mut keys: Vec<(String, String)>,
+    cfg: &InferenceConfig,
+    store: &dyn InferenceCredentialStore,
+) -> Vec<(String, String)> {
+    keys.retain(|(_, value)| !value.starts_with(DOOR_TOKEN_PREFIX));
+    if let Some(token) = saved_door_token(store, cfg) {
+        let name = engine_api_key_name(cfg.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE));
+        keys.retain(|(k, _)| *k != name);
+        keys.push((name, token));
+    }
+    keys
+}
+
+fn cloud_keys_with_staged(cfg: &InferenceConfig) -> Vec<(String, String)> {
     let mut keys = read_cloud_keys();
     let Some(credential) = PendingInferenceCredential::for_config(cfg) else {
         return keys;
@@ -3181,18 +3202,15 @@ async fn set_inference_source(
         door: door.unwrap_or(false) && kind == SourceKind::Custom,
     };
     let store = SystemInferenceCredentialStore;
-    let mut api_key = api_key
+    let api_key = api_key
         .map(|key| key.trim().to_string())
         .filter(|key| !key.is_empty());
-    // A website sign-in just made for this door is the key this source keeps (and clears from its
-    // parking slot once saved).
+    // A website sign-in just made for this door is kept in the door's own slot, bound to its site
+    // (never in the engine's key slot), once the source is saved.
     let parked = match (&api_key, cfg.door, cfg.host.as_deref()) {
         (None, true, Some(host)) => parked_door_token(&store, host),
         _ => None,
     };
-    if parked.is_some() {
-        api_key = parked.clone();
-    }
     if let SourceKind::Custom = cfg.kind {
         if cfg.host.is_none() {
             return Err("A server URL is required for a custom endpoint.".into());
@@ -3214,20 +3232,17 @@ async fn set_inference_source(
     } else {
         stage_pending_inference_config(&cfg, api_key.as_deref(), &store)?;
     }
-    if parked.is_some() {
+    // What the slot holds after this save decides what is signed out: a token this save keeps is
+    // never revoked.
+    let plan = plan_door_save(&previous, previous_token, &cfg, parked);
+    if let (Some(token), Some(host)) = (&plan.store_token, cfg.host.as_deref()) {
+        secure_store_set(DOOR_TOKEN_KEY, &format!("{host} {token}"))?;
         let _ = secure_store_set(DOOR_LINK_KEY, "");
+    } else if plan.clear_slot {
+        let _ = secure_store_set(DOOR_TOKEN_KEY, "");
     }
-    // A website sign-in the source no longer keeps (another door, another source, a fresh
-    // sign-in): ended at the friend's site, and its key goes unless this save replaced it.
-    if let (Some(token), Some(old_host)) = (previous_token, previous.host.as_deref()) {
-        if api_key.as_deref() != Some(token.as_str()) {
-            sign_out_of_door(old_host, &token).await;
-            let keeps_slot = cfg.door && cfg.host == previous.host;
-            if api_key.is_none() && !keeps_slot {
-                let engine = previous.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE);
-                let _ = secure_store_set(&engine_api_key_name(engine), "");
-            }
-        }
+    if let (Some(token), Some(old_host)) = (&plan.sign_out, previous.host.as_deref()) {
+        sign_out_of_door(old_host, token).await;
     }
     // Leaving a friend's door (for another door, a local model or a key): what names that door goes,
     // so searches, speech and pages stop reaching it. Done only once the new choice is saved, and
@@ -3284,40 +3299,89 @@ fn door_model_from(status: u16, body: &str, site: bool) -> Result<String, String
 /// Where a friend's website sign-in parks its token until the source is saved (a cancelled setup
 /// keeps nothing): `"<site> <token>"`, so a token made for one site is never saved for another.
 const DOOR_LINK_KEY: &str = "OPENJARVIS_DOOR_LINK_API_KEY";
-/// Device tokens a friend's website hands out; the only keys sent as the door's bearer elsewhere
-/// than the engine's own `<ENGINE>_API_KEY` slot.
-const DOOR_TOKEN_PREFIX: &str = "pdt_";
+/// Where the saved friend's Pronis keeps its sign-in, in the same `"<site> <token>"` form and in a
+/// slot of its own: no other source reads it, and it is handed out only for the site it names.
+const DOOR_TOKEN_KEY: &str = "OPENJARVIS_DOOR_TOKEN_API_KEY";
+/// Device tokens a friend's website hands out.
+const DOOR_TOKEN_PREFIX: &str = door_link::TOKEN_PREFIX;
 
-fn parked_door_token(store: &dyn InferenceCredentialStore, host: &str) -> Option<String> {
-    let parked = store.get(DOOR_LINK_KEY).ok().flatten()?;
-    let (site, token) = parked.split_once(' ')?;
+/// The token a `"<site> <token>"` slot holds, only when it is for `host`.
+fn bound_token(store: &dyn InferenceCredentialStore, key: &str, host: &str) -> Option<String> {
+    let value = store.get(key).ok().flatten()?;
+    let (site, token) = value.split_once(' ')?;
     (site == host && token.starts_with(DOOR_TOKEN_PREFIX)).then(|| token.to_string())
 }
 
+fn parked_door_token(store: &dyn InferenceCredentialStore, host: &str) -> Option<String> {
+    bound_token(store, DOOR_LINK_KEY, host)
+}
+
 /// The device token for the door at `host`: one just parked by a sign-in, else the saved door's
-/// own key when this source already is that door.
+/// own when this source already is that door.
 fn door_token_for(store: &dyn InferenceCredentialStore, cfg: &InferenceConfig, host: &str) -> Option<String> {
     parked_door_token(store, host).or_else(|| saved_door_token(store, cfg).filter(|_| cfg.host.as_deref() == Some(host)))
 }
 
-/// The token the saved source (a friend's Pronis) sends, if it holds one.
+/// The token the saved source (a friend's Pronis) sends: only the one made for that source's site.
 fn saved_door_token(store: &dyn InferenceCredentialStore, cfg: &InferenceConfig) -> Option<String> {
     if !cfg.door || cfg.kind != SourceKind::Custom {
         return None;
     }
-    let key = engine_api_key_name(cfg.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE));
-    store.get(&key).ok().flatten().filter(|t| t.starts_with(DOOR_TOKEN_PREFIX))
+    bound_token(store, DOOR_TOKEN_KEY, cfg.host.as_deref()?)
 }
 
-/// The device token and door URL the engine's own env gets, from the keys it is started with
-/// (which already overlay a first-run key not yet confirmed).
-fn door_env_token(cfg: &InferenceConfig, keys: &[(String, String)]) -> Option<(String, String)> {
-    if !cfg.door || cfg.kind != SourceKind::Custom {
-        return None;
+/// The device token and door URL the engine's own env gets.
+fn door_env_token(cfg: &InferenceConfig, store: &dyn InferenceCredentialStore) -> Option<(String, String)> {
+    Some((saved_door_token(store, cfg)?, cfg.host.clone()?))
+}
+
+/// What a save does with the website sign-ins.
+#[derive(Debug, PartialEq, Eq)]
+struct DoorSavePlan {
+    /// The parked token the door slot is to hold.
+    store_token: Option<String>,
+    /// The door slot is emptied.
+    clear_slot: bool,
+    /// The previous door's token that no longer stays, to end at its site.
+    sign_out: Option<String>,
+}
+
+fn plan_door_save(
+    previous: &InferenceConfig,
+    previous_token: Option<String>,
+    next: &InferenceConfig,
+    parked: Option<String>,
+) -> DoorSavePlan {
+    // The same site saved again with no new sign-in keeps the token it has.
+    let keeps = next.door && next.kind == SourceKind::Custom && next.host == previous.host && parked.is_none();
+    DoorSavePlan {
+        clear_slot: parked.is_none() && !keeps,
+        sign_out: previous_token.filter(|old| !keeps && parked.as_deref() != Some(old.as_str())),
+        store_token: parked,
     }
-    let name = engine_api_key_name(cfg.engine.as_deref().unwrap_or(CUSTOM_FALLBACK_ENGINE));
-    let token = keys.iter().find(|(k, _)| *k == name)?.1.clone();
-    token.starts_with(DOOR_TOKEN_PREFIX).then_some((token, cfg.host.clone()?))
+}
+
+/// Empty a `"<site> <token>"` slot and hand back what it held.
+fn take_bound(store: &dyn InferenceCredentialStore, key: &str) -> Option<(String, String)> {
+    let value = store.get(key).ok().flatten()?;
+    let _ = store.set(key, "");
+    let (site, token) = value.split_once(' ')?;
+    token.starts_with(DOOR_TOKEN_PREFIX).then(|| (site.to_string(), token.to_string()))
+}
+
+/// Every website sign-in this computer holds (parked or saved), forgotten; the caller ends them at the sites.
+fn take_door_sign_ins(store: &dyn InferenceCredentialStore) -> Vec<(String, String)> {
+    [DOOR_LINK_KEY, DOOR_TOKEN_KEY].into_iter().filter_map(|k| take_bound(store, k)).collect()
+}
+
+/// End sign-ins at their sites without waiting (best effort), from code that cannot await.
+fn spawn_sign_outs(list: Vec<(String, String)>) {
+    #[cfg(not(test))]
+    for (host, token) in list {
+        tauri::async_runtime::spawn(async move { sign_out_of_door(&host, &token).await });
+    }
+    #[cfg(test)]
+    let _ = list;
 }
 
 fn door_https(door: &str) -> Result<String, String> {
@@ -3374,10 +3438,14 @@ async fn link_door(app: tauri::AppHandle, door: String) -> Result<serde_json::Va
     Ok(serde_json::json!({ "login": linked.login, "device": linked.device }))
 }
 
-/// The Cancel button of the sign-in wait.
+/// The Cancel and Back buttons of the friend step: stops a sign-in still waiting for the browser,
+/// and ends one already made but not saved (the token is revoked at the site and forgotten).
 #[tauri::command]
-fn cancel_link_door() {
+async fn cancel_link_door() {
     door_link::cancel();
+    if let Some((site, token)) = take_bound(&SystemInferenceCredentialStore, DOOR_LINK_KEY) {
+        sign_out_of_door(&site, &token).await;
+    }
 }
 
 /// The saved friend's Pronis device token, for the webview's own calls to it (reviews, queue).
@@ -3603,6 +3671,8 @@ fn discard_pending_inference_setup_at(
     path: &std::path::Path,
     store: &dyn InferenceCredentialStore,
 ) -> Result<(), String> {
+    // The source goes, so its website sign-in goes with it: never left for the next source to find.
+    spawn_sign_outs(take_door_sign_ins(store));
     let key_result = store.set(PENDING_INFERENCE_API_KEY, "");
     let config_result = remove_inference_config_at(path);
     match (key_result, config_result) {
@@ -3739,10 +3809,13 @@ impl Drop for PendingInferenceRollback {
         if let Some(path) = self.path.take() {
             let _ = std::fs::remove_file(path);
         }
-        if self.credential.take().is_some() {
-            if let Some(store) = self.credential_store.take() {
+        // A first-run boot that did not reach ready: its staged key and its website sign-in go.
+        let store = self.credential_store.take();
+        if let Some(store) = store {
+            if self.credential.take().is_some() {
                 let _ = store.set(PENDING_INFERENCE_API_KEY, "");
             }
+            spawn_sign_outs(take_door_sign_ins(store.as_ref()));
         }
     }
 }
@@ -6862,6 +6935,12 @@ mod tests {
 
     const SITE: &str = "https://friend.example";
 
+    const B: &str = "https://other.example";
+
+    fn slot(store: &MemoryCredentialStore, site: &str, token: &str) {
+        store.put(super::DOOR_TOKEN_KEY, &format!("{site} {token}"));
+    }
+
     #[test]
     fn a_parked_token_is_for_its_site_only_and_a_saved_door_keeps_its_own() {
         let store = MemoryCredentialStore::default();
@@ -6869,35 +6948,122 @@ mod tests {
         assert_eq!(super::door_token_for(&store, &cfg, SITE), None);
         store.put(super::DOOR_LINK_KEY, &format!("{SITE} pdt_new"));
         assert_eq!(super::door_token_for(&store, &cfg, SITE).as_deref(), Some("pdt_new"));
-        assert_eq!(super::door_token_for(&store, &cfg, "https://other.example"), None);
+        assert_eq!(super::door_token_for(&store, &cfg, B), None);
         store.put(super::DOOR_LINK_KEY, "");
-        store.put("LMSTUDIO_API_KEY", "pdt_saved");
+        slot(&store, SITE, "pdt_saved");
         assert_eq!(super::door_token_for(&store, &cfg, SITE).as_deref(), Some("pdt_saved"));
         assert_eq!(super::saved_door_token(&store, &cfg).as_deref(), Some("pdt_saved"));
     }
 
     #[test]
-    fn only_a_door_source_holding_a_device_token_hands_it_out() {
+    fn only_a_door_source_holding_a_device_token_for_its_site_hands_it_out() {
         let store = MemoryCredentialStore::default();
-        store.put("LMSTUDIO_API_KEY", "pdt_saved");
+        slot(&store, SITE, "pdt_saved");
         let mut own = saved_door(SITE, "m");
         own.door = false;
-        assert_eq!(super::saved_door_token(&store, &own), None, "a custom source's own key stays in the keychain");
-        store.put("LMSTUDIO_API_KEY", "sk-not-a-device-token");
+        assert_eq!(super::saved_door_token(&store, &own), None, "a custom source is not a door");
+        assert_eq!(super::saved_door_token(&store, &saved_door(B, "m")), None, "another site's door");
+        store.put(super::DOOR_TOKEN_KEY, &format!("{SITE} sk-not-a-device-token"));
+        assert_eq!(super::saved_door_token(&store, &saved_door(SITE, "m")), None);
+        // A custom source's own key slot is never read as a sign-in.
+        store.put("LMSTUDIO_API_KEY", "pdt_other");
+        store.put(super::DOOR_TOKEN_KEY, "");
         assert_eq!(super::saved_door_token(&store, &saved_door(SITE, "m")), None);
     }
 
     #[test]
-    fn the_engine_env_gets_the_token_and_door_only_for_a_door_with_a_device_token() {
+    fn link_a_reset_then_choose_b_no_token_reaches_b_anywhere() {
+        let store = MemoryCredentialStore::default();
+        slot(&store, SITE, "pdt_A");
+        store.put("LMSTUDIO_API_KEY", "pdt_A"); // what an earlier build left in the engine's slot
+        let b = saved_door(B, "m");
+        let keys = super::with_door_token(vec![("LMSTUDIO_API_KEY".into(), "pdt_A".into())], &b, &store);
+        assert!(keys.iter().all(|(_, v)| !v.contains("pdt_A")), "engine key env: {keys:?}");
+        assert_eq!(super::door_env_token(&b, &store), None, "OPENJARVIS_DOOR_TOKEN");
+        assert_eq!(super::saved_door_token(&store, &b), None, "door_token() for the webview");
+        assert_eq!(super::door_token_for(&store, &b, B), None, "door_model");
+        // The reset itself forgets A's sign-in.
+        let dropped = super::take_door_sign_ins(&store);
+        assert_eq!(dropped, vec![(SITE.to_string(), "pdt_A".to_string())]);
+        assert!(store.value(super::DOOR_TOKEN_KEY).unwrap_or_default().is_empty());
+    }
+
+    #[test]
+    fn the_engine_env_gets_the_token_and_door_only_for_the_saved_door_of_that_site() {
+        let store = MemoryCredentialStore::default();
         let cfg = saved_door(SITE, "m");
-        let keys = vec![("LMSTUDIO_API_KEY".to_string(), "pdt_x".to_string())];
-        assert_eq!(super::door_env_token(&cfg, &keys), Some(("pdt_x".into(), SITE.into())));
-        assert_eq!(super::door_env_token(&cfg, &[]), None);
-        let other = vec![("LMSTUDIO_API_KEY".to_string(), "sk-x".to_string())];
-        assert_eq!(super::door_env_token(&cfg, &other), None);
+        assert_eq!(super::door_env_token(&cfg, &store), None);
+        slot(&store, SITE, "pdt_x");
+        assert_eq!(super::door_env_token(&cfg, &store), Some(("pdt_x".into(), SITE.into())));
+        let keys = super::with_door_token(vec![("OPENAI_API_KEY".into(), "sk-1".into())], &cfg, &store);
+        assert!(keys.contains(&("LMSTUDIO_API_KEY".into(), "pdt_x".into())));
+        assert!(keys.contains(&("OPENAI_API_KEY".into(), "sk-1".into())));
         let mut own = saved_door(SITE, "m");
         own.door = false;
-        assert_eq!(super::door_env_token(&own, &keys), None);
+        assert_eq!(super::door_env_token(&own, &store), None);
+    }
+
+    #[test]
+    fn saving_the_same_site_again_never_revokes_the_token_it_keeps() {
+        let a = saved_door(SITE, "m");
+        // Re-saved with no new sign-in: kept, slot untouched, nothing signed out.
+        assert_eq!(
+            super::plan_door_save(&a, Some("pdt_old".into()), &a, None),
+            super::DoorSavePlan { store_token: None, clear_slot: false, sign_out: None }
+        );
+        // A fresh sign-in replaces it: the old one is ended, the new one is kept.
+        assert_eq!(
+            super::plan_door_save(&a, Some("pdt_old".into()), &a, Some("pdt_new".into())),
+            super::DoorSavePlan { store_token: Some("pdt_new".into()), clear_slot: false, sign_out: Some("pdt_old".into()) }
+        );
+        // The same token parked again is never revoked.
+        assert_eq!(super::plan_door_save(&a, Some("pdt_x".into()), &a, Some("pdt_x".into())).sign_out, None);
+        // Another door, or leaving doors: the old one is ended and its slot emptied.
+        let other = saved_door(B, "m");
+        assert_eq!(
+            super::plan_door_save(&a, Some("pdt_old".into()), &other, None),
+            super::DoorSavePlan { store_token: None, clear_slot: true, sign_out: Some("pdt_old".into()) }
+        );
+        let mut own = saved_door(SITE, "m");
+        own.door = false;
+        assert_eq!(super::plan_door_save(&a, Some("pdt_old".into()), &own, None).sign_out.as_deref(), Some("pdt_old"));
+    }
+
+    #[test]
+    fn a_failed_first_run_boot_forgets_its_website_sign_in() {
+        let store = std::sync::Arc::new(MemoryCredentialStore::default());
+        slot(&store, SITE, "pdt_new");
+        store.put(super::DOOR_LINK_KEY, &format!("{SITE} pdt_parked"));
+        let mut cfg = saved_door(SITE, "m");
+        cfg.confirmed = false;
+        drop(PendingInferenceRollback::at_path_with_store(&cfg, std::env::temp_dir().join("pending-door-rollback.json"), store.clone()));
+        assert_eq!(super::saved_door_token(store.as_ref(), &cfg), None);
+        assert_eq!(super::parked_door_token(store.as_ref(), SITE), None);
+    }
+
+    #[test]
+    fn a_confirmed_first_run_keeps_its_website_sign_in() {
+        let store = std::sync::Arc::new(MemoryCredentialStore::default());
+        slot(&store, SITE, "pdt_new");
+        let mut cfg = saved_door(SITE, "m");
+        cfg.confirmed = false;
+        let path = std::env::temp_dir().join("pending-door-confirm.json");
+        let mut guard = PendingInferenceRollback::at_path_with_store(&cfg, path.clone(), store.clone());
+        guard.confirm(&mut cfg).unwrap();
+        drop(guard);
+        let _ = std::fs::remove_file(path);
+        assert_eq!(super::saved_door_token(store.as_ref(), &cfg).as_deref(), Some("pdt_new"));
+    }
+
+    #[test]
+    fn discarding_the_setup_forgets_every_website_sign_in() {
+        let store = MemoryCredentialStore::default();
+        slot(&store, SITE, "pdt_a");
+        store.put(super::DOOR_LINK_KEY, &format!("{B} pdt_b"));
+        let path = std::env::temp_dir().join("discard-door.json");
+        super::discard_pending_inference_setup_at(&path, &store).unwrap();
+        assert_eq!(super::saved_door_token(&store, &saved_door(SITE, "m")), None);
+        assert_eq!(super::parked_door_token(&store, B), None);
     }
 
     #[test]
