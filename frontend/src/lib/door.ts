@@ -287,24 +287,37 @@ export async function handleSignedOut(res: Response, url: string): Promise<boole
 
 // ---- The desktop's door token, for the webview's own calls to a friend's door ----
 
-let desktopToken: string | null = null;
+let desktopToken: { site: string; token: string } | null = null;
 
-/** The desktop's token for the saved door (Rust holds it in the keychain); '' when the source is not a door. Kept in memory only. */
-export async function desktopDoorToken(invoke?: (cmd: string) => Promise<string | null>): Promise<string> {
+/** The desktop's token and the site it was made for (Rust holds both in the keychain); none when the source is not a door. Kept in memory only. */
+export async function desktopDoorToken(invoke?: (cmd: string) => Promise<unknown>): Promise<{ site: string; token: string }> {
   if (desktopToken !== null) return desktopToken;
+  let found: { site: string; token: string } = { site: '', token: '' };
   try {
     const call = invoke ?? (await import('@tauri-apps/api/core')).invoke;
-    desktopToken = (await call('door_token')) || '';
+    const pair = (await call('door_token')) as [string, string] | null;
+    if (pair) found = { site: pair[0], token: pair[1] };
   } catch {
-    return '';
+    return { site: '', token: '' };
   }
+  desktopToken = found;
   return desktopToken;
 }
 
 export const forgetDesktopDoorToken = (): void => { desktopToken = null; };
 
-/** The Authorization header for a call to the friend's door: the phone's token, else the desktop's, else none. */
-export async function doorAuth(): Promise<Record<string, string>> {
-  const token = doorToken() || (await desktopDoorToken());
-  return token ? { Authorization: `Bearer ${token}` } : {};
+const sameOrigin = (a: string, b: string): boolean => {
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+};
+
+/** The Authorization header for a call to `url`: the phone's or the desktop's token only when `url` is the door that token was made for, else none. */
+export async function doorAuth(url: string): Promise<Record<string, string>> {
+  const phone = doorTokenFor(url);
+  if (phone) return { Authorization: `Bearer ${phone}` };
+  const { site, token } = await desktopDoorToken();
+  return token && sameOrigin(url, site) ? { Authorization: `Bearer ${token}` } : {};
 }

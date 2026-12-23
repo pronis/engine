@@ -3244,6 +3244,10 @@ async fn set_inference_source(
     if let (Some(token), Some(old_host)) = (&plan.sign_out, previous.host.as_deref()) {
         sign_out_of_door(old_host, token).await;
     }
+    // A sign-in parked for another address, or left behind by a save that is no door, is not kept.
+    if let Some((site, token)) = take_bound(&store, DOOR_LINK_KEY) {
+        sign_out_of_door(&site, &token).await;
+    }
     // Leaving a friend's door (for another door, a local model or a key): what names that door goes,
     // so searches, speech and pages stop reaching it. Done only once the new choice is saved, and
     // never for the door a build was made for, whose seed is not written again.
@@ -3451,8 +3455,8 @@ async fn cancel_link_door() {
 /// The saved friend's Pronis device token, for the webview's own calls to it (reviews, queue).
 /// None on every other source: no other key leaves the keychain this way.
 #[tauri::command]
-fn door_token() -> Option<String> {
-    saved_door_token(&SystemInferenceCredentialStore, &read_inference_config())
+fn door_token() -> Option<(String, String)> {
+    door_env_token(&read_inference_config(), &SystemInferenceCredentialStore).map(|(token, site)| (site, token))
 }
 
 /// End this computer's sign-in at the friend's website: tell it, then forget the token. The
@@ -7027,6 +7031,17 @@ mod tests {
         let mut own = saved_door(SITE, "m");
         own.door = false;
         assert_eq!(super::plan_door_save(&a, Some("pdt_old".into()), &own, None).sign_out.as_deref(), Some("pdt_old"));
+    }
+
+    #[test]
+    fn a_sign_in_parked_for_another_address_is_taken_for_revoking_when_a_save_keeps_none() {
+        let store = MemoryCredentialStore::default();
+        store.put(super::DOOR_LINK_KEY, &format!("{SITE} pdt_parked"));
+        // Saving door B: nothing parked for B, so no token is stored for it...
+        assert_eq!(super::parked_door_token(&store, B), None);
+        // ...and what is still parked for the old address is handed back to be signed out, once.
+        assert_eq!(super::take_bound(&store, super::DOOR_LINK_KEY), Some((SITE.to_string(), "pdt_parked".to_string())));
+        assert_eq!(super::take_bound(&store, super::DOOR_LINK_KEY), None);
     }
 
     #[test]

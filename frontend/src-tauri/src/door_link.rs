@@ -105,21 +105,35 @@ pub fn link_url(site: &str, challenge: &str, redirect: &str, state: &str, device
     )
 }
 
-/// A tailnet door: a `*.ts.net` host, or any address with an explicit port (the door's own
-/// :18710). A friend's website has neither, so it is the one the browser sign-in is for.
+/// A tailnet or local door: a `*.ts.net` host, `localhost`, a private, loopback, link-local,
+/// 100.64.0.0/10 or 0.0.0.0/8 address, an IPv6 literal, or any explicit port other than 443 (the
+/// door's own :18710). A friend's website has none of these, so it is the one the browser sign-in
+/// is for. Agrees with `isSiteDoor` in `door.ts`; both read `frontend/src/lib/doorCases.json`.
 pub fn is_tailnet_door(host: &str) -> bool {
-    let rest = host.split("://").nth(1).unwrap_or(host);
-    let authority = rest.split('/').next().unwrap_or("");
+    let rest = host.split_once("://").map_or(host, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    // Credentials before the `@` are not part of the host.
+    let authority = authority.rsplit_once('@').map_or(authority, |(_, a)| a);
     if authority.starts_with('[') {
         return true; // an IPv6 literal is never a public website's address
     }
-    let name = authority.rsplit_once(':').map_or(authority, |(h, _)| h).to_ascii_lowercase();
+    let (name, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (authority, None),
+    };
+    if port.is_some_and(|p| !p.is_empty() && p != "443") {
+        return true;
+    }
+    let name = name.to_ascii_lowercase();
     let own_network = match name.parse::<std::net::Ipv4Addr>() {
         // 100.64.0.0/10 is Tailscale's CGNAT range.
-        Ok(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
-        Err(_) => name == "localhost",
+        Ok(ip) => {
+            let o = ip.octets();
+            ip.is_private() || ip.is_loopback() || ip.is_link_local() || o[0] == 0 || (o[0] == 100 && (64..128).contains(&o[1]))
+        }
+        Err(_) => name == "localhost" || name.ends_with(".localhost"),
     };
-    name.ends_with(".ts.net") || own_network || authority.contains(':')
+    name == "ts.net" || name.ends_with(".ts.net") || own_network
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -268,7 +282,13 @@ pub async fn link(
     open_browser(&url)?;
     let code = wait_for_callback(&listener, &state, wait, &cancelled).await?;
     drop(listener);
-    exchange(site, &code, &verifier).await
+    let linked = exchange(site, &code, &verifier).await?;
+    // Cancel pressed while the token was being made: the person left, so this sign-in ends at once.
+    if cancelled.load(Ordering::SeqCst) {
+        crate::sign_out_of_door(site, &linked.token).await;
+        return Err("Sign-in cancelled.".into());
+    }
+    Ok(linked)
 }
 
 #[cfg(test)]
@@ -323,6 +343,19 @@ mod tests {
         }
         for host in ["https://100.128.0.1", "https://100.63.255.255", "https://8.8.8.8", "https://172.32.0.1", "https://friend.example"] {
             assert!(!is_tailnet_door(host), "{host}");
+        }
+    }
+
+    #[test]
+    fn the_shared_table_of_site_and_tailnet_addresses_agrees_with_the_typescript_side() {
+        let table: serde_json::Value = serde_json::from_str(include_str!("../../src/lib/doorCases.json")).unwrap();
+        for (key, tailnet) in [("site", false), ("tailnet", true)] {
+            let list = table[key].as_array().unwrap();
+            assert!(!list.is_empty(), "{key}");
+            for url in list {
+                let url = url.as_str().unwrap();
+                assert_eq!(is_tailnet_door(url), tailnet, "{url}");
+            }
         }
     }
 
@@ -454,6 +487,28 @@ mod tests {
         let (site, _door) = fake_door(OK_REPLY);
         let linked = link(&site, browser(|st| format!("/callback?code=pdc_1&state={st}")), Duration::from_secs(10)).await;
         assert!(linked.is_ok(), "{linked:?}");
+    }
+
+    #[tokio::test]
+    async fn a_cancel_between_the_callback_and_the_token_signs_the_fresh_token_out() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://127.0.0.1:{}", server.local_addr().unwrap().port());
+        let door = std::thread::spawn(move || {
+            let mut serve = |before: fn()| {
+                let (mut s, _) = server.accept().unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = s.read(&mut buf).unwrap();
+                before();
+                s.write_all(OK_REPLY.as_bytes()).unwrap();
+                String::from_utf8_lossy(&buf[..n]).into_owned()
+            };
+            (serve(cancel), serve(|| {}))
+        });
+        let err = link(&site, browser(|st| format!("/callback?code=pdc_1&state={st}")), Duration::from_secs(10)).await.unwrap_err();
+        assert!(err.contains("cancelled"), "{err}");
+        let (_, second) = door.join().unwrap();
+        assert!(second.starts_with("DELETE /app/token") && second.contains("pdt_x"), "{second}");
     }
 
     #[tokio::test]

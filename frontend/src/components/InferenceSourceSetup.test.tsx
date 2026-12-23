@@ -99,10 +99,10 @@ describe('first-run inference source persistence', () => {
   });
 
   it('forgets the desktop door token once the source is saved, and when the start fails', async () => {
-    const invoke = vi.fn(async () => 'pdt_a');
-    expect(await desktopDoorToken(invoke)).toBe('pdt_a');
+    const invoke = vi.fn(async () => ['https://a.example', 'pdt_a'] as [string, string]);
+    expect((await desktopDoorToken(invoke)).token).toBe('pdt_a');
     await persistAndStartInferenceSource({ kind: 'ollama' }, async () => {}, async () => {});
-    expect(await desktopDoorToken(invoke)).toBe('pdt_a');
+    expect((await desktopDoorToken(invoke)).token).toBe('pdt_a');
     expect(invoke).toHaveBeenCalledTimes(2);
     await expect(
       persistAndStartInferenceSource({ kind: 'ollama' }, async () => {}, async () => { throw new Error('boom'); }, async () => {}),

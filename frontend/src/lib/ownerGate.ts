@@ -78,7 +78,7 @@ export async function ownerDoor(): Promise<string | null> {
 export async function askDoor(door: string, get: typeof fetch = fetch): Promise<boolean | null> {
   let res: Response;
   try {
-    res = await get(`${door}/owner`, { cache: 'no-store', headers: await doorAuth(), signal: AbortSignal.timeout(ASK_TIMEOUT_MS) });
+    res = await get(`${door}/owner`, { cache: 'no-store', headers: await doorAuth(door), signal: AbortSignal.timeout(ASK_TIMEOUT_MS) });
   } catch {
     return null;
   }

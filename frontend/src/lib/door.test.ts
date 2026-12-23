@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import cases from './doorCases.json';
 import {
   SIGN_IN_NEEDED, SIGNED_OUT, challengeFor, checkDoor, clearDoorToken, desktopDoorToken, doorAuth, doorModel, doorToken, engineUrl,
   finishLink, forgetDesktopDoorToken, handleSignedOut, isSiteDoor, leaveDoor, linkUrl, needsSignIn, normalizeDoor, parseLinkReturn,
@@ -75,6 +76,12 @@ describe('site or tailnet door', () => {
     for (const tail of ['https://friend.example:18710', 'https://box.tail1.ts.net', 'http://friend.example', 'nonsense']) {
       expect(isSiteDoor(tail)).toBe(false);
     }
+  });
+  it('agrees with the shared table the Rust side reads too', () => {
+    expect(cases.site.length).toBeGreaterThan(0);
+    expect(cases.tailnet.length).toBeGreaterThan(0);
+    for (const url of cases.site) expect(isSiteDoor(url), url).toBe(true);
+    for (const url of cases.tailnet) expect(isSiteDoor(url), url).toBe(false);
   });
   it('counts tailnet, private and local addresses as tailnet, never a site', () => {
     for (const host of ['100.64.0.1', '100.127.255.254', '10.0.0.5', '172.16.0.1', '172.31.9.9', '192.168.1.20', '127.0.0.1', '169.254.1.1', 'localhost', 'LOCALHOST', 'box.TS.NET', '[fd7a:115c:a1e0::1]']) {
@@ -248,20 +255,34 @@ describe('signing out', () => {
 });
 
 describe('the desktop token for the webview', () => {
+  const A = 'https://a.example';
+  const pair = (site = A, token = 'pdt_d') => vi.fn(async () => [site, token] as [string, string]);
   it('is read once from Rust and kept in memory, never in localStorage', async () => {
     clearDoorToken();
-    const invoke = vi.fn(async () => 'pdt_d');
-    expect(await desktopDoorToken(invoke)).toBe('pdt_d');
-    expect(await desktopDoorToken(invoke)).toBe('pdt_d');
+    const invoke = pair();
+    expect(await desktopDoorToken(invoke)).toEqual({ site: A, token: 'pdt_d' });
+    await desktopDoorToken(invoke);
     expect(invoke).toHaveBeenCalledTimes(1);
     expect(store.size).toBe(0);
-    expect(await doorAuth()).toEqual({ Authorization: 'Bearer pdt_d' });
+    expect(await doorAuth(`${A}/queue`)).toEqual({ Authorization: 'Bearer pdt_d' });
+  });
+  it('is sent to the site it was made for only, never to another door', async () => {
+    await desktopDoorToken(pair());
+    for (const other of ['https://x.example/queue', 'https://a.example.evil.example/queue', 'http://a.example/queue', 'nonsense']) {
+      expect(await doorAuth(other), other).toEqual({});
+    }
   });
   it('is read again after the source changes', async () => {
-    const invoke = vi.fn().mockResolvedValueOnce('pdt_a').mockResolvedValueOnce(null);
-    expect(await desktopDoorToken(invoke)).toBe('pdt_a');
+    const invoke = vi.fn().mockResolvedValueOnce([A, 'pdt_a']).mockResolvedValueOnce(null);
+    expect((await desktopDoorToken(invoke)).token).toBe('pdt_a');
     forgetDesktopDoorToken();
-    expect(await desktopDoorToken(invoke)).toBe('');
+    expect((await desktopDoorToken(invoke)).token).toBe('');
     expect(invoke).toHaveBeenCalledTimes(2);
+  });
+  it('the phone token follows the same rule', async () => {
+    saveDoor(A);
+    saveDoorToken('pdt_p');
+    expect(await doorAuth(`${A}/agent/x`)).toEqual({ Authorization: 'Bearer pdt_p' });
+    expect(await doorAuth('https://x.example/queue')).toEqual({});
   });
 });

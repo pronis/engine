@@ -13,7 +13,7 @@ export interface QueueBusy {
 /** The door's `GET /queue` for a model, or null on any failure (the busy line then stays hidden). */
 export async function fetchQueue(door: string, model: string): Promise<QueueBusy | null> {
   try {
-    const res = await fetch(`${door}/queue?model=${encodeURIComponent(model)}`, { headers: await doorAuth() });
+    const res = await fetch(`${door}/queue?model=${encodeURIComponent(model)}`, { headers: await doorAuth(door) });
     if (!res.ok) return null;
     const d = await res.json();
     if (typeof d?.busy !== 'boolean') return null;

@@ -1,0 +1,41 @@
+{
+  "site": [
+    "https://friend.example",
+    "https://friend.example/",
+    "https://x:443",
+    "https://friend.example:443/agent",
+    "https://u@friend.example",
+    "https://100.63.255.255",
+    "https://100.128.0.1",
+    "https://172.32.0.1",
+    "https://11.0.0.1",
+    "https://8.8.8.8",
+    "https://notlocalhost.example",
+    "https://ts.net.example"
+  ],
+  "tailnet": [
+    "https://box.tail1.ts.net",
+    "https://BOX.TS.NET",
+    "https://ts.net",
+    "https://friend.example:18710",
+    "https://friend.example:8443",
+    "https://100.64.0.1",
+    "https://100.127.255.254",
+    "https://10.0.0.5",
+    "https://172.16.0.9",
+    "https://172.31.9.9",
+    "https://192.168.1.2",
+    "https://127.0.0.1",
+    "https://169.254.1.1",
+    "https://0.0.0.0",
+    "https://0.1.2.3",
+    "https://localhost",
+    "https://LOCALHOST/",
+    "https://a.localhost",
+    "https://[::1]",
+    "https://[fd7a:115c:a1e0::1]",
+    "https://u@10.0.0.1",
+    "https://u:p@box.tail1.ts.net",
+    "https://friend.example@10.0.0.1"
+  ]
+}

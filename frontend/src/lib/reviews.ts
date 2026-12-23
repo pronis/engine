@@ -65,7 +65,7 @@ export async function shareChat(
     const flagged = flaggedId === undefined ? -1 : ids.indexOf(flaggedId);
     const res = await fetch(`${door}/reviews`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...(await doorAuth()) },
+      headers: { 'Content-Type': 'application/json', ...(await doorAuth(`${door}/reviews`)) },
       body: JSON.stringify({
         conversation: turns,
         model: (conversation.model ?? '').slice(0, SHORT_MAX),
@@ -93,7 +93,7 @@ export async function fetchOwner(door: string): Promise<string> {
     }
   };
   try {
-    const res = await fetch(`${door}/reviews/owner`, { headers: await doorAuth() });
+    const res = await fetch(`${door}/reviews/owner`, { headers: await doorAuth(`${door}/reviews/owner`) });
     if (!res.ok) return stored();
     const data = await res.json();
     const name = typeof data?.owner === 'string' ? data.owner.trim() : '';

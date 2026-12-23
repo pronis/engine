@@ -81,6 +81,7 @@ export function DoorForm({
       setError(problem);
       return;
     }
+    stopLink();
     await leavePrevious(door);
     saveDoor(door);
     onSaved(door);
