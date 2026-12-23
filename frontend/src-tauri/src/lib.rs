@@ -287,9 +287,10 @@ fn engine_pid_alive(pid: u32) -> bool {
 fn engine_pid_alive_in(pid: u32, home: &std::path::Path) -> bool {
     let cmd = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
     let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-    let want = format!("OPENJARVIS_HOME={}", home.display());
+    use std::os::unix::ffi::OsStrExt;
+    let want = [b"OPENJARVIS_HOME=".as_slice(), home.as_os_str().as_bytes()].concat();
     is_engine_cmdline(&String::from_utf8_lossy(&cmd).replace('\0', " "))
-        && env.split(|b| *b == 0).any(|v| v == want.as_bytes())
+        && env.split(|b| *b == 0).any(|v| v == want.as_slice())
 }
 
 /// `ps e` appends the environment to the command line (own processes only).
@@ -301,7 +302,7 @@ fn engine_pid_alive_in(pid: u32, home: &std::path::Path) -> bool {
         .output()
         .map(|o| {
             let line = String::from_utf8_lossy(&o.stdout);
-            o.status.success() && is_engine_cmdline(&line) && line.split_whitespace().any(|w| w == want)
+            o.status.success() && is_engine_cmdline(&line) && has_env_word(&line, &want)
         })
         .unwrap_or(false)
 }
@@ -310,6 +311,17 @@ fn engine_pid_alive_in(pid: u32, home: &std::path::Path) -> bool {
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn engine_pid_alive_in(_pid: u32, _home: &std::path::Path) -> bool {
     false
+}
+
+/// `ps eww` joins the environment with single spaces, and macOS's engine home holds one
+/// ("Application Support"): match `want` whole, bounded by a space or the line's ends.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn has_env_word(line: &str, want: &str) -> bool {
+    let line = line.trim_end();
+    line.match_indices(want).any(|(i, _)| {
+        let end = i + want.len();
+        (i == 0 || line[..i].ends_with(' ')) && (end == line.len() || line[end..].starts_with(' '))
+    })
 }
 
 /// The spawn is `uv run … jarvis serve --port N`.
@@ -7480,6 +7492,16 @@ mod tests {
         // This test process is alive but is not `jarvis serve`: a recycled pid must read as gone.
         assert!(!crate::engine_pid_alive(std::process::id()));
         assert!(!crate::engine_pid_alive(u32::MAX));
+    }
+
+    #[test]
+    fn a_macos_ps_line_matches_the_engine_home_with_its_space() {
+        let want = "OPENJARVIS_HOME=/Users/x/Library/Application Support/com.openjarvis.desktop/engine";
+        let line = format!("/u/uv run jarvis serve --port 8123 PATH=/bin {want} HOME=/Users/x\n");
+        assert!(crate::has_env_word(&line, want));
+        assert!(crate::has_env_word(&format!("uv run jarvis serve {want}"), want));
+        assert!(!crate::has_env_word(&format!("uv run jarvis serve {want}2 HOME=/x"), want));
+        assert!(!crate::has_env_word("uv run jarvis serve OPENJARVIS_HOME=/Users/x/.openjarvis", want));
     }
 
     #[cfg(target_os = "linux")]
