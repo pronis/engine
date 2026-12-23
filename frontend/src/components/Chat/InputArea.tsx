@@ -301,7 +301,6 @@ export function InputArea() {
   const sendMessage = useCallback(async (resent?: string) => {
     const content = resent ?? composeMessage(input, attachments);
     if (!content || streamState.isStreaming || (attachStatus && resent === undefined)) return;
-    askWebNotifyPermission();
     // offline, the model list never came: the message waits and gets a model when it is sent
     if (!selectedModel && !apiOffline()) {
       toast.error('Pick a model first (⌘K)');
@@ -825,6 +824,7 @@ export function InputArea() {
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (sendsOnEnter(e)) {
       e.preventDefault();
+      askWebNotifyPermission();
       sendMessage();
     }
   };
@@ -983,7 +983,10 @@ export function InputArea() {
               reason={micReason}
             />
             <button
-              onClick={() => sendMessage()}
+              onClick={() => {
+                askWebNotifyPermission();
+                void sendMessage();
+              }}
               disabled={streamState.isStreaming || (!input.trim() && !attachments.length) || !!attachStatus || modelLoading || (!selectedModel && !offlineNow)}
               title={selectedModel || offlineNow ? 'Send message' : 'Pick a model first (⌘K)'}
               className={SEND_BUTTON_CLASS}

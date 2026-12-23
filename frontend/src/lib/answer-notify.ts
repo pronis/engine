@@ -15,18 +15,27 @@ export function previewText(markdown: string): string {
   return plain.length > BODY_MAX ? `${plain.slice(0, BODY_MAX).trimEnd()}…` : plain;
 }
 
-const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
+export const inShell = () => typeof window !== 'undefined' && !!window.__TAURI_INTERNALS__;
 
 const webNotifyAvailable = () =>
   typeof window !== 'undefined' && !inShell() && 'Notification' in window;
 
-/** Browser build: ask once, from a user gesture (the first send); never from a background event. */
+const ASKED_KEY = 'notify-permission-asked';
+
+/** Browser build: ask once per browser, from a real user gesture (a send click or Enter); never from an effect. */
 export function askWebNotifyPermission(): void {
   if (!webNotifyAvailable() || Notification.permission !== 'default') return;
-  void Notification.requestPermission();
+  try {
+    if (localStorage.getItem(ASKED_KEY)) return;
+    localStorage.setItem(ASKED_KEY, '1');
+    Promise.resolve(Notification.requestPermission()).catch(() => {});
+  } catch {
+    // storage blocked or the API refused: no prompt, no harm
+  }
 }
 
 let titleFlagged = false;
+/** Kept without permission too: iOS and denied tabs still see it. */
 function flagTabTitle(): void {
   if (titleFlagged) return;
   titleFlagged = true;
@@ -40,16 +49,31 @@ function flagTabTitle(): void {
   document.addEventListener('visibilitychange', restore);
 }
 
-/** Hidden browser tab: Web Notification when the user granted it, plus a title flag either way. */
-function notifyInBrowser(title: string, body: string): void {
-  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return;
-  flagTabTitle();
-  if (!webNotifyAvailable() || Notification.permission !== 'granted') return;
+/** Chrome on Android and installed PWAs refuse `new Notification`: the service worker shows it there. */
+async function showWebNotification(title: string, body: string): Promise<void> {
+  const opts = { body, tag: title };
   try {
-    new Notification(title, { body });
+    if (typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(title, opts);
+      return;
+    }
+    const n = new Notification(title, opts);
+    n.onclick = () => {
+      window.focus();
+      n.close();
+    };
   } catch {
     // a notification is a courtesy; never break the caller over it
   }
+}
+
+/** Hidden browser tab: a title flag always, a Web Notification when the user granted it. */
+async function notifyInBrowser(title: string, body: string): Promise<void> {
+  if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return;
+  flagTabTitle();
+  if (!webNotifyAvailable() || Notification.permission !== 'granted') return;
+  await showWebNotification(title, body);
 }
 
 /**

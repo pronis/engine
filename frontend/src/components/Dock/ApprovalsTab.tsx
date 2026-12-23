@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle, ChevronDown, ChevronUp, Clock, XCircle } from 'lucide-react';
-import { notifyWhenAway } from '../../lib/answer-notify';
+import { inShell, notifyWhenAway } from '../../lib/answer-notify';
 import { approveAction, denyAction } from '../../lib/api';
 import type { PendingApproval } from '../../lib/api';
 import { registry, useSource } from '../../lib/sources';
@@ -38,6 +38,16 @@ export function usePendingApprovals(): PendingApproval[] {
  * (the shared probe runs every 10s) and open the approvals tab when a new row
  * shows up, so the staff member sees what the run is waiting for.
  */
+/**
+ * Browser build only: the shell keeps its own behaviour, and the owner web build already gets
+ * "Approval needed" from talkLive over the Talk socket. The body is fixed: the description can
+ * hold a shell command or a path, which an OS notification would show on a lock screen.
+ */
+export async function notifyApprovalWaiting(streaming: boolean): Promise<void> {
+  if (!streaming || inShell() || approvalsOverTalk()) return;
+  await notifyWhenAway('Approval needed', 'An action is waiting for your approval');
+}
+
 export function useApprovalCardDuringChat(streaming: boolean): void {
   const pending = usePendingApprovals();
   const openDock = useAppStore((s) => s.openDock);
@@ -50,9 +60,10 @@ export function useApprovalCardDuringChat(streaming: boolean): void {
   useEffect(() => {
     const fresh = pending.filter((a) => !seen.current.has(a.id));
     fresh.forEach((a) => seen.current.add(a.id));
-    if (!streaming) return;
-    if (fresh.length) openDock('approvals');
-    fresh.forEach((a) => void notifyWhenAway('Approval needed', `${a.action_type}: ${a.description}`.slice(0, 100)));
+    if (streaming && fresh.length) {
+      openDock('approvals');
+      void notifyApprovalWaiting(streaming);
+    }
   }, [pending, streaming, openDock]);
 }
 
