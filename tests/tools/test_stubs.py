@@ -449,3 +449,25 @@ class TestToolExecutor:
         executor = ToolExecutor([])
         assert executor.available_tools() == []
         assert executor.get_openai_tools() == []
+
+
+def test_a_call_the_executor_refuses_is_still_announced():
+    """A refusal before the tool runs (unknown, bad arguments, switched off) still
+    sends start and end, so a page puts the call's row where the call was."""
+    bus = EventBus(record_history=True)
+    executor = ToolExecutor([_EchoTool()], bus=bus)
+    for call in (
+        ToolCall(id="u", name="nope", arguments="{}"),
+        ToolCall(id="b", name="echo", arguments="{not json"),
+    ):
+        result = executor.execute(call)
+        assert result.success is False
+    pairs = [(e.event_type, e.data["tool_call_id"]) for e in bus.history]
+    assert pairs == [
+        (EventType.TOOL_CALL_START, "u"),
+        (EventType.TOOL_CALL_END, "u"),
+        (EventType.TOOL_CALL_START, "b"),
+        (EventType.TOOL_CALL_END, "b"),
+    ]
+    assert bus.history[1].data["success"] is False
+    assert bus.history[1].data["result"] == "Unknown tool: nope"

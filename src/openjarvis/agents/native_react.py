@@ -339,10 +339,8 @@ class NativeReActAgent(ToolUsingAgent):
                     tool_call.arguments,
                 )
                 if verdict.blocked:
-                    tool_result = ToolResult(
-                        tool_name=tool_call.name,
-                        content=f"Loop guard: {verdict.reason}",
-                        success=False,
+                    tool_result = self._executor.refuse(
+                        tool_call, f"Loop guard: {verdict.reason}"
                     )
                     all_tool_results.append(tool_result)
                     observation = f"Observation: {tool_result.content}"

@@ -90,3 +90,25 @@ def test_the_box_config_sets_the_stop(tmp_path, monkeypatch):
     config.agent.blocks_before_stop = 0
     monkeypatch.setattr(_stubs, "load_config", lambda: config)
     assert _stubs.loop_guard_config_from_engine().blocks_before_stop == 0
+
+
+def test_a_refused_call_still_reaches_the_bus_as_a_call():
+    """A page draws a tool row only from TOOL_CALL_START: a call the guard refused
+    sent none, so the narration before it stayed in the answer, one block with the
+    real answer (a Talk turn's fourth and fifth web searches, 2026-12-24)."""
+    from openjarvis.core.events import EventBus, EventType
+
+    bus = EventBus(record_history=True)
+    engine = _LoopingEngine(wrap_up="Here is what I found.")
+    agent = OrchestratorAgent(
+        engine, "m", tools=[_CalculatorStub()], max_turns=30, bus=bus
+    )
+    agent.run("compute")
+    asked = sum(1 for c in engine.calls if c["tools"])
+    assert asked >= 3  # one run, one warned repeat, at least one refusal
+    kinds = [e.event_type for e in bus.history]
+    assert kinds.count(EventType.TOOL_CALL_START) == asked
+    assert kinds.count(EventType.TOOL_CALL_END) == asked
+    ends = [e.data for e in bus.history if e.event_type == EventType.TOOL_CALL_END]
+    assert ends[-1]["success"] is False
+    assert ends[-1]["result"].startswith("Loop guard:")

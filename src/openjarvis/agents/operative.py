@@ -172,10 +172,8 @@ class OperativeAgent(ToolUsingAgent):
                 if self._loop_guard:
                     verdict = self._loop_guard.check_call(tc.name, tc.arguments)
                     if verdict.blocked:
-                        tool_result = ToolResult(
-                            tool_name=tc.name,
-                            content=f"Loop guard: {verdict.reason}",
-                            success=False,
+                        tool_result = self._executor.refuse(
+                            tc, f"Loop guard: {verdict.reason}"
                         )
                         all_tool_results.append(tool_result)
                         messages.append(

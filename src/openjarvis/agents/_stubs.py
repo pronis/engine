@@ -541,11 +541,7 @@ class ToolUsingAgent(BaseAgent):
         if self._loop_guard is not None:
             verdict = self._loop_guard.check_call(tool_call.name, tool_call.arguments)
             if verdict.blocked:
-                return ToolResult(
-                    tool_name=tool_call.name,
-                    content=f"Loop guard: {verdict.reason}",
-                    success=False,
-                )
+                return self._executor.refuse(tool_call, f"Loop guard: {verdict.reason}")
         return self._executor.execute(tool_call)
 
     def _build_messages(

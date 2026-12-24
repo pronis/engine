@@ -298,10 +298,8 @@ class OrchestratorAgent(ToolUsingAgent):
                         else None
                     )
                     if verdict is not None and verdict.blocked:
-                        tool_result = ToolResult(
-                            tool_name=tool_call.name,
-                            content=f"Loop guard: {verdict.reason}",
-                            success=False,
+                        tool_result = self._executor.refuse(
+                            tool_call, f"Loop guard: {verdict.reason}"
                         )
                     else:
                         tool_result = self._executor.execute(tool_call)
@@ -615,10 +613,8 @@ class OrchestratorAgent(ToolUsingAgent):
                             tc.arguments,
                         )
                         if verdict.blocked:
-                            return tc, ToolResult(
-                                tool_name=tc.name,
-                                content=f"Loop guard: {verdict.reason}",
-                                success=False,
+                            return tc, self._executor.refuse(
+                                tc, f"Loop guard: {verdict.reason}"
                             )
                     return tc, self._executor.execute(tc)
 
@@ -676,10 +672,8 @@ class OrchestratorAgent(ToolUsingAgent):
                             tc.arguments,
                         )
                         if verdict.blocked:
-                            tool_result = ToolResult(
-                                tool_name=tc.name,
-                                content=f"Loop guard: {verdict.reason}",
-                                success=False,
+                            tool_result = self._executor.refuse(
+                                tc, f"Loop guard: {verdict.reason}"
                             )
                             all_tool_results.append(tool_result)
                             messages.append(

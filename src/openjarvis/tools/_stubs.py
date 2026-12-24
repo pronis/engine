@@ -438,6 +438,53 @@ class ToolExecutor:
     def execute(
         self, tool_call: ToolCall, *, taint: Optional[TaintSet] = None
     ) -> ToolResult:
+        """Run one call (see ``_execute``); a call refused before it ran is still
+        announced, as ``refuse`` does."""
+        ran: list[bool] = []
+        result = self._execute(tool_call, taint=taint, ran=ran)
+        if not ran:
+            self._announce_unrun(tool_call, result)
+        return result
+
+    def refuse(self, tool_call: ToolCall, content: str) -> ToolResult:
+        """A call that will not run (the loop guard refused it), announced like one
+        that ran: a page draws a call's row, and moves the text the model wrote
+        before it out of the answer, only from ``TOOL_CALL_START`` (2026-12-24)."""
+        result = ToolResult(tool_name=tool_call.name, content=content, success=False)
+        self._announce_unrun(tool_call, result)
+        return result
+
+    def _announce_unrun(self, tool_call: ToolCall, result: ToolResult) -> None:
+        if not self._bus:
+            return
+        try:
+            arguments = json.loads(tool_call.arguments) if tool_call.arguments else {}
+        except json.JSONDecodeError:
+            arguments = tool_call.arguments
+        base = {"tool": tool_call.name, "tool_call_id": tool_call.id}
+        self._bus.publish(
+            EventType.TOOL_CALL_START,
+            {**base, "arguments": arguments, "agent": self._agent_id},
+        )
+        self._bus.publish(
+            EventType.TOOL_CALL_END,
+            {
+                **base,
+                "success": False,
+                "latency": 0.0,
+                "result": str(result.content)[:10240],
+                "metadata": {},
+                "agent": self._agent_id,
+            },
+        )
+
+    def _execute(
+        self,
+        tool_call: ToolCall,
+        *,
+        taint: Optional[TaintSet] = None,
+        ran: list[bool],
+    ) -> ToolResult:
         """Parse arguments, dispatch to tool, measure latency, emit events.
 
         *taint* is what the caller knows about the data behind this call; it
@@ -726,6 +773,7 @@ class ToolExecutor:
         # AgentExecutor's trace subscriber (which filters by agent_id) can
         # actually match this event — without it, every tool call is silently
         # dropped from traces.
+        ran.append(True)
         if self._bus:
             self._bus.publish(
                 EventType.TOOL_CALL_START,
