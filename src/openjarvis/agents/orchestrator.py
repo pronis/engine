@@ -483,12 +483,10 @@ class OrchestratorAgent(ToolUsingAgent):
     def _tool_to_use(self, context: Optional[AgentContext]):
         """The available tool `context.metadata["use_tool"]` names, else None."""
         name = context.metadata.get("use_tool") if context is not None else None
-        for tool in self._tools if name else []:
-            if tool.spec.name == name and tool.available():
-                return tool
-        return None
+        return self._tool_to_use_named(name) if name else None
 
     def _tool_to_use_named(self, name: str):
+        """The available tool called *name*, else None."""
         return next(
             (t for t in self._tools if t.spec.name == name and t.available()), None
         )
