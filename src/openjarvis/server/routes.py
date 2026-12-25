@@ -5,8 +5,8 @@ from __future__ import annotations
 import asyncio
 import functools
 import json
-import re
 import logging
+import re
 import threading
 import traceback
 import uuid
@@ -751,8 +751,9 @@ def _error_frames(chunk_id: str, model: str, exc: Exception):
                 break
         cause = cause.__cause__ or cause.__context__
 
-    # Any slug passes, so each refusal a door adds (daily_cap, rate_limited, box_busy) reaches
-    # the app, which words it; anything else may be a body fragment and is never echoed.
+    # Any slug passes, so each refusal a door adds (daily_cap, rate_limited,
+    # box_busy) reaches the app, which words it; anything else may be a body
+    # fragment and is never echoed.
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", code or ""):
         code = "http_error" if status else "inference_error"
     if getattr(cause, "is_context_length_error", False) or (

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
@@ -75,6 +75,26 @@ def test_is_connected_no_file(tmp_path):
 
     c = GitHubNotificationsConnector(token_path=str(tmp_path / "missing.json"))
     assert c.is_connected() is False
+
+
+@pytest.mark.parametrize(
+    "since",
+    [
+        datetime(2026, 4, 1, 10, 30),
+        datetime(2026, 4, 1, 10, 30, tzinfo=timezone.utc),
+        datetime(2026, 4, 1, 12, 30, tzinfo=timezone(timedelta(hours=2))),
+    ],
+)
+def test_sync_sends_since_as_rfc3339_utc(connector, since):
+    """The sync engine's checkpoint is timezone-aware: isoformat() + "Z"
+    sent "+00:00Z", which is not an ISO 8601 time."""
+    with patch(
+        "openjarvis.connectors.github_notifications._github_api_get",
+        return_value=[],
+    ) as api:
+        list(connector.sync(since=since))
+
+    assert api.call_args.kwargs["params"]["since"] == "2026-04-01T10:30:00Z"
 
 
 def test_sync_yields_documents(connector):

@@ -2,7 +2,7 @@
 
 - `main` is the fork, on GitHub as `origin` (`pronis/engine`); pronis `machine/sync/git_sync.py` keeps it level on every box. A bug fix is one `fix:` commit pushed to `main`; anything else is a pull request.
 - `upstream` is `open-jarvis/OpenJarvis`; a sync merges `upstream/main` into `main` (pronis `docs/plans/2026-11-26-evolvejarvis-upstream-sync.md`), never a rebase.
-- Setup: `uv sync -p 3.12 --python-preference only-managed --extra dev --extra framework-comparison --extra server`, then `uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml`.
+- Setup: `uv sync -p 3.12 --python-preference only-managed --extra dev --extra framework-comparison --extra server --extra documents`, then `uv run maturin develop --manifest-path rust/crates/openjarvis-python/Cargo.toml`.
 - Never run the `uv sync` half alone: without the `maturin develop` that follows it, 114 tests fail with `MemoryBackendUnavailable` and the gate reverts your commit. Check with `.venv/bin/python -c "from openjarvis._rust_bridge import RUST_AVAILABLE; print(RUST_AVAILABLE)"`.
 - Dropping `--extra dev` deletes pytest from this venv, which the parent composition's gate also runs from — that breaks a second repo, not just this one.
 - Never use system python: 3.12.3 fails generator-finalization tests that pass on managed 3.12.14 and in CI.
