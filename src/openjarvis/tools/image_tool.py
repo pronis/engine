@@ -66,18 +66,27 @@ class ImageGenerateTool(BaseTool):
                 "Generate an image from a text description. The picture is shown to the"
                 " user in the chat; you get no image back. It takes 10 to 20 seconds at"
                 " the default size, so use that unless the user asks for another."
+                " One picture per call. The prompt is at most 2000 characters: when"
+                " asked for a picture of a conversation or a long text, write a short"
+                " visual description of what to draw (subject, setting, style), never"
+                " the text itself. A refusal names the limit it hit: fix that and call"
+                " again once."
             ),
             parameters={
                 "type": "object",
                 "properties": {
                     "prompt": {
                         "type": "string",
-                        "description": "Text description of the image to generate.",
+                        "description": (
+                            "Short visual description of the image, at most 2000"
+                            " characters."
+                        ),
                     },
                     "size": {
                         "type": "string",
                         "description": (
-                            "WIDTHxHEIGHT, multiples of 16. Default '512x512'. Larger"
+                            "WIDTHxHEIGHT, both multiples of 16, at most 1536x1536 in"
+                            " area. Default '512x512'. Larger"
                             " sizes take minutes and block everyone else on the box."
                         ),
                     },
