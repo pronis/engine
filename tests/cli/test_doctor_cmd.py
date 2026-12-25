@@ -374,7 +374,7 @@ class TestCheckPlugins:
         reset_plugins()
         try:
             with patch("openjarvis.cli.doctor_cmd.load_config", return_value=config):
-                (result,) = _check_plugins()
+                (result,) = _check_plugins(deep=True)
         finally:
             reset_plugins()
         assert result.status == "ok"
@@ -387,12 +387,36 @@ class TestCheckPlugins:
         reset_plugins()
         try:
             with patch("openjarvis.cli.doctor_cmd.load_config", return_value=config):
+                (result,) = _check_plugins(deep=True)
+        finally:
+            reset_plugins()
+        # A plugin named in the config that does not load is broken, not advice.
+        assert result.status == "fail"
+        assert "1/2 loaded" in result.message
+        assert result.details is not None
+        assert "openjarvis_no_such_plugin" in result.details
+
+    def test_without_deep_a_plugin_is_found_but_never_run(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """Importing a plugin starts what it registers (one opens a memory store's
+        server), so the quick doctor only finds the module; --deep imports it."""
+        ran = tmp_path / "ran"
+        (tmp_path / "sideeffect_plugin.py").write_text(
+            f"open({str(ran)!r}, 'w').close()\n"
+        )
+        monkeypatch.syspath_prepend(str(tmp_path))
+        config = JarvisConfig()
+        config.plugins.modules = ["sideeffect_plugin", "openjarvis_no_such_plugin"]
+        reset_plugins()
+        try:
+            with patch("openjarvis.cli.doctor_cmd.load_config", return_value=config):
                 (result,) = _check_plugins()
         finally:
             reset_plugins()
-        assert result.status == "warn"
-        assert "1/2 loaded" in result.message
-        assert result.details is not None
+        assert not ran.exists(), "the quick doctor ran the plugin"
+        assert result.status == "fail"
+        assert result.message == "1/2 found (--deep imports them): sideeffect_plugin"
         assert "openjarvis_no_such_plugin" in result.details
 
 

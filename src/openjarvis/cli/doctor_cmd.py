@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -438,13 +439,37 @@ def _check_security_profile() -> CheckResult:
         )
 
 
-def _check_plugins() -> List[CheckResult]:
-    """Report the ``[plugins] modules`` imports, when any are configured."""
+def _check_plugins(*, deep: bool = False) -> List[CheckResult]:
+    """Report the ``[plugins] modules``, when any are configured; only *deep*
+    imports them."""
     from openjarvis.system.plugins import load_plugins, loaded_plugins
 
     modules = list(_get_config().plugins.modules or [])
     if not modules:
         return []
+
+    if not deep:
+        # Importing a plugin runs what it registers (a channel, a memory store's
+        # server), which a doctor run beside the live server must not start.
+        found, missing = [], []
+        for name in modules:
+            try:
+                spec = importlib.util.find_spec(name)
+            except (ImportError, ValueError) as exc:
+                missing.append(f"{name}: {exc}")
+                continue
+            if spec is None:
+                missing.append(f"{name}: not found")
+            else:
+                found.append(name)
+        message = f"{len(found)}/{len(modules)} found (--deep imports them)"
+        if found:
+            message += f": {', '.join(found)}"
+        if missing:
+            # A plugin the config names that cannot load is broken, not advice.
+            details = "; ".join(missing)
+            return [CheckResult("Plugin modules", "fail", message, details=details)]
+        return [CheckResult("Plugin modules", "ok", message)]
 
     warnings = load_plugins(modules)
     loaded = [name for name in loaded_plugins() if name in modules]
@@ -453,7 +478,7 @@ def _check_plugins() -> List[CheckResult]:
         message += f": {', '.join(loaded)}"
     if warnings:
         return [
-            CheckResult("Plugin modules", "warn", message, details="; ".join(warnings))
+            CheckResult("Plugin modules", "fail", message, details="; ".join(warnings))
         ]
     return [CheckResult("Plugin modules", "ok", message)]
 
@@ -529,7 +554,7 @@ def _run_all_checks(
     checks.extend(_check_optional_deps())
     checks.append(_check_speech_backend(deep=deep))
     checks.append(_check_nodejs())
-    checks.extend(_check_plugins())
+    checks.extend(_check_plugins(deep=deep))
     checks.append(_check_security_profile())
     return checks
 
@@ -549,7 +574,7 @@ def _results_to_dicts(checks: List[CheckResult]) -> List[Dict[str, Any]]:
 @click.option(
     "--deep",
     is_flag=True,
-    help="Also run the slow checks that load models (speech).",
+    help="Also run the slow checks: load the speech model, import the plugins.",
 )
 def doctor(as_json: bool, probe_remote: bool, deep: bool) -> None:
     """Run diagnostic checks on your OpenJarvis installation."""
