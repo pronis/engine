@@ -444,7 +444,13 @@ def _check_plugins(*, deep: bool = False) -> List[CheckResult]:
     imports them."""
     from openjarvis.system.plugins import load_plugins, loaded_plugins
 
-    modules = list(_get_config().plugins.modules or [])
+    # Read as load_plugins reads them: blank and non-string entries
+    # skipped, names stripped.
+    modules = [
+        name.strip()
+        for name in _get_config().plugins.modules or []
+        if isinstance(name, str) and name.strip()
+    ]
     if not modules:
         return []
 
@@ -455,8 +461,9 @@ def _check_plugins(*, deep: bool = False) -> List[CheckResult]:
         for name in modules:
             try:
                 spec = importlib.util.find_spec(name)
-            except (ImportError, ValueError) as exc:
-                missing.append(f"{name}: {exc}")
+            # A parent package's import can raise anything; a doctor reports it.
+            except Exception as exc:  # noqa: BLE001
+                missing.append(f"{name}: {type(exc).__name__}: {exc}")
                 continue
             if spec is None:
                 missing.append(f"{name}: not found")

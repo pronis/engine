@@ -419,6 +419,25 @@ class TestCheckPlugins:
         assert result.message == "1/2 found (--deep imports them): sideeffect_plugin"
         assert "openjarvis_no_such_plugin" in result.details
 
+    def test_without_deep_entries_read_as_load_plugins_reads_them(
+        self, tmp_path, monkeypatch
+    ) -> None:
+        """A blank or non-string entry is skipped and a name is stripped, as the
+        server's load_plugins does; a package that raises on import is a failed
+        check, never a crash without JSON."""
+        (tmp_path / "fine_plugin.py").write_text("")
+        broken = tmp_path / "broken_pkg"
+        broken.mkdir()
+        (broken / "__init__.py").write_text("raise RuntimeError('boom')\n")
+        monkeypatch.syspath_prepend(str(tmp_path))
+        config = JarvisConfig()
+        config.plugins.modules = [1, " ", " fine_plugin ", "broken_pkg.plugin"]
+        with patch("openjarvis.cli.doctor_cmd.load_config", return_value=config):
+            (result,) = _check_plugins()
+        assert result.status == "fail"
+        assert result.message == "1/2 found (--deep imports them): fine_plugin"
+        assert "broken_pkg.plugin: RuntimeError: boom" in result.details
+
 
 class TestCheckNodejs:
     def test_check_nodejs_found(self) -> None:
