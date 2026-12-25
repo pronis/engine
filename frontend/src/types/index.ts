@@ -136,6 +136,10 @@ export interface ChatMessage {
   timestamp: number;
   /** sent while the server was unreachable; goes out when it answers again */
   queued?: boolean;
+  /** set on the answer slot while it streams; still set on the next launch means the app closed mid-answer */
+  answering?: boolean;
+  /** the app closed while this was being answered; it is run again only when the person asks */
+  interrupted?: boolean;
   toolCalls?: ToolCallInfo[];
   researchTraces?: ResearchSearchTrace[];
   researchSources?: ResearchSource[];

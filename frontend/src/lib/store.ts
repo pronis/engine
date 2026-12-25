@@ -313,6 +313,7 @@ interface AppState {
   resend: string | null;
   resendFrom: (conversationId: string, messageId: string, content: string) => void;
   takeResend: () => string | null;
+  markInterrupted: (conversationId: string, messageId: string) => void;
   markQueued: (conversationId: string, messageId: string) => void;
   removeMessage: (conversationId: string, messageId: string) => void;
   takeQueued: (conversationId: string) => string | null;
@@ -386,6 +387,26 @@ interface AppState {
 }
 
 const dock = loadDock();
+
+/**
+ * An answer slot still marked `answering` when the app starts belongs to a run the last session
+ * never finished (the app closed, taking its own engine along). It is marked interrupted for the
+ * person to run again; never queued, so nothing is sent without them.
+ */
+export function markAnsweringInterrupted(): void {
+  const store = loadConversations();
+  let changed = false;
+  for (const conv of Object.values(store.conversations)) {
+    for (const m of conv.messages) {
+      if (!m.answering) continue;
+      delete m.answering;
+      m.interrupted = true;
+      changed = true;
+    }
+  }
+  if (changed) saveConversations(store);
+}
+markAnsweringInterrupted();
 
 export const useAppStore = create<AppState>((set, get) => {
   const initial = loadConversations();
@@ -582,7 +603,8 @@ export const useAppStore = create<AppState>((set, get) => {
       const patch: Partial<ChatMessage> = { content };
       if (toolCalls) patch.toolCalls = toolCalls;
       if (usage) patch.usage = usage;
-      if (telemetry) patch.telemetry = telemetry;
+      // telemetry comes with the last update only: the answer is no longer in progress
+      if (telemetry) Object.assign(patch, { telemetry, answering: undefined });
       if (audio) patch.audio = audio;
       if (researchTraces) patch.researchTraces = researchTraces;
       if (researchSources) patch.researchSources = researchSources;
@@ -593,7 +615,9 @@ export const useAppStore = create<AppState>((set, get) => {
         patch: { ...pendingAnswer?.patch, ...patch },
         updatedAt: Date.now(),
       };
-      pendingTimer ??= setTimeout(flushPendingAnswer, FLUSH_MS);
+      // The finished answer is written at once; only text still streaming waits.
+      if (telemetry) flushPendingAnswer();
+      else pendingTimer ??= setTimeout(flushPendingAnswer, FLUSH_MS);
       const messages = get().messages;
       const last = messages[messages.length - 1];
       if (get().activeId === conversationId && last?.role === 'assistant') {
@@ -648,6 +672,15 @@ export const useAppStore = create<AppState>((set, get) => {
       return content;
     },
 
+    markInterrupted: (conversationId, messageId) => {
+      const store = loadConversations();
+      const msg = store.conversations[conversationId]?.messages.find((m) => m.id === messageId);
+      if (!msg) return;
+      msg.interrupted = true;
+      delete msg.answering;
+      saveConversations(store);
+      if (get().activeId === conversationId) set({ messages: [...store.conversations[conversationId].messages] });
+    },
     markQueued: (conversationId, messageId) => {
       const store = loadConversations();
       const msg = store.conversations[conversationId]?.messages.find((m) => m.id === messageId);

@@ -4,7 +4,7 @@ import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-reac
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { answerAfter, streamChat, streamResearch, readNotice } from '../../lib/sse';
-import { ChatError, MODEL_DOWN, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline, waitingOwnerNote } from '../../lib/chat-error';
+import { ChatError, MODEL_DOWN, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline, unreachableOutcome, waitingOwnerNote } from '../../lib/chat-error';
 import { savedLang } from '../../lib/guestGuide';
 import { registry, useSource } from '../../lib/sources';
 import { askWebNotifyPermission, notifyAnswerReady } from '../../lib/answer-notify';
@@ -352,6 +352,7 @@ export function InputArea() {
       content: '',
       timestamp: Date.now(),
       isResearch: researching || undefined,
+      answering: true,
     };
     addMessage(convId, assistantMsg);
 
@@ -394,6 +395,9 @@ export function InputArea() {
 
     let answered = true;
     let queued = false;
+    // the server sent something back: it began the answer, so a cut here is an interruption, never an unsent message
+    let heard = false;
+    let interrupted = false;
     try {
       if (researching) {
         for await (const ev of streamResearch(
@@ -402,6 +406,7 @@ export function InputArea() {
           controller.signal,
           apiMessages.find((m) => m.role === 'user')?.content,
         )) {
+          heard = true;
           if (ev.type === 'search_call') {
             const trace: ResearchSearchTrace = {
               id: generateId(),
@@ -541,6 +546,7 @@ export function InputArea() {
         },
         controller.signal,
       )) {
+        heard = true;
         const eventName = sseEvent.event;
 
         const notice = readNotice(sseEvent);
@@ -675,6 +681,9 @@ export function InputArea() {
       if (err.name === 'AbortError') {
         // User cancelled or model switch — keep whatever was accumulated
         if (!accumulatedContent) accumulatedContent = '(Generation stopped)';
+      } else if (isOffline(err) && unreachableOutcome(heard, !!accumulatedContent || !!toolCalls.length || !!uiBlocks.length) === 'interrupt') {
+        // the app's engine or the host went away mid-answer: the person runs it again, it is never re-sent on its own
+        interrupted = true;
       } else if (isOffline(err) && !accumulatedContent && !toolCalls.length && !uiBlocks.length) {
         // nothing came back: the message waits, and the empty answer slot goes
         queued = true;
@@ -700,7 +709,7 @@ export function InputArea() {
         abortRef.current = null;
         return;
       }
-      if (!accumulatedContent) {
+      if (!accumulatedContent && !interrupted) {
         answered = false;
         accumulatedContent = 'No response was generated. Please try again.';
       }
@@ -741,6 +750,7 @@ export function InputArea() {
         researchSourcesByRef.size > 0 ? flushSources() : undefined,
         uiBlocks.length > 0 ? uiBlocks : undefined,
       );
+      if (interrupted) useAppStore.getState().markInterrupted(convId, assistantMsg.id);
       resetStream();
       useAppStore.getState().addLogEntry({
         timestamp: Date.now(), level: 'info', category: 'chat',

@@ -20,6 +20,7 @@ import { DoorSetup } from './components/DoorForm';
 import { SIGNED_OUT, SIGNED_OUT_EVENT, engineUrl, savedDoor } from './lib/door';
 import { resumeLinkFromLaunch } from './lib/doorLink';
 import { UpdateChecker } from './components/Desktop/UpdateChecker';
+import { QuitGuard } from './components/Desktop/QuitGuard';
 import { track, hashId } from './lib/analytics';
 import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
@@ -304,6 +305,7 @@ export default function App() {
   return (
     <>
       <UpdateChecker />
+      <QuitGuard />
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<ChatPage />} />

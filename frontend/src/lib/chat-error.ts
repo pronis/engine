@@ -1,5 +1,6 @@
 import { savedLang, type Lang } from './guestGuide';
 import { webBuild } from './guest';
+import { isTauri } from './api';
 
 /** A chat request the door refused, or an error frame it sent mid-stream. */
 export class ChatError extends Error {
@@ -69,6 +70,25 @@ const TRY_AGAIN: Text = {
   en: 'The assistant is not reachable right now (the owner’s computer may be restarting). Try again in a minute.',
   fr: 'L’assistant est injoignable pour le moment (l’ordinateur de l’hôte redémarre peut-être). Réessayez dans une minute.',
 };
+/** The desktop app answers from its own engine, which stops with the app or takes a moment to start. */
+const OWN_ENGINE: Text = {
+  en: 'The app’s own engine stopped or is still starting. Wait a moment and try again.',
+  fr: 'Le moteur de l’application s’est arrêté ou démarre encore. Patientez un instant et réessayez.',
+};
+export const INTERRUPTED_NOTE: Text = {
+  en: 'Stopped when the app closed.',
+  fr: 'Arrêtée à la fermeture de l’application.',
+};
+/**
+ * What an unreachable server does to a send. Nothing came back at all: the message never arrived and
+ * waits to be sent when the server answers. The server had begun answering (any event) and then went
+ * away, as when the desktop app closes with its own engine: the person runs it again, never us.
+ */
+export function unreachableOutcome(heard: boolean, hadOutput: boolean): 'interrupt' | 'queue' | 'error' {
+  if (heard) return 'interrupt';
+  return hadOutput ? 'error' : 'queue';
+}
+export const RUN_AGAIN: Text = { en: 'Run again', fr: 'Relancer' };
 const GENERIC = (status: number): Text => ({
   en: `The assistant could not answer (error ${status}). Try again.`,
   fr: `L\u2019assistant n\u2019a pas pu r\u00e9pondre (erreur ${status}). R\u00e9essayez.`,
@@ -179,7 +199,12 @@ const BY_STATUS: Record<number, Text> = {
  * message when it is plain text; else the status decides. A fetch TypeError means the door is
  * restarting or unreachable. The raw detail stays out of the message (the log keeps it).
  */
-export function describeChatError(err: unknown, lang: Lang = savedLang(), web: boolean = webBuild()): string {
+export function describeChatError(
+  err: unknown,
+  lang: Lang = savedLang(),
+  web: boolean = webBuild(),
+  desktop: boolean = isTauri(),
+): string {
   if (err instanceof ChatError) {
     if (web) {
       const own = (o: object) => Object.prototype.hasOwnProperty.call(o, err.code);
@@ -193,6 +218,6 @@ export function describeChatError(err: unknown, lang: Lang = savedLang(), web: b
     if (msg && msg.length <= 200 && !msg.includes('<') && !(web && /tailscale|tailnet|ts\.net/i.test(msg))) return msg;
     return (BY_STATUS[err.status] ?? GENERIC(err.status))[lang];
   }
-  if (err instanceof TypeError) return TRY_AGAIN[lang];
+  if (err instanceof TypeError) return (desktop ? OWN_ENGINE : TRY_AGAIN)[lang];
   return err instanceof Error ? err.message : String(err);
 }

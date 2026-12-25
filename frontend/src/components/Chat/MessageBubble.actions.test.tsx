@@ -106,3 +106,20 @@ describe('the edit button', () => {
     expect(html).toContain('opacity-50');
   });
 });
+
+describe('an interrupted answer', () => {
+  const stopped: ChatMessage = { ...answer, content: '', interrupted: true };
+  it('says it stopped and offers Run again through the regenerate action', () => {
+    const html = renderToStaticMarkup(<MessageBubble message={stopped} onRegenerate={noop} />);
+    expect(html).toContain('Stopped when the app closed.');
+    expect(html).toContain('>Run again<');
+  });
+  it('shows the line but no button while the chat cannot run it', () => {
+    const html = renderToStaticMarkup(<MessageBubble message={stopped} />);
+    expect(html).toContain('Stopped when the app closed.');
+    expect(html).not.toContain('Run again');
+  });
+  it('a normal answer shows neither', () => {
+    expect(renderToStaticMarkup(<MessageBubble message={answer} onRegenerate={noop} />)).not.toContain('Run again');
+  });
+});

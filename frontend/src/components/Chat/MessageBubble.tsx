@@ -1,6 +1,7 @@
 import { useState, useMemo, useSyncExternalStore } from 'react';
 import { WAITING_MARK } from '../../lib/chat-error';
 import { savedLang } from '../../lib/guestGuide';
+import { INTERRUPTED_NOTE, RUN_AGAIN } from '../../lib/chat-error';
 import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
@@ -359,6 +360,21 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit, r
       {cleanContent && (
         <div className="prose max-w-none">
           {markdown}
+        </div>
+      )}
+
+      {message.interrupted && (
+        <div className="flex items-center gap-3 text-sm mb-1" style={{ color: 'var(--color-text-tertiary)' }}>
+          <span>{INTERRUPTED_NOTE[savedLang()]}</span>
+          {!isLive && onRegenerate && (
+            <button
+              onClick={onRegenerate}
+              className="px-2 py-0.5 rounded-md cursor-pointer"
+              style={{ border: '1px solid var(--color-border)', color: 'var(--color-text)' }}
+            >
+              {RUN_AGAIN[savedLang()]}
+            </button>
+          )}
         </div>
       )}
 
