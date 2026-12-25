@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+import sys
 import tempfile
+import threading
 from inspect import signature
 from typing import Any, Iterable, Iterator, List, Optional, Sequence, Tuple
 
@@ -28,6 +31,21 @@ except ImportError:
 
 logger = logging.getLogger(__name__)
 
+# Loads the model in a child process: CUDA keeps its context (and the card
+# awake) for the life of whichever process first touched it, so only a
+# process that exits gives the GPU back.
+_PROBE = (
+    "import sys\n"
+    "import numpy\n"
+    "from openjarvis.speech.faster_whisper import FasterWhisperBackend\n"
+    "b = FasterWhisperBackend(sys.argv[1], sys.argv[2], sys.argv[3], 0)\n"
+    # Decode a second of silence: a model can load on a GPU whose math
+    # libraries are missing (libcublas) and fail only at the first clip.
+    "segments, _ = b._ensure_model().transcribe(\n"
+    "    numpy.zeros(16000, dtype='float32'), language='en')\n"
+    "list(segments)\n"
+)
+
 
 @SpeechRegistry.register("faster-whisper")
 class FasterWhisperBackend(SpeechBackend):
@@ -43,13 +61,20 @@ class FasterWhisperBackend(SpeechBackend):
         model_size: str = "base",
         device: str = "auto",
         compute_type: str = "float16",
+        idle_unload_seconds: float = 300.0,
+        probe_timeout_seconds: float = 120.0,
     ) -> None:
         self._model_size = model_size
         self._device = device
         self._compute_type = compute_type
+        self._idle_unload_seconds = idle_unload_seconds
+        self._probe_timeout_seconds = probe_timeout_seconds
         self._model: Optional[WhisperModel] = None
         self._last_error: Optional[str] = None
         self._load_error: Optional[str] = None
+        self._probed = False
+        self._idle_timer: Optional[threading.Timer] = None
+        self._timer_lock = threading.Lock()
 
     def _resolve_compute_type(self) -> str:
         """Pick a CTranslate2 compute type supported by the configured device."""
@@ -108,7 +133,58 @@ class FasterWhisperBackend(SpeechBackend):
                 raise
             self._load_error = None
         self._last_error = None
+        self._schedule_unload()
         return self._model
+
+    def _schedule_unload(self) -> None:
+        """Drop the model after a quiet spell; every use pushes the deadline."""
+        if self._idle_unload_seconds <= 0:
+            return
+        with self._timer_lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+            self._idle_timer = threading.Timer(
+                self._idle_unload_seconds, self._unload_idle
+            )
+            self._idle_timer.daemon = True
+            self._idle_timer.start()
+
+    def _unload_idle(self) -> None:
+        # A decode in flight holds its own reference, so it finishes first and
+        # the weights go when it lets go; the CUDA context stays (see _PROBE).
+        self._model = None
+        logger.info("Faster-Whisper unloaded after %ss idle", self._idle_unload_seconds)
+
+    def _probe(self) -> None:
+        """Load the model once in a child process and decode silence with it."""
+        self._probed = True
+        try:
+            done = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    _PROBE,
+                    self._model_size,
+                    self._device,
+                    self._compute_type,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=self._probe_timeout_seconds,
+            )
+        except subprocess.TimeoutExpired:
+            # Slow (a first download) is not broken: the first clip loads it.
+            logger.warning(
+                "Faster-Whisper load check took over %ss; not judged",
+                self._probe_timeout_seconds,
+            )
+            return
+        except OSError as exc:
+            logger.warning("Faster-Whisper load check could not start: %s", exc)
+            return
+        if done.returncode != 0:
+            lines = (done.stderr or "").strip().splitlines()
+            self._load_error = lines[-1] if lines else f"exit {done.returncode}"
 
     def _decode(
         self,
@@ -227,11 +303,11 @@ class FasterWhisperBackend(SpeechBackend):
             decoder.close()
 
     def health(self) -> bool:
-        """Whether the model can be used, without loading it.
+        """Whether the model really loads, proven once in a child process.
 
-        Loading here would hold the GPU (its memory, and the card kept awake)
-        from serve start in a process that may never transcribe; the model
-        loads on the first clip, and a failed load turns health off.
+        A load in this process would hold the GPU (its memory, and the card
+        kept awake) from serve start for a server that may never transcribe.
+        The model itself loads on the first clip and unloads when idle.
         """
         if WhisperModel is None:
             self._last_error = (
@@ -239,6 +315,8 @@ class FasterWhisperBackend(SpeechBackend):
                 "Install with: uv sync --extra desktop"
             )
             return False
+        if self._model is None and not self._probed:
+            self._probe()
         if self._load_error is not None:
             self._last_error = self._load_error
             return False

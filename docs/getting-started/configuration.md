@@ -1197,6 +1197,19 @@ OpenJarvis respects the following environment variables:
 In the desktop app, you can save `ATLASCLOUD_API_KEY` in **Cloud Models** or
 **Settings → API Keys** instead of setting an environment variable.
 
+### Local speech-to-text
+
+With `backend = "auto"` (the default) or `"faster-whisper"`, the server checks once at start that Whisper really works: a short-lived child process loads the model and decodes a second of silence, so a graphics card whose math libraries are missing is caught before the first recording, and `auto` moves on to the next backend. The check runs in a child because the first process to touch the GPU keeps it (memory, and the card kept awake) until it exits. The server itself loads the model only for the first recording and drops it after `idle_unload_seconds` without one; a small part of the GPU stays held after that first use, until the server restarts.
+
+```toml
+[speech]
+model = "base"               # tiny, base, small, medium, large-v3
+device = "auto"              # auto, cpu, cuda
+compute_type = "float16"     # falls back to what the device supports
+idle_unload_seconds = 300    # 0 keeps the model loaded
+probe_timeout_seconds = 120  # a slower check (a first download) is left unjudged
+```
+
 ### ElevenLabs speech output
 
 To select ElevenLabs, set `tts_backend = "elevenlabs"` in `[speech]` and provide

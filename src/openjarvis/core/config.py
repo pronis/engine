@@ -1892,6 +1892,10 @@ class SpeechConfig:
     language: str = ""  # Empty = auto-detect
     device: str = "auto"  # "auto", "cpu", "cuda"
     compute_type: str = "float16"  # "float16", "int8", "float32"
+    # Local Whisper leaves memory this long after its last clip; 0 keeps it.
+    idle_unload_seconds: float = 300.0
+    # Longest the start-up load check may take before it is left unjudged.
+    probe_timeout_seconds: float = 120.0
     # Text-to-speech. ``voice_id`` is interpreted by ``tts_backend`` only --
     # voice IDs are not portable between backends, so if voice output falls
     # back to a different backend that backend's own default voice is used.

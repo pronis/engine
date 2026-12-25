@@ -35,6 +35,8 @@ def _create_backend(
                 model_size=config.speech.model,
                 device=config.speech.device,
                 compute_type=config.speech.compute_type,
+                idle_unload_seconds=config.speech.idle_unload_seconds,
+                probe_timeout_seconds=config.speech.probe_timeout_seconds,
             )
         elif key == "openai":
             api_key = os.environ.get("OPENAI_API_KEY", "")

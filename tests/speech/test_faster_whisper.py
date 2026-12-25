@@ -163,34 +163,117 @@ def test_faster_whisper_health_no_model():
         assert "uv sync --extra desktop" in (backend.last_error() or "")
 
 
-def test_faster_whisper_health_does_not_load_model():
-    """A probe at serve start must not put Whisper on the GPU unused."""
-    with patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls:
-        backend = FasterWhisperBackend()
+def _probe_result(returncode=0, stderr=""):
+    import subprocess
+
+    return subprocess.CompletedProcess([], returncode, "", stderr)
+
+
+def test_faster_whisper_health_loads_in_a_child_not_here():
+    """The load check runs once, in a child process; this process stays off the GPU."""
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
+        patch(
+            "openjarvis.speech.faster_whisper.subprocess.run",
+            return_value=_probe_result(),
+        ) as run,
+    ):
+        backend = FasterWhisperBackend("small", "cuda", "int8")
+        assert backend.health() is True
         assert backend.health() is True
         model_cls.assert_not_called()
+        run.assert_called_once()
+        assert run.call_args.args[0][-3:] == ["small", "cuda", "int8"]
 
 
-def test_faster_whisper_health_captures_load_error():
-    with patch(
-        "openjarvis.speech.faster_whisper.WhisperModel",
-        side_effect=RuntimeError("missing cublas64_12.dll"),
+def test_faster_whisper_probe_script_compiles():
+    from openjarvis.speech.faster_whisper import _PROBE
+
+    compile(_PROBE, "<probe>", "exec")
+
+
+def test_faster_whisper_health_reports_the_childs_load_error():
+    stderr = "Traceback ...\nRuntimeError: missing cublas64_12.dll\n"
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel"),
+        patch(
+            "openjarvis.speech.faster_whisper.subprocess.run",
+            return_value=_probe_result(1, stderr),
+        ),
     ):
         backend = FasterWhisperBackend()
+        assert backend.health() is False
+        assert backend.last_error() == "RuntimeError: missing cublas64_12.dll"
+
+
+def test_faster_whisper_health_slow_check_is_not_a_failure():
+    import subprocess
+
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel"),
+        patch(
+            "openjarvis.speech.faster_whisper.subprocess.run",
+            side_effect=subprocess.TimeoutExpired("python", 120),
+        ),
+    ):
+        assert FasterWhisperBackend().health() is True
+
+
+def test_faster_whisper_load_error_at_first_clip_turns_health_off():
+    with (
+        patch(
+            "openjarvis.speech.faster_whisper.WhisperModel",
+            side_effect=RuntimeError("out of memory"),
+        ),
+        patch(
+            "openjarvis.speech.faster_whisper.subprocess.run",
+            return_value=_probe_result(),
+        ),
+    ):
+        backend = FasterWhisperBackend(idle_unload_seconds=0)
         with pytest.raises(RuntimeError):
             backend.transcribe(b"RIFF")
         assert backend.health() is False
-        assert "missing cublas64_12.dll" in (backend.last_error() or "")
+        assert "out of memory" in (backend.last_error() or "")
 
 
 def test_faster_whisper_health_survives_a_bad_clip():
     """A clip that fails to decode says nothing about whether the model loads."""
-    with patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls:
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
+        patch("openjarvis.speech.faster_whisper.subprocess.run") as run,
+    ):
         model_cls.return_value.transcribe.side_effect = ValueError("bad audio")
-        backend = FasterWhisperBackend()
+        backend = FasterWhisperBackend(idle_unload_seconds=0)
         with pytest.raises(ValueError):
             backend.transcribe(b"RIFF")
         assert backend.health() is True
+        run.assert_not_called()  # a loaded model needs no check
+
+
+def test_faster_whisper_unloads_after_idle_and_each_use_resets_it():
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel"),
+        patch("openjarvis.speech.faster_whisper.threading.Timer") as timer_cls,
+    ):
+        backend = FasterWhisperBackend(idle_unload_seconds=300)
+        backend._ensure_model()
+        backend._ensure_model()
+        assert timer_cls.call_args.args[0] == 300
+        timer_cls.return_value.cancel.assert_called_once()
+        timer_cls.call_args.args[1]()
+        assert backend._model is None
+
+
+def test_faster_whisper_idle_unload_zero_keeps_the_model():
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel"),
+        patch("openjarvis.speech.faster_whisper.threading.Timer") as timer_cls,
+    ):
+        backend = FasterWhisperBackend(idle_unload_seconds=0)
+        backend._ensure_model()
+        timer_cls.assert_not_called()
+        assert backend._model is not None
 
 
 def test_faster_whisper_supported_formats():
