@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
 from openjarvis.connectors._stubs import Document
@@ -479,7 +479,7 @@ class DigestCollectTool(BaseTool):
         hours_back: float = params.get("hours_back", 24)
         unacted_only: bool = bool(params.get("unacted_only", False))
         seen_ids: set = set(params.get("seen_ids", []))
-        since = datetime.now() - timedelta(hours=hours_back)
+        since = datetime.now(timezone.utc) - timedelta(hours=hours_back)
 
         # Collect raw documents per source
         collected_docs: Dict[str, List[Document]] = {}

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import importlib
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 from openjarvis.connectors._stubs import Document
@@ -49,6 +49,26 @@ def test_digest_collect_executes():
     assert "[gmail id=test-1] From: alice@example.com" in result.content
     assert "Team standup" in result.content
     assert result.metadata["total_items"] == 1
+
+
+def test_digest_collect_sends_an_aware_utc_since():
+    """Connectors read a naive since as UTC (Calendar's timeMin, Tasks'
+    updatedMin), as the sync engine's aware checkpoint already is; a naive
+    local time shifted the digest's window by the box's UTC offset."""
+    from openjarvis.tools.digest_collect import DigestCollectTool
+
+    mock_connector = MagicMock()
+    mock_connector.return_value.is_connected.return_value = True
+    mock_connector.return_value.sync.return_value = []
+
+    with patch.object(ConnectorRegistry, "contains", return_value=True):
+        with patch.object(ConnectorRegistry, "get", return_value=mock_connector):
+            DigestCollectTool().execute(sources=["gcalendar"], hours_back=6)
+
+    since = mock_connector.return_value.sync.call_args.kwargs["since"]
+    assert since.tzinfo is not None
+    expected = datetime.now(timezone.utc) - timedelta(hours=6)
+    assert abs(since - expected) < timedelta(minutes=1)
 
 
 def test_digest_collect_missing_connector():
