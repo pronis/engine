@@ -37,6 +37,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -72,6 +73,32 @@ def config(version: str, updates: str, key: str, resources: list[str]) -> str:
     })  # fmt: skip
 
 
+_VERSIONED = re.compile(r"(?P<head>.+?)_(?P<version>\d+(?:\.\d+)+)(?P<tail>.*)")
+
+
+def prune(out: str, name: str) -> list[str]:
+    """Delete OUT's older copies of NAME's file, keeping NAME and the one version before it.
+
+    A copy is a file named like NAME with another version (App_1.0.5_amd64.AppImage beside
+    App_1.0.7_amd64.AppImage); a newer one, and every other file, is left alone.
+    """
+    match = _VERSIONED.fullmatch(name)
+    if not match:
+        return []
+    current = tuple(map(int, match["version"].split(".")))
+    older = []
+    for other in os.listdir(out):
+        m = _VERSIONED.fullmatch(other)
+        if m and (m["head"], m["tail"]) == (match["head"], match["tail"]):
+            v = tuple(map(int, m["version"].split(".")))
+            if v < current and os.path.isfile(os.path.join(out, other)):
+                older.append((v, other))
+    gone = [other for _, other in sorted(older)[:-1]]  # the newest older one is the way back
+    for other in gone:
+        os.remove(os.path.join(out, other))
+    return gone
+
+
 def manifest(version: str, door: str, platform: str, artifact: str, out: str) -> dict:
     os.makedirs(out, exist_ok=True)
     name = os.path.basename(artifact)
@@ -92,6 +119,7 @@ def manifest(version: str, door: str, platform: str, artifact: str, out: str) ->
     with tempfile.NamedTemporaryFile("w", dir=out, delete=False, suffix=".tmp") as tmp:
         json.dump(current, tmp, indent=2)
     os.replace(tmp.name, path)
+    prune(out, name)
     return current
 
 
@@ -110,6 +138,7 @@ def android(version: str, door: str, apk: str, out: str, channel: str = "") -> d
         json.dump(entry, tmp, indent=2)
     # the APK is in place before it is named
     os.replace(tmp.name, os.path.join(out, f"android{suffix}.json"))
+    prune(out, name)
     return entry
 
 
@@ -218,6 +247,21 @@ def _selfcheck() -> None:
         assert endpoint("https://door:1") == "https://door:1/updates/latest.json?current={{current_version}}"
         assert endpoint("https://door:1", "https://x/latest.json") == "https://x/latest.json"
         assert endpoint("") == "" and endpoint("", "https://x/l.json") == "https://x/l.json"
+        for name in ("Pronis_1.0.8.apk", "Pronis_1.0.7.apk", "Pronis_1.0.10.apk", "Pronis_1.0.99.apk",
+                     "Pronis-owner_1.0.2.apk", "HAI-OS_1.0.1.apk", "App_1.0.4_x64-setup.exe",
+                     "App_1.0.5_x64-setup.exe"):
+            with open(os.path.join(out, name), "wb") as f:
+                f.write(b"old")
+        os.remove(os.path.join(out, "Pronis_1.0.9.apk"))  # 1.0.8 is then the way back
+        android("1.0.11", "https://door:1", apk, out)
+        left = set(os.listdir(out))
+        assert {"Pronis_1.0.11.apk", "Pronis_1.0.10.apk", "Pronis_1.0.99.apk"} <= left, left
+        assert not {"Pronis_1.0.8.apk", "Pronis_1.0.7.apk"} & left, "older copies must go"
+        assert {"Pronis-owner_1.0.2.apk", "HAI-OS_1.0.1.apk", "android-owner.json"} <= left, "other files stay"
+        manifest("2.0.0", "", "windows-x86_64", exe, out)
+        left = set(os.listdir(out))
+        assert "App_1.0.5_x64-setup.exe" in left and "App_1.0.4_x64-setup.exe" not in left, left
+        assert prune(out, "latest.json") == []
         _selfcheck_verify(d)
     print("guest-updates selfcheck ok")
 
