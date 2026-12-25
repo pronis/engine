@@ -104,8 +104,11 @@ def current_time_section(
         "stops at a past date, months or more before today, and is out of date "
         "for anything that changes: dates, events, schedules, versions, "
         "prices, who holds a role. Look those up with a tool, never answer "
-        "them from memory. If you have no tool this turn, say your answer "
-        "comes from memory that may be out of date. Web results mark each "
+        "them from memory. For news, prices, recent events or anything that may "
+        "have changed, call web_search before answering when it is offered, and "
+        "never say nothing was found without having searched. If you have no "
+        "tool this turn, say your answer comes from memory that may be out of "
+        "date. Web results mark each "
         "date with how far it is from today, such as [13 days ago]."
     )
 

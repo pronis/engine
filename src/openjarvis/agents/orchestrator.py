@@ -30,6 +30,32 @@ from openjarvis.tools._stubs import REFUSED_ASK, BaseTool
 
 logger = logging.getLogger(__name__)
 
+# A model asked about a current event answered "I couldn't find anything" without
+# searching (friend report, 2026-12-24). Only the opening of a reply is read: a
+# long answer that mentions finding nothing is not a search claim.
+_SEARCH_CLAIMS = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        r"\b(?:could\s?n[o'’]t|could not|can[n'’]t|cannot|can not|did\s?n[o'’]t|"
+        r"did not|unable to)\s+(?:find|locate|verify|confirm)\b",
+        r"\bI\s+found\s+(?:no|nothing)\b",
+        r"\bno\s+(?:credible|reliable|verified|reputable|recent)\s+"
+        r"(?:reports?|sources?|information|news|results?|articles?|evidence)\b",
+        r"\bnothing\s+(?:credible|came up|turned up)\b",
+        r"\bmy\s+(?:web\s+)?search(?:es)?\b",
+        r"\bn'ai\s+(?:rien\s+)?trouv\w*",
+        r"\baucune?\s+(?:information|source|article|r[ée]sultat|trace)",
+        r"\bik\s+(?:kon|heb)\s+(?:geen|niets)\b",
+        r"\bgeen\s+(?:berichten|betrouwbare|bronnen|informatie|resultaten)\b",
+    )
+)
+_SEARCH_CLAIM_WINDOW = 400
+
+
+def _claims_a_search(content: str) -> bool:
+    head = content[:_SEARCH_CLAIM_WINDOW]
+    return any(p.search(head) for p in _SEARCH_CLAIMS)
+
 
 def _repeats(tool_calls: List[ToolCall]) -> dict[int, ToolResult]:
     """A refusal per call repeating an earlier one of the same reply, by ``id()``.
@@ -462,6 +488,11 @@ class OrchestratorAgent(ToolUsingAgent):
                 return tool
         return None
 
+    def _tool_to_use_named(self, name: str):
+        return next(
+            (t for t in self._tools if t.spec.name == name and t.available()), None
+        )
+
     @staticmethod
     def _direct_call(tool, text: str) -> dict:
         required = tool.spec.parameters.get("required") or []
@@ -504,6 +535,7 @@ class OrchestratorAgent(ToolUsingAgent):
             self._emit_turn_end(turns=0, content_length=len(content))
             return AgentResult(content=content, tool_results=[], turns=0)
 
+        search_checked = False
         for _turn in range(self._max_turns):
             if turn_stop.stopped():
                 return self._stopped_result(turns, all_tool_results)
@@ -549,6 +581,19 @@ class OrchestratorAgent(ToolUsingAgent):
                 # images, 2026-11-11) still has the tool called, with the
                 # person's own words as its main argument.
                 content, raw_tool_calls = "", [self._direct_call(must_use, input)]
+
+            # A final answer that claims a search nobody ran has the search run
+            # now, once, and the model answers from its result.
+            search = self._tool_to_use_named("web_search")
+            if (
+                not raw_tool_calls
+                and search is not None
+                and not search_checked
+                and not all_tool_results
+                and _claims_a_search(content)
+            ):
+                search_checked = True
+                content, raw_tool_calls = "", [self._direct_call(search, input)]
 
             # No tool calls -> check continuation, then final answer
             if not raw_tool_calls:
