@@ -164,7 +164,7 @@ def test_faster_whisper_health_no_model():
 
 
 def test_faster_whisper_health_does_not_load_model():
-    """A probe at serve start must not put Whisper on the GPU for a box that never transcribes."""
+    """A probe at serve start must not put Whisper on the GPU unused."""
     with patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls:
         backend = FasterWhisperBackend()
         assert backend.health() is True
