@@ -13,7 +13,7 @@ import json
 import socket
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
@@ -272,6 +272,13 @@ def _parse_rss_items(xml_text: str, max_items: int = 5) -> List[Dict[str, str]]:
     return items
 
 
+def _as_utc(value: datetime) -> datetime:
+    """Read a naive time as UTC, as the connectors do, so any two compare."""
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _parse_pub_date(date_str: str) -> Optional[datetime]:
     """Best-effort parse of an RSS pubDate or Atom updated timestamp."""
     if not date_str:
@@ -355,7 +362,7 @@ class NewsRSSConnector(BaseConnector):
                 pub_dt = _parse_pub_date(item["pubDate"])
 
                 # Filter by since if the date is parseable
-                if since and pub_dt and pub_dt.replace(tzinfo=None) < since:
+                if since and pub_dt and _as_utc(pub_dt) < _as_utc(since):
                     continue
 
                 title = item["title"] or "Untitled"

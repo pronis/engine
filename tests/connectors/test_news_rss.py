@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import socket
 import stat
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -169,6 +169,25 @@ def test_sync_filters_by_since(connector):
     assert len(docs) == 2
     assert docs[0].title == "Article Two"
     assert docs[1].title == "Article Three"
+
+
+@pytest.mark.parametrize(
+    "since",
+    [
+        datetime(2026, 4, 1, 11, tzinfo=timezone.utc),
+        datetime(2026, 4, 1, 13, tzinfo=timezone(timedelta(hours=2))),
+    ],
+)
+def test_sync_filters_by_aware_since(connector, since):
+    """The sync engine's checkpoint carries a timezone; comparing it with a
+    naive publication date raised TypeError."""
+    with patch(
+        "openjarvis.connectors.news_rss._fetch_feed",
+        return_value=_SAMPLE_RSS,
+    ):
+        docs = list(connector.sync(since=since))
+
+    assert [d.title for d in docs] == ["Article Two", "Article Three"]
 
 
 def test_disconnect(connector):
