@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional
 
 import click
+import tomllib
 from rich.console import Console
 from rich.table import Table
 
@@ -37,6 +38,9 @@ class _EngineProbe:
     healthy: bool
     error: str | None = None
     skipped: bool = False
+    # False for an engine nobody selected or listed in the config: an
+    # unreachable one is then a note, not a warning.
+    configured: bool = True
 
 
 # -- Individual checks -------------------------------------------------------
@@ -124,6 +128,19 @@ def _configured_endpoint_is_local(key: str, config: Any) -> bool:
     return not bool(getattr(cls, "is_cloud", True))
 
 
+def _configured_engines(config: Any) -> set[str]:
+    """Engines the owner selected or gave an ``[engine.<key>]`` table."""
+    keys = {config.engine.default, config.intelligence.preferred_engine}
+    path = getattr(config, "_config_path", None)
+    try:
+        with open(path, "rb") as fh:
+            engine_table = tomllib.load(fh).get("engine", {})
+    except (TypeError, OSError, tomllib.TOMLDecodeError):
+        engine_table = {}
+    keys.update(k for k, v in engine_table.items() if isinstance(v, dict))
+    return keys
+
+
 def _probe_engines(
     config: Any | None = None, *, probe_remote: bool = False
 ) -> Dict[str, _EngineProbe]:
@@ -138,8 +155,14 @@ def _probe_engines(
 
     resolved_config = config or _get_config()
     keys = sorted(EngineRegistry.keys())
+    configured = _configured_engines(resolved_config)
 
     def probe(key: str) -> tuple[str, _EngineProbe]:
+        key, result = _probe_one(key)
+        result.configured = key in configured
+        return key, result
+
+    def _probe_one(key: str) -> tuple[str, _EngineProbe]:
         engine = None
         try:
             if not probe_remote and not _configured_endpoint_is_local(
@@ -180,6 +203,8 @@ def _check_engines(
             )
         elif probe.healthy:
             results.append(CheckResult(f"Engine: {key}", "ok", "Reachable"))
+        elif not probe.configured:
+            results.append(CheckResult(f"Engine: {key}", "info", "Not configured"))
         elif probe.error:
             results.append(
                 CheckResult(f"Engine: {key}", "warn", f"Unreachable ({probe.error})")
@@ -317,8 +342,8 @@ def _check_optional_deps() -> List[CheckResult]:
     return results
 
 
-def _check_speech_backend() -> CheckResult:
-    """Check whether the configured speech backend can load."""
+def _check_speech_backend(*, deep: bool = False) -> CheckResult:
+    """Check the configured speech backend; only *deep* loads its model."""
     try:
         from openjarvis.speech._discovery import get_speech_backend
 
@@ -333,7 +358,7 @@ def _check_speech_backend() -> CheckResult:
             )
 
         verify = getattr(backend, "verify", None)
-        if callable(verify):
+        if deep and callable(verify):
             # Serve start only checks it is installed; prove it decodes here.
             ok, detail = verify()
             return CheckResult(
@@ -349,7 +374,9 @@ def _check_speech_backend() -> CheckResult:
             return CheckResult(
                 "Speech backend",
                 "ok",
-                f"{backend.backend_id} ready",
+                f"{backend.backend_id} (not loaded; --deep checks it)"
+                if callable(verify)
+                else f"{backend.backend_id} ready",
             )
 
         details = None
@@ -465,7 +492,9 @@ _STATUS_ICONS = {
 }
 
 
-def _run_all_checks(*, probe_remote: bool = False) -> List[CheckResult]:
+def _run_all_checks(
+    *, probe_remote: bool = False, deep: bool = False
+) -> List[CheckResult]:
     """Run all diagnostic checks and return results."""
     checks: List[CheckResult] = []
     checks.append(_check_python_version())
@@ -484,7 +513,7 @@ def _run_all_checks(*, probe_remote: bool = False) -> List[CheckResult]:
                 except Exception:
                     pass
     checks.extend(_check_optional_deps())
-    checks.append(_check_speech_backend())
+    checks.append(_check_speech_backend(deep=deep))
     checks.append(_check_nodejs())
     checks.extend(_check_plugins())
     checks.append(_check_security_profile())
@@ -503,9 +532,14 @@ def _results_to_dicts(checks: List[CheckResult]) -> List[Dict[str, Any]]:
     is_flag=True,
     help="Also probe engines outside this device (including LAN endpoints).",
 )
-def doctor(as_json: bool, probe_remote: bool) -> None:
+@click.option(
+    "--deep",
+    is_flag=True,
+    help="Also run the slow checks that load models (speech).",
+)
+def doctor(as_json: bool, probe_remote: bool, deep: bool) -> None:
     """Run diagnostic checks on your OpenJarvis installation."""
-    checks = _run_all_checks(probe_remote=probe_remote)
+    checks = _run_all_checks(probe_remote=probe_remote, deep=deep)
 
     if as_json:
         click.echo(json.dumps(_results_to_dicts(checks), indent=2))

@@ -299,7 +299,7 @@ class TestCheckSpeechBackend:
             "openjarvis.speech._discovery.get_speech_backend",
             return_value=backend,
         ):
-            result = _check_speech_backend()
+            result = _check_speech_backend(deep=True)
 
         assert result.status == "ok"
         assert result.message == "faster-whisper: base on cpu (GPU failed: no cublas)"
@@ -313,11 +313,42 @@ class TestCheckSpeechBackend:
             "openjarvis.speech._discovery.get_speech_backend",
             return_value=backend,
         ):
-            result = _check_speech_backend()
+            result = _check_speech_backend(deep=True)
 
         assert result.status == "warn"
         assert result.message == "faster-whisper fails"
         assert result.details == "RuntimeError: no cublas"
+
+    def test_speech_backend_is_not_loaded_without_deep(self) -> None:
+        backend = MagicMock()
+        backend.backend_id = "faster-whisper"
+        backend.health.return_value = True
+
+        with patch(
+            "openjarvis.speech._discovery.get_speech_backend",
+            return_value=backend,
+        ):
+            result = _check_speech_backend()
+
+        backend.verify.assert_not_called()
+        assert result.status == "ok"
+        assert result.message == "faster-whisper (not loaded; --deep checks it)"
+
+    def test_speech_backend_known_unhealthy_warns_without_deep(self) -> None:
+        backend = MagicMock()
+        backend.backend_id = "faster-whisper"
+        backend.health.return_value = False
+        backend.last_error.return_value = "not installed"
+
+        with patch(
+            "openjarvis.speech._discovery.get_speech_backend",
+            return_value=backend,
+        ):
+            result = _check_speech_backend()
+
+        backend.verify.assert_not_called()
+        assert result.status == "warn"
+        assert result.details == "not installed"
 
     def test_check_speech_backend_missing_uses_desktop_hint(self) -> None:
         with patch(
@@ -460,7 +491,7 @@ def test_remote_opt_in_and_cli_flag(probe_remote):
         args = ["doctor", "--json"] + (["--probe-remote"] if probe_remote else [])
         result = CliRunner().invoke(cli, args)
         assert result.exit_code == 0
-        checks.assert_called_once_with(probe_remote=probe_remote)
+        checks.assert_called_once_with(probe_remote=probe_remote, deep=False)
 
 
 def test_default_model_on_skipped_engine_is_unchecked_not_missing():
@@ -502,16 +533,18 @@ def test_actual_endpoint_is_checked_again_and_errors_do_not_expose_secrets():
     EngineRegistry.register_value("test", cls)
     engine = MagicMock()
     engine._host = "https://remote.example.com"
+    config = JarvisConfig()
+    config.engine.default = "test"  # an unconfigured engine would only be info
     with (
         patch("openjarvis.cli.doctor_cmd._ensure_engines_imported"),
         patch("openjarvis.engine._discovery._make_engine", return_value=engine),
     ):
-        probes = _probe_engines(JarvisConfig())
+        probes = _probe_engines(config)
         assert probes["test"].skipped is True
         engine.health.assert_not_called()
         engine._host = "http://localhost:8000"
         engine.health.side_effect = RuntimeError("secret-access-token")
-        probes = _probe_engines(JarvisConfig())
+        probes = _probe_engines(config)
     assert probes["test"].engine is engine  # still owned for cleanup
     output = str(_check_engines(probes))
     assert "RuntimeError" in output
@@ -527,3 +560,83 @@ def test_unreadable_host_is_not_assumed_local():
             raise ValueError("unreadable")
 
     assert _is_local_endpoint(Engine()) is False
+
+
+@pytest.mark.parametrize("deep", [False, True])
+def test_deep_flag_reaches_the_checks(deep):
+    with patch("openjarvis.cli.doctor_cmd._run_all_checks", return_value=[]) as checks:
+        result = CliRunner().invoke(
+            cli, ["doctor", "--json"] + (["--deep"] if deep else [])
+        )
+    assert result.exit_code == 0
+    checks.assert_called_once_with(probe_remote=False, deep=deep)
+
+
+def test_engine_nobody_selected_or_configured_is_info_not_warn(tmp_path):
+    from openjarvis.cli.doctor_cmd import _check_engines, _probe_engines
+
+    for key in ("picked", "listed", "bystander"):
+        EngineRegistry.register_value(
+            key, type(key, (), {"engine_id": key, "is_cloud": False})
+        )
+    down = MagicMock()
+    down._host = "http://localhost:9"
+    down.health.return_value = False
+    config_file = tmp_path / "config.toml"
+    config_file.write_text(
+        '[engine]\ndefault = "picked"\n[engine.listed]\nhost = "x"\n'
+    )
+    config = JarvisConfig()
+    config.engine.default = "picked"
+    config._config_path = config_file
+
+    with (
+        patch("openjarvis.cli.doctor_cmd._ensure_engines_imported"),
+        patch.object(
+            EngineRegistry, "keys", return_value=["picked", "listed", "bystander"]
+        ),
+        patch("openjarvis.engine._discovery._make_engine", return_value=down),
+    ):
+        rows = {r.name: r for r in _check_engines(_probe_engines(config))}
+
+    assert rows["Engine: picked"].status == "warn"
+    assert rows["Engine: listed"].status == "warn"
+    assert rows["Engine: bystander"].status == "info"
+    assert "not configured" in rows["Engine: bystander"].message.lower()
+
+
+def test_llamacpp_probe_sends_the_engines_own_bearer(monkeypatch):
+    """A proxy that wants the bearer must see it from the doctor's probe too."""
+    import httpx
+
+    from openjarvis.cli.doctor_cmd import _check_engines, _probe_engines
+    from openjarvis.engine.openai_compat_engines import LlamaCppEngine
+
+    # The registry is cleared between tests, so register the real client.
+    EngineRegistry.register_value("llamacpp", LlamaCppEngine)
+    monkeypatch.setenv("LLAMACPP_API_KEY", "sekret")
+    seen = []
+
+    def proxy(request: httpx.Request) -> httpx.Response:
+        seen.append(request.headers.get("authorization"))
+        ok = request.headers.get("authorization") == "Bearer sekret"
+        return httpx.Response(200 if ok else 401, json={"data": []})
+
+    real_init = httpx.Client.__init__
+
+    def init(self, *a, **kw):
+        kw["transport"] = httpx.MockTransport(proxy)
+        real_init(self, *a, **kw)
+
+    config = JarvisConfig()
+    config.engine.default = "llamacpp"
+    config.engine.llamacpp.host = "http://127.0.0.1:18701"
+    with (
+        patch("openjarvis.cli.doctor_cmd._ensure_engines_imported"),
+        patch.object(EngineRegistry, "keys", return_value=["llamacpp"]),
+        patch.object(httpx.Client, "__init__", init),
+    ):
+        rows = _check_engines(_probe_engines(config))
+
+    assert seen == ["Bearer sekret"]
+    assert rows[0].status == "ok"
