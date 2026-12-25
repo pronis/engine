@@ -49,6 +49,7 @@ class FasterWhisperBackend(SpeechBackend):
         self._compute_type = compute_type
         self._model: Optional[WhisperModel] = None
         self._last_error: Optional[str] = None
+        self._load_error: Optional[str] = None
 
     def _resolve_compute_type(self) -> str:
         """Pick a CTranslate2 compute type supported by the configured device."""
@@ -96,11 +97,16 @@ class FasterWhisperBackend(SpeechBackend):
                 )
                 raise ImportError(self._last_error)
             compute_type = self._resolve_compute_type()
-            self._model = WhisperModel(
-                self._model_size,
-                device=self._device,
-                compute_type=compute_type,
-            )
+            try:
+                self._model = WhisperModel(
+                    self._model_size,
+                    device=self._device,
+                    compute_type=compute_type,
+                )
+            except Exception as exc:
+                self._load_error = str(exc)
+                raise
+            self._load_error = None
         self._last_error = None
         return self._model
 
@@ -221,14 +227,22 @@ class FasterWhisperBackend(SpeechBackend):
             decoder.close()
 
     def health(self) -> bool:
-        """Check if model is loaded or loadable."""
-        try:
-            self._ensure_model()
-            return True
-        except Exception as exc:
-            self._last_error = str(exc)
-            logger.debug("Faster-Whisper health check failed: %s", exc)
+        """Whether the model can be used, without loading it.
+
+        Loading here would hold the GPU (its memory, and the card kept awake)
+        from serve start in a process that may never transcribe; the model
+        loads on the first clip, and a failed load turns health off.
+        """
+        if WhisperModel is None:
+            self._last_error = (
+                "faster-whisper is not installed. "
+                "Install with: uv sync --extra desktop"
+            )
             return False
+        if self._load_error is not None:
+            self._last_error = self._load_error
+            return False
+        return True
 
     def last_error(self) -> Optional[str]:
         """Return the last model load or transcription error, if any."""

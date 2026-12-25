@@ -163,14 +163,34 @@ def test_faster_whisper_health_no_model():
         assert "uv sync --extra desktop" in (backend.last_error() or "")
 
 
+def test_faster_whisper_health_does_not_load_model():
+    """A probe at serve start must not put Whisper on the GPU for a box that never transcribes."""
+    with patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls:
+        backend = FasterWhisperBackend()
+        assert backend.health() is True
+        model_cls.assert_not_called()
+
+
 def test_faster_whisper_health_captures_load_error():
     with patch(
         "openjarvis.speech.faster_whisper.WhisperModel",
         side_effect=RuntimeError("missing cublas64_12.dll"),
     ):
         backend = FasterWhisperBackend()
+        with pytest.raises(RuntimeError):
+            backend.transcribe(b"RIFF")
         assert backend.health() is False
         assert "missing cublas64_12.dll" in (backend.last_error() or "")
+
+
+def test_faster_whisper_health_survives_a_bad_clip():
+    """A clip that fails to decode says nothing about whether the model loads."""
+    with patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls:
+        model_cls.return_value.transcribe.side_effect = ValueError("bad audio")
+        backend = FasterWhisperBackend()
+        with pytest.raises(ValueError):
+            backend.transcribe(b"RIFF")
+        assert backend.health() is True
 
 
 def test_faster_whisper_supported_formats():
