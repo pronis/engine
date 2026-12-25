@@ -177,7 +177,6 @@ export interface StreamState {
   conversationId: string | null;
   isStreaming: boolean;
   phase: string;
-  elapsedMs: number;
   activeToolCalls: ToolCallInfo[];
   content: string;
   /** Why the shared door holds the request, while it waits in line; null otherwise. */

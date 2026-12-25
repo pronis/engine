@@ -131,7 +131,6 @@ export function InputArea() {
   const acceptTranscript = useAppStore((s) => s.acceptTranscript);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const attachmentsRef = useRef(attachments);
@@ -141,7 +140,11 @@ export function InputArea() {
 
   const activeId = useAppStore((s) => s.activeId);
   const selectedModel = useAppStore((s) => s.selectedModel);
-  const streamState = useAppStore((s) => s.streamState);
+  // Two fields only: subscribing to all of streamState re-rendered the composer on every streamed chunk.
+  const streamState = {
+    isStreaming: useAppStore((s) => s.streamState.isStreaming),
+    conversationId: useAppStore((s) => s.streamState.conversationId),
+  };
   const review = useReviewContext();
   const messages = useAppStore((s) => s.messages);
   const speechEnabled = useAppStore((s) => s.settings.speechEnabled);
@@ -182,10 +185,6 @@ export function InputArea() {
   useEffect(() => {
     if (prevModelRef.current !== selectedModel && streamState.isStreaming) {
       abortRef.current?.abort();
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
       resetStream();
       abortRef.current = null;
     }
@@ -284,10 +283,6 @@ export function InputArea() {
 
   const stopStreaming = useCallback(() => {
     abortRef.current?.abort();
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
     resetStream();
   }, [resetStream]);
 
@@ -362,10 +357,6 @@ export function InputArea() {
 
     // Start streaming
     const startTime = Date.now();
-    const timer = setInterval(() => {
-      setStreamState({ elapsedMs: Date.now() - startTime });
-    }, 100);
-    timerRef.current = timer;
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -389,7 +380,6 @@ export function InputArea() {
       conversationId: convId,
       isStreaming: true,
       phase: researching ? 'Researching...' : 'Generating...',
-      elapsedMs: 0,
       activeToolCalls: [],
       content: '',
     });
@@ -706,10 +696,6 @@ export function InputArea() {
       answered = false;
     } finally {
       if (queued) {
-        if (timerRef.current) {
-          clearInterval(timerRef.current);
-          timerRef.current = null;
-        }
         resetStream();
         abortRef.current = null;
         return;
@@ -755,10 +741,6 @@ export function InputArea() {
         researchSourcesByRef.size > 0 ? flushSources() : undefined,
         uiBlocks.length > 0 ? uiBlocks : undefined,
       );
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
       resetStream();
       useAppStore.getState().addLogEntry({
         timestamp: Date.now(), level: 'info', category: 'chat',

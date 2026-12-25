@@ -25,7 +25,11 @@ function getGreeting(): string {
 export function ChatArea() {
   const activeId = useAppStore((s) => s.activeId);
   const messages = useAppStore((s) => s.messages);
-  const streamState = useAppStore((s) => s.streamState);
+  // Only the fields drawn here: each streamed chunk changes `content`, which must not re-render the chat.
+  const isStreaming = useAppStore((s) => s.streamState.isStreaming);
+  const streamingId = useAppStore((s) => s.streamState.conversationId);
+  const streamHasText = useAppStore((s) => s.streamState.content !== '');
+  const streamPhase = useAppStore((s) => s.streamState.phase);
   const resendFrom = useAppStore((s) => s.resendFrom);
   const conversations = useAppStore((s) => s.conversations);
   const navigate = useNavigate();
@@ -34,7 +38,7 @@ export function ChatArea() {
   const shouldAutoScroll = useRef(true);
   const wasStreaming = useRef(false);
   const lastScrollTop = useRef(0);
-  const isCurrentChatStreaming = streamState.isStreaming && streamState.conversationId === activeId;
+  const isCurrentChatStreaming = isStreaming && streamingId === activeId;
   useApprovalCardDuringChat(isCurrentChatStreaming);
   const review = useReviewContext();
 
@@ -64,7 +68,7 @@ export function ChatArea() {
     const justFinished = shouldAutoplayFinishedReply(
       streamingConversationRef.current,
       activeId,
-      streamState.isStreaming,
+      isStreaming,
       last,
       tts.autoSpokenId,
     );
@@ -93,8 +97,7 @@ export function ChatArea() {
       currentTts.markAutoSpoken(completedMessageId);
       void currentTts.speak(completedMessageId, text);
     });
-  }, [activeId, messages, streamState.isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
-  const currentStreamContent = isCurrentChatStreaming ? streamState.content : '';
+  }, [activeId, messages, isStreaming, isCurrentChatStreaming, voiceOutputEnabled, voiceAutoplay]);
 
   // Check if any data sources are connected
   const [connectorList, setConnectorList] = useState<ConnectorInfo[] | null>(null);
@@ -132,7 +135,7 @@ export function ChatArea() {
     if (shouldAutoScroll.current && listRef.current) {
       listRef.current.scrollTop = listRef.current.scrollHeight;
     }
-  }, [messages, currentStreamContent, isCurrentChatStreaming]);
+  }, [messages, isCurrentChatStreaming]);
 
   // A picture that loads after its message (a made image, a stored one) grows
   // the list with no message change; the view follows it while pinned.
@@ -284,7 +287,7 @@ export function ChatArea() {
               const isLastAssistant =
                 i === messages.length - 1 && msg.role === 'assistant';
               // Any chat streaming holds both: a resend would wait behind it.
-              const idle = !!activeId && !streamState.isStreaming;
+              const idle = !!activeId && !isStreaming;
               const asked = isLastAssistant
                 ? messages.slice(0, i).reverse().find((m) => m.role === 'user')
                 : undefined;
@@ -306,14 +309,14 @@ export function ChatArea() {
               );
             })}
             {(() => {
-              if (!isCurrentChatStreaming || streamState.content !== '') return null;
+              if (!isCurrentChatStreaming || streamHasText) return null;
               // For research messages the ResearchTimeline handles its own
               // pre-content loading state — suppress the generic dots.
               const last = messages[messages.length - 1];
               if (last?.role === 'assistant' && last.isResearch) return null;
               return (
                 <div className="flex justify-start mb-4">
-                  <StreamingDots phase={streamState.phase} />
+                  <StreamingDots phase={streamPhase} />
                 </div>
               );
             })()}

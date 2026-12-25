@@ -204,6 +204,8 @@ function CopyMessageButton({ content }: { content: string }) {
   );
 }
 
+const REMARK_PLUGINS = [remarkGfm, remarkMath];
+
 export function MessageBubble({ message, isLive = false, onRegenerate, onEdit, report }: Props) {
   const isUser = message.role === 'user';
   const [editing, setEditing] = useState(false);
@@ -221,16 +223,28 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit, r
     return m;
   }, [message.researchSources]);
 
+  // Guessing a code block's language tries every grammar: done once the text stops streaming.
   const rehypePlugins = useMemo(() => {
-    const base: any[] = [[rehypeHighlight, { detect: true }], rehypeKatex];
+    const base: any[] = [[rehypeHighlight, { detect: !isLive }], rehypeKatex];
     if (sourcesMap.size > 0) base.push([rehypeCitations, { sources: sourcesMap }]);
     return base;
-  }, [sourcesMap]);
+  }, [sourcesMap, isLive]);
 
   // Stable identity per streaming state, so blocks don't remount on every token.
   const mdComponents = useMemo(
     () => ({ ...autoDirComponents, pre: (p: any) => <CodeBlockPre {...p} live={isLive} /> }),
     [isLive],
+  );
+
+  // The chat re-renders every bubble on each streamed chunk; only a bubble whose text
+  // changed parses its markdown again (a phone heated parsing the whole chat, 2026-12-24).
+  const markdown = useMemo(
+    () => (
+      <ReactMarkdown remarkPlugins={REMARK_PLUGINS} rehypePlugins={rehypePlugins} components={mdComponents}>
+        {cleanContent}
+      </ReactMarkdown>
+    ),
+    [cleanContent, rehypePlugins, mdComponents],
   );
 
   if (isUser && editing && onEdit) {
@@ -344,13 +358,7 @@ export function MessageBubble({ message, isLive = false, onRegenerate, onEdit, r
       {/* Assistant message */}
       {cleanContent && (
         <div className="prose max-w-none">
-          <ReactMarkdown
-            remarkPlugins={[remarkGfm, remarkMath]}
-            rehypePlugins={rehypePlugins}
-            components={mdComponents}
-          >
-            {cleanContent}
-          </ReactMarkdown>
+          {markdown}
         </div>
       )}
 

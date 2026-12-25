@@ -78,7 +78,45 @@ function generateId(): string {
   return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+// Streamed text lands in memory at once and reaches localStorage at most every
+// FLUSH_MS: writing the whole store on every chunk kept phones hot (2026-12-24).
+const FLUSH_MS = 500;
+type PendingAnswer = { conversationId: string; patch: Partial<ChatMessage>; updatedAt: number };
+let pendingAnswer: PendingAnswer | null = null;
+let pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function flushPendingAnswer(): void {
+  if (pendingTimer) clearTimeout(pendingTimer);
+  pendingTimer = null;
+  const pending = pendingAnswer;
+  pendingAnswer = null;
+  if (!pending) return;
+  const store = readConversations();
+  const conv = store.conversations[pending.conversationId];
+  const last = conv?.messages[conv.messages.length - 1];
+  if (!conv || last?.role !== 'assistant') return;
+  Object.assign(last, pending.patch);
+  conv.updatedAt = pending.updatedAt;
+  saveConversations(store);
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pagehide', flushPendingAnswer);
+  window.addEventListener('beforeunload', flushPendingAnswer);
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingAnswer();
+  });
+}
+
+// Every read sees the latest streamed text, so no action saves over it.
 function loadConversations(): ConversationStore {
+  flushPendingAnswer();
+  return readConversations();
+}
+
+function readConversations(): ConversationStore {
   try {
     const raw = localStorage.getItem(CONVERSATIONS_KEY);
     if (!raw) return { version: 1, conversations: {}, activeId: null };
@@ -193,7 +231,6 @@ const INITIAL_STREAM: StreamState = {
   conversationId: null,
   isStreaming: false,
   phase: '',
-  elapsedMs: 0,
   activeToolCalls: [],
   content: '',
   queue: null,
@@ -542,24 +579,25 @@ export const useAppStore = create<AppState>((set, get) => {
       researchSources?: ResearchSource[],
       uiBlocks?: A2uiNode[],
     ) => {
-      const store = loadConversations();
-      const conv = store.conversations[conversationId];
-      if (!conv) return;
-      const lastMsg = conv.messages[conv.messages.length - 1];
-      if (lastMsg && lastMsg.role === 'assistant') {
-        lastMsg.content = content;
-        if (toolCalls) lastMsg.toolCalls = toolCalls;
-        if (usage) lastMsg.usage = usage;
-        if (telemetry) lastMsg.telemetry = telemetry;
-        if (audio) lastMsg.audio = audio;
-        if (researchTraces) lastMsg.researchTraces = researchTraces;
-        if (researchSources) lastMsg.researchSources = researchSources;
-        if (uiBlocks) lastMsg.uiBlocks = uiBlocks;
-        conv.updatedAt = Date.now();
-        saveConversations(store);
-        if (get().activeId === conversationId) {
-          set({ messages: [...conv.messages] });
-        }
+      const patch: Partial<ChatMessage> = { content };
+      if (toolCalls) patch.toolCalls = toolCalls;
+      if (usage) patch.usage = usage;
+      if (telemetry) patch.telemetry = telemetry;
+      if (audio) patch.audio = audio;
+      if (researchTraces) patch.researchTraces = researchTraces;
+      if (researchSources) patch.researchSources = researchSources;
+      if (uiBlocks) patch.uiBlocks = uiBlocks;
+      if (pendingAnswer && pendingAnswer.conversationId !== conversationId) flushPendingAnswer();
+      pendingAnswer = {
+        conversationId,
+        patch: { ...pendingAnswer?.patch, ...patch },
+        updatedAt: Date.now(),
+      };
+      pendingTimer ??= setTimeout(flushPendingAnswer, FLUSH_MS);
+      const messages = get().messages;
+      const last = messages[messages.length - 1];
+      if (get().activeId === conversationId && last?.role === 'assistant') {
+        set({ messages: [...messages.slice(0, -1), { ...last, ...patch }] });
       }
     },
 

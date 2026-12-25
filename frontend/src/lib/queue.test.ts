@@ -61,7 +61,7 @@ describe('stream state', () => {
     const { setStreamState } = useAppStore.getState();
     setStreamState({ phase: 'Waiting', queue: { ahead: 1 } });
     expect(useAppStore.getState().streamState.queue).toEqual({ ahead: 1 });
-    setStreamState({ elapsedMs: 5 });
+    setStreamState({ content: 'x' });
     expect(useAppStore.getState().streamState.queue).toEqual({ ahead: 1 });
     setStreamState({ phase: 'Generating...' });
     expect(useAppStore.getState().streamState.queue).toBeNull();
