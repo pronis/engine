@@ -332,6 +332,19 @@ def _check_speech_backend() -> CheckResult:
                 details="Install desktop dependencies with `uv sync --extra desktop`.",
             )
 
+        verify = getattr(backend, "verify", None)
+        if callable(verify):
+            # Serve start only checks it is installed; prove it decodes here.
+            ok, detail = verify()
+            return CheckResult(
+                "Speech backend",
+                "ok" if ok else "warn",
+                f"{backend.backend_id}: {detail}"
+                if ok
+                else f"{backend.backend_id} fails",
+                details=None if ok else detail,
+            )
+
         if backend.health():
             return CheckResult(
                 "Speech backend",

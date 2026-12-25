@@ -261,7 +261,7 @@ class TestCheckDefaultModel:
 
 class TestCheckSpeechBackend:
     def test_check_speech_backend_ready(self) -> None:
-        backend = MagicMock()
+        backend = MagicMock(spec=["backend_id", "health", "last_error"])
         backend.backend_id = "faster-whisper"
         backend.health.return_value = True
 
@@ -275,7 +275,7 @@ class TestCheckSpeechBackend:
         assert "faster-whisper" in result.message
 
     def test_check_speech_backend_reports_load_error(self) -> None:
-        backend = MagicMock()
+        backend = MagicMock(spec=["backend_id", "health", "last_error"])
         backend.backend_id = "faster-whisper"
         backend.health.return_value = False
         backend.last_error.return_value = "missing cublas64_12.dll"
@@ -289,6 +289,35 @@ class TestCheckSpeechBackend:
         assert result.status == "warn"
         assert "faster-whisper unavailable" in result.message
         assert result.details == "missing cublas64_12.dll"
+
+    def test_check_speech_backend_verifies_a_local_model(self) -> None:
+        backend = MagicMock()
+        backend.backend_id = "faster-whisper"
+        backend.verify.return_value = (True, "base on cpu (GPU failed: no cublas)")
+
+        with patch(
+            "openjarvis.speech._discovery.get_speech_backend",
+            return_value=backend,
+        ):
+            result = _check_speech_backend()
+
+        assert result.status == "ok"
+        assert result.message == "faster-whisper: base on cpu (GPU failed: no cublas)"
+
+    def test_check_speech_backend_reports_a_failed_verify(self) -> None:
+        backend = MagicMock()
+        backend.backend_id = "faster-whisper"
+        backend.verify.return_value = (False, "RuntimeError: no cublas")
+
+        with patch(
+            "openjarvis.speech._discovery.get_speech_backend",
+            return_value=backend,
+        ):
+            result = _check_speech_backend()
+
+        assert result.status == "warn"
+        assert result.message == "faster-whisper fails"
+        assert result.details == "RuntimeError: no cublas"
 
     def test_check_speech_backend_missing_uses_desktop_hint(self) -> None:
         with patch(

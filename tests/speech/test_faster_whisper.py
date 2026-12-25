@@ -15,6 +15,19 @@ def _register_faster_whisper():
         SpeechRegistry.register_value("faster-whisper", FasterWhisperBackend)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_device_check():
+    """The first clip's device check starts a child that loads a real model:
+    every test gets a passing one unless it patches its own."""
+    import subprocess
+
+    with patch(
+        "openjarvis.speech.faster_whisper.subprocess.run",
+        return_value=subprocess.CompletedProcess([], 0, "", ""),
+    ):
+        yield
+
+
 def test_faster_whisper_backend_registers():
     """Backend registers itself in SpeechRegistry."""
     assert SpeechRegistry.contains("faster-whisper")
@@ -169,21 +182,19 @@ def _probe_result(returncode=0, stderr=""):
     return subprocess.CompletedProcess([], returncode, "", stderr)
 
 
-def test_faster_whisper_health_loads_in_a_child_not_here():
-    """The load check runs once, in a child process; this process stays off the GPU."""
+_RUN = "openjarvis.speech.faster_whisper.subprocess.run"
+_CUBLAS = "Traceback ...\nRuntimeError: Library libcublas.so.12 is not found\n"
+
+
+def test_faster_whisper_health_checks_nothing_at_serve_start():
+    """Discovery's probe neither loads the model nor starts the device check."""
     with (
         patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
-        patch(
-            "openjarvis.speech.faster_whisper.subprocess.run",
-            return_value=_probe_result(),
-        ) as run,
+        patch(_RUN) as run,
     ):
-        backend = FasterWhisperBackend("small", "cuda", "int8")
-        assert backend.health() is True
-        assert backend.health() is True
+        assert FasterWhisperBackend().health() is True
         model_cls.assert_not_called()
-        run.assert_called_once()
-        assert run.call_args.args[0][-3:] == ["small", "cuda", "int8"]
+        run.assert_not_called()
 
 
 def test_faster_whisper_probe_script_compiles():
@@ -192,31 +203,65 @@ def test_faster_whisper_probe_script_compiles():
     compile(_PROBE, "<probe>", "exec")
 
 
-def test_faster_whisper_health_reports_the_childs_load_error():
-    stderr = "Traceback ...\nRuntimeError: missing cublas64_12.dll\n"
+def test_faster_whisper_first_clip_checks_the_device_once_in_a_child():
     with (
-        patch("openjarvis.speech.faster_whisper.WhisperModel"),
-        patch(
-            "openjarvis.speech.faster_whisper.subprocess.run",
-            return_value=_probe_result(1, stderr),
-        ),
+        patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
+        patch(_RUN, return_value=_probe_result()) as run,
     ):
-        backend = FasterWhisperBackend()
+        backend = FasterWhisperBackend("small", "cuda", "int8", idle_unload_seconds=0)
+        backend._ensure_model()
+        backend._ensure_model()
+        run.assert_called_once()
+        assert run.call_args.args[0][-3:] == ["small", "cuda", "int8"]
+        assert model_cls.call_args.kwargs["device"] == "cuda"
+
+
+def test_faster_whisper_auto_falls_back_to_cpu_when_the_gpu_cannot_decode():
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
+        patch(_RUN, side_effect=[_probe_result(1, _CUBLAS), _probe_result()]) as run,
+    ):
+        backend = FasterWhisperBackend(idle_unload_seconds=0)
+        backend._ensure_model()
+        assert [c.args[0][-2] for c in run.call_args_list] == ["auto", "cpu"]
+        assert model_cls.call_args.kwargs["device"] == "cpu"
+        ok, detail = backend.verify()
+        assert ok is True
+        assert detail == (
+            "base on cpu (GPU failed: "
+            "RuntimeError: Library libcublas.so.12 is not found)"
+        )
+
+
+def test_faster_whisper_an_explicit_gpu_does_not_fall_back():
+    """device = "cuda" is a choice: its failure is reported, not overridden."""
+    with (
+        patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
+        patch(_RUN, return_value=_probe_result(1, _CUBLAS)) as run,
+    ):
+        backend = FasterWhisperBackend(device="cuda")
+        with pytest.raises(RuntimeError, match="libcublas"):
+            backend.transcribe(b"RIFF")
+        run.assert_called_once()
+        model_cls.assert_not_called()
         assert backend.health() is False
-        assert backend.last_error() == "RuntimeError: missing cublas64_12.dll"
+        assert backend.verify() == (
+            False,
+            "RuntimeError: Library libcublas.so.12 is not found",
+        )
 
 
-def test_faster_whisper_health_slow_check_is_not_a_failure():
+def test_faster_whisper_slow_check_is_not_a_failure():
     import subprocess
 
     with (
-        patch("openjarvis.speech.faster_whisper.WhisperModel"),
-        patch(
-            "openjarvis.speech.faster_whisper.subprocess.run",
-            side_effect=subprocess.TimeoutExpired("python", 120),
-        ),
+        patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
+        patch(_RUN, side_effect=subprocess.TimeoutExpired("python", 120)),
     ):
-        assert FasterWhisperBackend().health() is True
+        backend = FasterWhisperBackend(idle_unload_seconds=0)
+        backend._ensure_model()
+        assert model_cls.call_args.kwargs["device"] == "auto"
+        assert backend.health() is True
 
 
 def test_faster_whisper_load_error_at_first_clip_turns_health_off():
@@ -225,10 +270,7 @@ def test_faster_whisper_load_error_at_first_clip_turns_health_off():
             "openjarvis.speech.faster_whisper.WhisperModel",
             side_effect=RuntimeError("out of memory"),
         ),
-        patch(
-            "openjarvis.speech.faster_whisper.subprocess.run",
-            return_value=_probe_result(),
-        ),
+        patch(_RUN, return_value=_probe_result()),
     ):
         backend = FasterWhisperBackend(idle_unload_seconds=0)
         with pytest.raises(RuntimeError):
@@ -241,14 +283,13 @@ def test_faster_whisper_health_survives_a_bad_clip():
     """A clip that fails to decode says nothing about whether the model loads."""
     with (
         patch("openjarvis.speech.faster_whisper.WhisperModel") as model_cls,
-        patch("openjarvis.speech.faster_whisper.subprocess.run") as run,
+        patch(_RUN, return_value=_probe_result()),
     ):
         model_cls.return_value.transcribe.side_effect = ValueError("bad audio")
         backend = FasterWhisperBackend(idle_unload_seconds=0)
         with pytest.raises(ValueError):
             backend.transcribe(b"RIFF")
         assert backend.health() is True
-        run.assert_not_called()  # a loaded model needs no check
 
 
 def test_faster_whisper_unloads_after_idle_and_each_use_resets_it():

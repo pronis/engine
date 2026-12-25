@@ -1199,7 +1199,7 @@ In the desktop app, you can save `ATLASCLOUD_API_KEY` in **Cloud Models** or
 
 ### Local speech-to-text
 
-With `backend = "auto"` (the default) or `"faster-whisper"`, the server checks once at start that Whisper really works: a short-lived child process loads the model and decodes a second of silence, so a graphics card whose math libraries are missing is caught before the first recording, and `auto` moves on to the next backend. The check runs in a child because the first process to touch the GPU keeps it (memory, and the card kept awake) until it exits. The server itself loads the model only for the first recording and drops it after `idle_unload_seconds` without one; a small part of the GPU stays held after that first use, until the server restarts.
+With `backend = "auto"` (the default) or `"faster-whisper"`, starting the server only checks that faster-whisper is installed. The real check runs at the first recording, and whenever you run `jarvis doctor`: a short-lived child process loads the model on the configured device and decodes a second of silence. A graphics card whose math libraries are missing loads the model but fails every recording, so with `device = "auto"` a failed check on the card moves Whisper to the CPU, and `jarvis doctor` shows which device it chose and why ("base on cpu (GPU failed: ...)"). A device you name yourself (`"cuda"`) is never overridden: its failure is reported. The check runs in a child because the first process to touch the GPU keeps part of it (memory, and the card kept awake) until it exits. After the first recording, the server keeps the model loaded until `idle_unload_seconds` pass without another; a model on the card still leaves a small part of it held until the server restarts.
 
 ```toml
 [speech]
@@ -1207,7 +1207,7 @@ model = "base"               # tiny, base, small, medium, large-v3
 device = "auto"              # auto, cpu, cuda
 compute_type = "float16"     # falls back to what the device supports
 idle_unload_seconds = 300    # 0 keeps the model loaded
-probe_timeout_seconds = 120  # a slower check (a first download) is left unjudged
+probe_timeout_seconds = 120  # a slower check (a first download) keeps the configured device
 ```
 
 ### ElevenLabs speech output

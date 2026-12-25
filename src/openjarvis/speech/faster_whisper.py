@@ -41,7 +41,7 @@ _PROBE = (
     "b = FasterWhisperBackend(sys.argv[1], sys.argv[2], sys.argv[3], 0)\n"
     # Decode a second of silence: a model can load on a GPU whose math
     # libraries are missing (libcublas) and fail only at the first clip.
-    "segments, _ = b._ensure_model().transcribe(\n"
+    "segments, _ = b._load().transcribe(\n"
     "    numpy.zeros(16000, dtype='float32'), language='en')\n"
     "list(segments)\n"
 )
@@ -73,6 +73,7 @@ class FasterWhisperBackend(SpeechBackend):
         self._last_error: Optional[str] = None
         self._load_error: Optional[str] = None
         self._probed = False
+        self._gpu_error: Optional[str] = None
         self._idle_timer: Optional[threading.Timer] = None
         self._timer_lock = threading.Lock()
 
@@ -113,7 +114,16 @@ class FasterWhisperBackend(SpeechBackend):
         return fallback
 
     def _ensure_model(self) -> WhisperModel:
-        """Lazy-load the Whisper model on first use."""
+        """Lazy-load the Whisper model on first use, its device checked first."""
+        if self._model is None and WhisperModel is not None:
+            if not self._probed:
+                self._choose_device()
+            if self._load_error is not None:
+                self._last_error = self._load_error
+                raise RuntimeError(self._load_error)
+        return self._load()
+
+    def _load(self) -> WhisperModel:
         if self._model is None:
             if WhisperModel is None:
                 self._last_error = (
@@ -155,9 +165,40 @@ class FasterWhisperBackend(SpeechBackend):
         self._model = None
         logger.info("Faster-Whisper unloaded after %ss idle", self._idle_unload_seconds)
 
-    def _probe(self) -> None:
-        """Load the model once in a child process and decode silence with it."""
+    def _choose_device(self) -> None:
+        """Prove the configured device decodes, falling back to the CPU on auto.
+
+        A GPU whose math libraries are missing (libcublas) loads the model and
+        fails every clip, so ``auto`` must mean "the GPU if it works".
+        """
         self._probed = True
+        error = self._probe(self._device)
+        if error is None:
+            return
+        if self._device == "auto" and self._probe("cpu") is None:
+            logger.warning(
+                "Faster-Whisper cannot use the GPU (%s); using the CPU", error
+            )
+            self._gpu_error = error
+            self._device = "cpu"
+            return
+        self._load_error = error
+
+    def verify(self) -> Tuple[bool, str]:
+        """Run the device check now and say what it found (for ``jarvis doctor``)."""
+        if WhisperModel is None:
+            return False, "faster-whisper is not installed: uv sync --extra desktop"
+        if not self._probed:
+            self._choose_device()
+        if self._load_error is not None:
+            return False, self._load_error
+        detail = f"{self._model_size} on {self._device}"
+        if self._gpu_error:
+            detail += f" (GPU failed: {self._gpu_error})"
+        return True, detail
+
+    def _probe(self, device: str) -> Optional[str]:
+        """Load the model in a child process and decode silence: the error, or None."""
         try:
             done = subprocess.run(
                 [
@@ -165,7 +206,7 @@ class FasterWhisperBackend(SpeechBackend):
                     "-c",
                     _PROBE,
                     self._model_size,
-                    self._device,
+                    device,
                     self._compute_type,
                 ],
                 capture_output=True,
@@ -178,13 +219,14 @@ class FasterWhisperBackend(SpeechBackend):
                 "Faster-Whisper load check took over %ss; not judged",
                 self._probe_timeout_seconds,
             )
-            return
+            return None
         except OSError as exc:
             logger.warning("Faster-Whisper load check could not start: %s", exc)
-            return
-        if done.returncode != 0:
-            lines = (done.stderr or "").strip().splitlines()
-            self._load_error = lines[-1] if lines else f"exit {done.returncode}"
+            return None
+        if done.returncode == 0:
+            return None
+        lines = (done.stderr or "").strip().splitlines()
+        return lines[-1] if lines else f"exit {done.returncode}"
 
     def _decode(
         self,
@@ -303,11 +345,11 @@ class FasterWhisperBackend(SpeechBackend):
             decoder.close()
 
     def health(self) -> bool:
-        """Whether the model really loads, proven once in a child process.
+        """Whether the backend is installed and has not failed a load.
 
-        A load in this process would hold the GPU (its memory, and the card
-        kept awake) from serve start for a server that may never transcribe.
-        The model itself loads on the first clip and unloads when idle.
+        Cheap on purpose: discovery calls it at serve start, and a load there
+        would hold the GPU for a server that may never transcribe. The real
+        check runs at the first clip and in ``jarvis doctor`` (``verify``).
         """
         if WhisperModel is None:
             self._last_error = (
@@ -315,8 +357,6 @@ class FasterWhisperBackend(SpeechBackend):
                 "Install with: uv sync --extra desktop"
             )
             return False
-        if self._model is None and not self._probed:
-            self._probe()
         if self._load_error is not None:
             self._last_error = self._load_error
             return False
