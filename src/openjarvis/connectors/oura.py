@@ -77,7 +77,12 @@ class OuraConnector(BaseConnector):
     ) -> Iterator[Document]:
         """Yield Documents for sleep, readiness, and activity."""
         token = self._load_token()
-        start = (since or datetime.now() - timedelta(days=7)).strftime("%Y-%m-%d")
+        if since is None:
+            since = datetime.now() - timedelta(days=7)
+        elif since.tzinfo is not None:
+            # Oura's days are the wearer's local days, as is the end date.
+            since = since.astimezone()
+        start = since.strftime("%Y-%m-%d")
         end = datetime.now().strftime("%Y-%m-%d")
 
         for data_type in ("sleep", "daily_readiness", "daily_activity"):

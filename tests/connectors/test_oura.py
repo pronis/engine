@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+import time
+from datetime import datetime, timezone
 from unittest.mock import patch
 
 import pytest
@@ -93,3 +94,21 @@ def test_sync_yields_documents(connector):
 def test_disconnect(connector):
     connector.disconnect()
     assert connector.is_connected() is False
+
+
+def test_sync_starts_on_the_local_day_of_an_aware_since(connector, monkeypatch):
+    """Oura's days are the wearer's local days, and the end date is the local
+    today; the sync engine's UTC checkpoint taken at 03:00 UTC is still the
+    previous evening in New York, so that day must be asked for."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    try:
+        with patch(
+            "openjarvis.connectors.oura._oura_api_get", return_value={"data": []}
+        ) as api:
+            list(connector.sync(since=datetime(2026, 4, 2, 3, tzinfo=timezone.utc)))
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+    assert api.call_args.kwargs["params"]["start_date"] == "2026-04-01"

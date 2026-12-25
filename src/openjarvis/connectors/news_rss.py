@@ -273,7 +273,7 @@ def _parse_rss_items(xml_text: str, max_items: int = 5) -> List[Dict[str, str]]:
 
 
 def _as_utc(value: datetime) -> datetime:
-    """Read a naive time as UTC, as the connectors do, so any two compare."""
+    """Read a naive time as UTC, as most connectors do, so any two compare."""
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
