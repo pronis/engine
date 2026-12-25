@@ -47,6 +47,8 @@ const UI_FRAME = { name: 'a2ui.panel', value: { component: 'panel', children: [
   { component: 'widget' },
   { component: 'list', props: { each: [{ name: 'one' }, { name: 'two' }] }, children: [{ component: 'listItem', children: [{ component: 'badge', props: { text: { path: 'name' } } }] }] },
 ] } };
+// the chat turn needs a reachable engine: the app holds a message sent while it is offline ("Waiting to send")
+let healthUp = false;
 const SSE_TURN = [
   `event: ui\ndata: ${JSON.stringify(UI_FRAME)}\n`,
   `data: ${JSON.stringify({ choices: [{ delta: { content: 'Here is the panel.' } }] })}\n`,
@@ -56,13 +58,14 @@ const SSE_TURN = [
 
 // Static server with SPA fallback: /cockpit must land on index.html.
 // Anything under /v1 or /health answers 503 so the app sees a dead backend, not the SPA shell —
-// except the two routes the stubbed turn needs; /health stays 503 so every source still reads offline.
+// except the two routes the stubbed turn needs; /health stays 503 (every source reads offline) until the chat turn.
 function serve(dist, port) {
   return new Promise((res) => {
     const srv = http.createServer((req, resp) => {
       const url = new URL(req.url, 'http://x');
       if (req.method === 'GET' && url.pathname === '/v1/models') { resp.writeHead(200, { 'content-type': 'application/json' }); resp.end(JSON.stringify({ object: 'list', data: [{ id: 'stub-model', object: 'model', created: 0, owned_by: 'check' }] })); return; }
       if (req.method === 'POST' && url.pathname === '/v1/chat/completions') { resp.writeHead(200, { 'content-type': 'text/event-stream' }); resp.end(SSE_TURN); return; }
+      if (healthUp && req.method === 'GET' && url.pathname === '/health') { resp.writeHead(200, { 'content-type': 'application/json' }); resp.end('{"status":"ok"}'); return; }
       if (/^\/(v1|health|api)(\/|$)/.test(url.pathname)) { resp.writeHead(503); resp.end(); return; }
       let file = path.join(dist, url.pathname);
       if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
@@ -132,15 +135,13 @@ class Cdp {
       dockBodies[tab] = body.state;
     }
     if (await cdp.eval(`!!document.querySelector('[data-approvals-count]')`)) return fail('ribbon shows an approvals count while the approvals source is down');
-    // Notifications: the app's own api-offline entry is in the feed, unread, and the ribbon badge counts it.
+    // Notifications: no api-offline entry while the backend has never answered (an engine still starting is no
+    // outage, sourceNoticesReady, dd006649), and no unread badge for one.
     await cdp.eval(`document.querySelector('[data-dock-tab="now"]').click()`);
     await sleep(300);
-    const feed = await cdp.eval(`(() => { const n = document.querySelector('[data-dock-body] [data-notifications] [data-notification^="source:api:offline:"]'); return n ? { read: n.getAttribute('data-read'), text: n.textContent.trim() } : null; })()`);
-    if (!feed) return fail('no api-offline notification in the dock Now feed with the backend down');
-    const badge = await cdp.eval(`document.querySelector('[data-ribbon] [data-notifications-unread]')?.textContent.trim() || ''`);
-    if (!badge || badge === '0') return fail(`ribbon carries no unread notifications badge (got ${JSON.stringify(badge)})`);
-    const unreadFeed = await cdp.eval(`document.querySelector('[data-notifications]')?.getAttribute('data-unread')`);
-    if (unreadFeed !== badge) return fail(`ribbon badge ${badge} does not match the feed's unread count ${unreadFeed}`);
+    if (await cdp.eval(`!!document.querySelector('[data-notification^="source:api:offline:"]')`)) return fail('an api-offline notification fired before the backend ever answered');
+    const badge = await cdp.eval(`document.querySelector('[data-ribbon] [data-notifications-unread]')?.textContent.trim() || '0'`);
+    if (badge !== '0') return fail(`ribbon counts ${badge} unread notifications with nothing in the feed`);
     const approvalsChip = await cdp.eval(`!!document.querySelector('[data-source-chip="approvals"]')`);
     if (!approvalsChip) return fail('ribbon carries no approvals chip with the backend down');
     // The avatar: both orbs in the DOM, grey offline with no backend, and a real click on the ribbon one opens the cockpit.
@@ -150,8 +151,13 @@ class Cdp {
     const dockShot = await cdp.send('Page.captureScreenshot', { format: 'png' });
     fs.writeFileSync(process.env.SHOT.replace('cockpit', 'dock'), Buffer.from(dockShot.data, 'base64'));
 
-    const orbBox = await cdp.eval(`(() => { const r = document.querySelector('[data-ribbon] [data-avatar-state="offline"]').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
-    for (const type of ['mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: orbBox.x, y: orbBox.y, button: 'left', clickCount: 1 });
+    // the open dock shows the large avatar on a wide screen and hides the ribbon's, so click the one on screen
+    const orbBox = await cdp.eval(`(() => { const r = [...document.querySelectorAll('[data-avatar-state="offline"]')].map((e) => e.getBoundingClientRect()).find((b) => b.width > 0); return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; })()`);
+    if (!orbBox) return fail('no avatar on screen to click');
+    // a fresh profile is offered the sharing choices once (offerAnalyticsChoice); its backdrop would take a real click
+    await cdp.eval(`document.querySelector('[aria-label="Close sharing choices"]')?.click()`);
+    await sleep(200);
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await cdp.send('Input.dispatchMouseEvent', { type, x: orbBox.x, y: orbBox.y, button: type === 'mouseMoved' ? 'none' : 'left', clickCount: type === 'mouseMoved' ? 0 : 1 });
     await sleep(500);
     const afterClick = await cdp.eval(`location.pathname`);
     if (afterClick !== '/cockpit') return fail(`clicking the avatar landed on ${afterClick}, expected /cockpit`);
@@ -292,6 +298,7 @@ class Cdp {
     if (activityBytes < 50000) return fail(`activity screenshot is ${activityBytes} bytes — a blank render (${activityPath})`);
     // The chat turn: type, send, and the stubbed ui frame becomes DOM inside the assistant bubble —
     // catalog tags, text as text, no script and no handler, the unknown component a visible placeholder.
+    healthUp = true;
     await cdp.goto(`http://127.0.0.1:${port}/`);
     for (let i = 0; i < 50 && await cdp.eval(`!document.querySelector('button[title="Send message"]')`); i++) await sleep(100);
     await cdp.eval(`(() => { const ta = document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'show me a panel'); ta.dispatchEvent(new Event('input', { bubbles: true })); })()`);
@@ -325,7 +332,7 @@ class Cdp {
     fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
     const chatBytes = fs.statSync(chatPath).size;
     if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
-    console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread incl. ${JSON.stringify(feed.text)}, avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')} + authored ${authored.join('/')} (System ${system.stats} stats/${system.dashes} dashes, ${pageBytes} bytes; broken -> card in its tab only, ${brokenBytes} bytes, Overview and System clicks land), settings: bad paste ${JSON.stringify(badPaste.text.split(' — ')[0])}, paste -> dock ${pastedDock}, reset -> ${resetDock}${process.env.UI_MODE === 'corrupt' ? ' (= baseline)' : ''}, catalog paste/reset round trip, no reload (${settingsBytes} bytes); active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
+    console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread (none before the backend answers), avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')} + authored ${authored.join('/')} (System ${system.stats} stats/${system.dashes} dashes, ${pageBytes} bytes; broken -> card in its tab only, ${brokenBytes} bytes, Overview and System clicks land), settings: bad paste ${JSON.stringify(badPaste.text.split(' — ')[0])}, paste -> dock ${pastedDock}, reset -> ${resetDock}${process.env.UI_MODE === 'corrupt' ? ' (= baseline)' : ''}, catalog paste/reset round trip, no reload (${settingsBytes} bytes); active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     chrome.kill('SIGKILL');
     srv.close();

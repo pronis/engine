@@ -10,6 +10,14 @@
 // 4x to stand in for a phone. It prints the page's script and task time per second
 // for the silent wait and for the streaming part; run it on two builds to compare.
 // Headless only, throwaway profile, killed in the same process.
+// THROTTLE (default 4) sets the CPU slowdown; START_MS and FINISH_MS bound the waits
+// for the first and last streamed word. lagMs is how long after the stream ended the
+// page showed its last word.
+//
+// What running it taught (2026-12-25, Galaxy Book, THROTTLE=1): before the fix the page
+// spent 998 ms of every second scripting during the silent wait and took about twelve
+// minutes to show a ten-second stream, its main thread too busy to answer DevTools;
+// after it, 2 ms during the wait, 94 ms while streaming, the last word 75 ms late.
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -105,7 +113,7 @@ const perSecond = (a, b) => ({ script: Math.round(((b.script - a.script) * 1000)
     await cdp.goto(`http://127.0.0.1:${port}/`);
     await cdp.eval(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'No Thanks')?.click()`);
     if (!(await cdp.until(`document.body.textContent.includes('Answer 39')`, 10000))) throw new Error('the seeded conversation never showed');
-    await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+    await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.THROTTLE || 4) });
     await sleep(1000);
     const idle0 = await cdp.cpu();
     await sleep(3000);
@@ -118,17 +126,17 @@ const perSecond = (a, b) => ({ script: Math.round(((b.script - a.script) * 1000)
     const wait0 = await cdp.cpu();
     await sleep(WAIT_MS - 2000);
     const wait1 = await cdp.cpu();
-    if (!(await cdp.until(`document.body.textContent.includes('word5')`, 300000))) throw new Error('the reply never started');
+    if (!(await cdp.until(`document.body.textContent.includes('word5')`, Number(process.env.START_MS || 30000)))) throw new Error('the reply never started: ' + JSON.stringify(await cdp.eval(`({ box: document.querySelector('textarea')?.value, sent: document.body.textContent.includes('Tell me more'), tail: document.body.textContent.slice(-300) })`)));
     const stream0 = await cdp.cpu();
     const streamEnd = Date.now() + CHUNKS * CHUNK_MS;
     await sleep((CHUNKS * CHUNK_MS) * 0.6);
     const stream1 = await cdp.cpu();
     // The last word is shown once the page has caught up with the stream: a busy page lags behind it.
-    if (!(await cdp.until(`document.body.textContent.includes('word${CHUNKS - 1}')`, 900000))) throw new Error('the reply never finished');
+    if (!(await cdp.until(`document.body.textContent.includes('word${CHUNKS - 1}')`, Number(process.env.FINISH_MS || 900000)))) throw new Error('the reply never finished: ' + JSON.stringify(await cdp.eval(`(() => { const t = document.body.textContent; const m = t.match(/word(\\d+)/g) || []; return { lastWord: m[m.length - 1], words: m.length }; })()`)));
     const lag = Date.now() - streamEnd;
 
     const report = { idle: perSecond(idle0, idle1), silentWait: perSecond(wait0, wait1), streaming: perSecond(stream0, stream1), lagMs: Math.max(0, lag) };
-    console.log(`stream cost (ms of CPU per second, CPU slowed 4x): ${JSON.stringify(report)}`);
+    console.log(`stream cost (ms of CPU per second, CPU slowed ${process.env.THROTTLE || 4}x): ${JSON.stringify(report)}`);
     code = 0;
   } catch (err) {
     console.log(`FAIL: ${err.message}`);
