@@ -18,7 +18,9 @@ def _selective_import_blocker(*blocked: str):
 
     def _import(name, *args, **kwargs):
         if name in blocked:
-            raise ImportError(f"mocked: {name} not installed")
+            # What Python raises for an absent package (a plain ImportError
+            # is an installed one failing).
+            raise ModuleNotFoundError(f"mocked: {name} not installed")
         return _real_import(name, *args, **kwargs)
 
     return _import

@@ -201,10 +201,15 @@ def _check_engines(
                     "Remote or unknown endpoint — not probed (use --probe-remote)",
                 )
             )
+        elif not probe.configured:
+            # A default address can be another program's (uzu's is :8000, the
+            # server's own), so an answer there says nothing about this engine.
+            message = "Not configured"
+            if probe.healthy:
+                message += " (something answers at its default address)"
+            results.append(CheckResult(f"Engine: {key}", "info", message))
         elif probe.healthy:
             results.append(CheckResult(f"Engine: {key}", "ok", "Reachable"))
-        elif not probe.configured:
-            results.append(CheckResult(f"Engine: {key}", "info", "Not configured"))
         elif probe.error:
             results.append(
                 CheckResult(f"Engine: {key}", "warn", f"Unreachable ({probe.error})")
@@ -331,12 +336,21 @@ def _check_optional_deps() -> List[CheckResult]:
         try:
             __import__(pkg)
             results.append(CheckResult(f"Optional: {description}", "ok", "Installed"))
-        except Exception:
+        except ModuleNotFoundError:
+            # Optional: absent is a note (Apple packages on Linux), not a fault.
+            results.append(
+                CheckResult(
+                    f"Optional: {description}",
+                    "info",
+                    f"Not installed ({install_hint})",
+                )
+            )
+        except Exception as exc:
             results.append(
                 CheckResult(
                     f"Optional: {description}",
                     "warn",
-                    f"Not installed ({install_hint})",
+                    f"Installed but fails to import: {exc}",
                 )
             )
     return results

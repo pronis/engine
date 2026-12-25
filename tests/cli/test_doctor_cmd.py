@@ -605,6 +605,21 @@ def test_engine_nobody_selected_or_configured_is_info_not_warn(tmp_path):
     assert "not configured" in rows["Engine: bystander"].message.lower()
 
 
+def test_an_unconfigured_engine_that_answers_is_still_info():
+    """uzu's default address is :8000, the server's own port: an answer there
+    proves nothing about uzu, so an engine nobody configured is never ok."""
+    from openjarvis.cli.doctor_cmd import _check_engines, _EngineProbe
+
+    rows = _check_engines(
+        {"uzu": _EngineProbe(engine=None, healthy=True, configured=False)}
+    )
+
+    assert rows[0].status == "info"
+    assert rows[0].message == (
+        "Not configured (something answers at its default address)"
+    )
+
+
 def test_llamacpp_probe_sends_the_engines_own_bearer(monkeypatch):
     """A proxy that wants the bearer must see it from the doctor's probe too."""
     import httpx
@@ -640,3 +655,23 @@ def test_llamacpp_probe_sends_the_engines_own_bearer(monkeypatch):
 
     assert seen == ["Bearer sekret"]
     assert rows[0].status == "ok"
+
+
+def test_an_absent_optional_package_is_info_and_a_broken_one_warns():
+    """Optional means its absence is no fault (Apple packages on Linux);
+    one that is there but fails to import is."""
+    from openjarvis.cli import doctor_cmd
+
+    def fake_import(name, *args, **kwargs):
+        if name == "torch":
+            raise OSError("libcudart.so.12: cannot open shared object file")
+        raise ModuleNotFoundError(name)
+
+    with patch("builtins.__import__", side_effect=fake_import):
+        rows = {r.name: r for r in doctor_cmd._check_optional_deps()}
+
+    assert rows, "no optional rows: the check below would pass on nothing"
+    assert rows["Optional: SFT/GRPO training"].status == "warn"
+    assert "libcudart" in rows["Optional: SFT/GRPO training"].message
+    others = [r for n, r in rows.items() if n != "Optional: SFT/GRPO training"]
+    assert others and all(r.status == "info" for r in others)
