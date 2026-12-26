@@ -25,9 +25,10 @@ Replies to the page are claimed before Talk reads them (`takeFrames` in `talkLiv
 - New door, old addon or none: kinds refused; covered by the off path (vitest).
 - New addon, old app: nothing sends the kinds; the cockpit is unchanged (prospects tests: the cockpit's answer still works).
 - An agent token (`surface`, `evals`) sending the kinds: refused by the `TALK` rule (prospects `surface_tests`).
-- A list read while an answer is out would be taken for the answer's reply: the page does not ask for the list while an answer is out, and holds the buttons while a list read is out.
+- A list read while an answer is out would be taken for the answer's reply: the page does not ask for the list while an answer is out, counts the list reads still out (one may outlive its 15-second wait), and skips a read's reply that lands while an answer is out, since the box replies in order. A second Refresh with a read out asks nothing more.
+- The Talk session ends or moves to another door: `takeFrames`' end hook clears the lists, so one box's suggestions never show for another.
 - The socket drops mid-answer: the answer gives up after 15 seconds and says it may not be saved; Refresh shows what the box holds.
-- Large news files: the page shows the drawer's day only (at most 200 items, the cockpit's own cap); the frame from surface is not size-limited by the door.
+- Large news files: the phone's reply holds the drawer's day only (at most 200 items, the cockpit's own cap), without the feed list; the frame from surface is not size-limited by the door.
 - Skipped, named: no real Android device run (the link opener path through `@tauri-apps/plugin-opener` was not pressed on a device), no live box.
 
 ## Checks
