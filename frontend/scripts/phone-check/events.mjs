@@ -14,6 +14,10 @@ const profile = mkdtempSync(join(tmpdir(), 'events-check-'));
 const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const cleanup = () => { proc.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true }); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A hung CDP call or an outer timeout's SIGTERM skips `finally`, leaving Chrome orphaned with its inotify instances.
+process.on('exit', cleanup);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
+setTimeout(() => { console.error('events check timed out'); process.exit(2); }, 180_000).unref();
 try {
   let target;
   for (let i = 0; i < 50 && !target; i++) { await sleep(200); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'); } catch {} }
