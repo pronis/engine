@@ -37,6 +37,7 @@ describe('Android notification small icon', () => {
     const service = sources.find((s) => s.f === 'KeepAliveService.kt')!.text;
     expect(service).toMatch(/\.setSmallIcon\(R\.drawable\.ic_stat_pronis\)/);
     expect(service).toMatch(/\.setColor\(ContextCompat\.getColor\(this, R\.color\.pronis_accent\)\)/);
+    expect(service).toMatch(/\.setLargeIcon\(BitmapFactory\.decodeResource\(resources, R\.drawable\.ic_face_large\)\)/);
     // call sites only: the `private fun notice(` definition is not one
     expect(service.match(/(?<!fun )\bnotice\(/g)!.length).toBe(5);
     expect(sources.some(({ text }) => text.includes('applicationInfo.icon'))).toBe(false);
