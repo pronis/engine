@@ -64,6 +64,10 @@ const initial: Prospects = {
 let state = initial;
 const listeners = new Set<() => void>();
 const timers: Partial<Record<'events' | 'news' | 'answer', ReturnType<typeof setTimeout>>> = {};
+/** List reads sent and not yet answered (one may outlive its wait): the box replies in order. */
+// shortcut: a read the box never answers on a live socket stays counted, so the next answer's reply is
+// taken for it and that answer reports "may not be saved" once; a dropped socket resets the count.
+let reads = 0;
 
 function set(next: Partial<Prospects>): void {
   state = { ...state, ...next };
@@ -82,8 +86,12 @@ function take(frame: Frame): boolean {
   if (frame?.type !== 'CUSTOM') return false;
   const value = frame.value ?? {};
   if (frame.name === 'prospects.read') {
-    clearTimeout(timers.events);
-    if (state.answering) {
+    // A list read sent before the answer replies first, and its list is older than the answer.
+    if (reads > 0) {
+      reads -= 1;
+      if (reads === 0) clearTimeout(timers.events);
+      if (state.answering) return true;
+    } else if (state.answering) {
       clearTimeout(timers.answer);
       const id = state.answering;
       // A refused answer (the id is gone, a bad status) comes back as an error alone: the list stays.
@@ -94,7 +102,7 @@ function take(frame: Frame): boolean {
     }
     set({
       events: 'ready', pending: list(value.pending), accepted: list(value.accepted), eventsNote: String(value.error ?? ''),
-      answering: null, note: '',
+      answering: null, note: '', failed: null,
     });
     return true;
   }
@@ -111,6 +119,7 @@ function take(frame: Frame): boolean {
   const kind = String(value.type ?? '');
   if (!kind.startsWith('prospects.')) return false;
   if (kind === 'prospects.suggestions') {
+    reads = Math.max(0, reads - 1);
     clearTimeout(timers.events);
     set({ events: 'off' });
   } else if (kind === 'prospects.news') {
@@ -127,14 +136,22 @@ let release: (() => void) | null = null;
 
 /** Ask the box for both lists again; with the socket down, say so at once. */
 export function loadProspects(): void {
-  release ??= takeFrames(take);
+  release ??= takeFrames(take, resetProspects);
   const { status, reason } = currentTalk();
-  const away = (note: string) => set({ events: 'unreachable', news: 'unreachable', note });
+  const away = (note: string) => {
+    // The socket is gone: nothing sent on it will be answered.
+    clearTimeout(timers.events);
+    clearTimeout(timers.news);
+    reads = 0;
+    set({ events: 'unreachable', news: 'unreachable', note });
+  };
   // The page asks again once the socket is live (ProspectsPage follows the status).
   if (status === 'connecting') return set({ events: 'loading', news: 'loading' });
   if (status !== 'live') return away(reason || 'The box is not connected.');
   // A list read while an answer is out would be taken for the answer's reply.
-  if (!state.answering && !ask('events', 'prospects.suggestions')) return away('The box is not connected.');
+  // A second Refresh while a read is out asks nothing more.
+  const readOut = state.events === 'loading' && reads > 0;
+  if (!state.answering && !readOut && !ask('events', 'prospects.suggestions')) return away('The box is not connected.');
   ask('news', 'prospects.news');
 }
 
@@ -142,7 +159,9 @@ export function loadProspects(): void {
 function ask(key: 'events' | 'news', type: string): boolean {
   set({ [key]: 'loading' });
   wait(key, () => set({ [key]: 'unreachable', note: NO_ANSWER }));
+  if (key === 'events') reads += 1;
   if (sendTalk({ type })) return true;
+  if (key === 'events') reads -= 1;
   clearTimeout(timers[key]);
   return false;
 }
@@ -164,6 +183,13 @@ function subscribe(listener: () => void): () => void {
 }
 
 export const currentProspects = (): Prospects => state;
+
+/** Forget the last box's lists: the Talk session ended or moved to another door. */
+export function resetProspects(): void {
+  for (const t of Object.values(timers)) clearTimeout(t);
+  reads = 0;
+  set(initial);
+}
 
 export function useProspects(): Prospects {
   return useSyncExternalStore(subscribe, currentProspects);

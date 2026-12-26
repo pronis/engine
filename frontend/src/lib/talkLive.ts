@@ -30,6 +30,7 @@ const listeners = new Set<() => void>();
 // Pages that ask the box over this socket for something other than Talk (prospects.ts): a frame one
 // of them claims never reaches the Talk thread, where a stray reply or refusal would read as an error.
 const takers = new Set<(frame: Frame) => boolean>();
+const enders = new Set<() => void>();
 // Approval ids already told about: one notification per id for the life of the app.
 const told = new Set<string>();
 const toldQuestions = new Set<string>();
@@ -131,7 +132,13 @@ export function startTalk(given?: string): void {
   link = connectTalk(
     url,
     (frame) => {
-      for (const take of takers) if (take(frame)) return;
+      for (const take of takers) {
+        try {
+          if (take(frame)) return;
+        } catch {
+          // a page's reader never stops Talk from reading the frame
+        }
+      }
       // A live open is a new ask, even under an id still listed (the last one was cancelled with Esc).
       if (frame?.name === 'question.open') toldQuestions.delete(String(frame.value?.id));
       const prev = live.talk;
@@ -161,6 +168,7 @@ function clearSession(): void {
   toldQuestions.clear();
   asked = false;
   viewedSteps = null;
+  for (const end of enders) end();
 }
 
 /** Close the socket and forget the thread: the door no longer says this is the owner's app. The Android shell's background listener is stopped too, and forgets its address, or it would reconnect to the old door until uninstall. */
@@ -200,10 +208,15 @@ export function answerApproval(id: string, decision: 'approve' | 'deny'): boolea
   return sendTalk(approvalFrame(id, decision));
 }
 
-/** Claim frames before Talk reads them; returns the release. */
-export function takeFrames(take: (frame: Frame) => boolean): () => void {
+/** Claim frames before Talk reads them, and hear when the session ends (`end`), so what one
+ * door's box said is not shown for the next; returns the release. */
+export function takeFrames(take: (frame: Frame) => boolean, end?: () => void): () => void {
   takers.add(take);
-  return () => takers.delete(take);
+  if (end) enders.add(end);
+  return () => {
+    takers.delete(take);
+    if (end) enders.delete(end);
+  };
 }
 
 function subscribe(listener: () => void): () => void {

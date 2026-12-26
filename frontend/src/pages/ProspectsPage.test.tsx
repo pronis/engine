@@ -48,9 +48,16 @@ describe('the Events and news page', () => {
     expect(html).toContain('aria-label="Take back Jazz night"');
   });
 
+  it('links only web addresses from a scraped event', () => {
+    const html = page({ pending: [{ ...E1, url: 'javascript:alert(1)' } as never] });
+    expect(html).not.toContain('javascript:');
+    expect(html).toContain('BruSec Meetup');
+  });
+
   it('holds every answer button while one answer is out, and shows a failure on its own card', () => {
     let html = page({ pending: [E1 as never, { ...E1, id: 'e3', title: 'Other' } as never], answering: 'e1' });
-    expect(html.match(/<button[^>]*disabled=""[^>]*aria-label="(Accept|Refuse)/g)).toHaveLength(4);
+    expect(html.match(/<button[^>]*disabled=""[^>]*aria-label="(Accept|Refuse|Saving)/g)).toHaveLength(4);
+    expect(html).toContain('aria-label="Saving BruSec Meetup"');
     expect(html).toContain('Saving');
     html = page({ pending: [E1 as never], failed: { id: 'e1', message: 'no such suggestion' } });
     expect(html).toMatch(/role="alert"[^>]*>[^<]*no such suggestion/);

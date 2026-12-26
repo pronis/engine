@@ -25,8 +25,11 @@ function openOutside(e: MouseEvent<HTMLAnchorElement>, url: string): void {
   void import('@tauri-apps/plugin-opener').then(({ openUrl }) => openUrl(url));
 }
 
+// Event links come from scraped pages: only a web address becomes a link.
+const web = (url?: string): url is string => !!url && /^https?:\/\//i.test(url);
+
 function Out({ url, children, className }: { url?: string; children: ReactNode; className?: string }) {
-  if (!url) return <span className={className}>{children}</span>;
+  if (!web(url)) return <span className={className}>{children}</span>;
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" onClick={(e) => openOutside(e, url)}
       className={`underline-offset-2 hover:underline focus-visible:underline rounded focus-visible:outline-2 focus-visible:outline-offset-2 ${className ?? ''}`}
@@ -42,10 +45,10 @@ function Note({ children, alert }: { children: ReactNode; alert?: boolean }) {
 
 /** The state a section shows instead of its list, or null when the list itself is to be drawn. */
 function Waiting({ phase, empty, children }: { phase: Phase; empty: string; children: ReactNode }) {
-  if (phase === 'loading') return <div aria-busy="true"><Note>Loading…</Note></div>;
+  if (phase === 'loading') return <div aria-busy="true" aria-live="polite"><Note>Loading…</Note></div>;
   if (phase === 'off') return <Note>{OFF}</Note>;
   if (children) return <>{children}</>;
-  return phase === 'ready' ? <Note>{empty}</Note> : null;
+  return <Note>{phase === 'ready' ? empty : 'Not read: the box did not answer. Refresh to ask again.'}</Note>;
 }
 
 function SuggestionCard({ e, busy, saving, failed }: { e: Suggestion; busy: boolean; saving: boolean; failed: string }) {
@@ -63,14 +66,14 @@ function SuggestionCard({ e, busy, saving, failed }: { e: Suggestion; busy: bool
         </div>
         {e.score !== undefined && (
           <span className="text-xs tabular-nums shrink-0 px-1.5 py-0.5 rounded" style={{ ...muted, border: '1px solid var(--color-border)' }}
-            title="How well it fits your notes, out of 10">{e.score}/10</span>
+            title="How well it fits your notes, out of 10">{e.score}/10<span className="sr-only"> fit with your notes</span></span>
         )}
       </div>
       {facts && <div className="text-sm mt-1 break-words" style={muted}>{facts}</div>}
       {e.clash && <div className="text-sm mt-1" style={{ color: 'var(--color-warning)' }}>Clashes with {e.clash}</div>}
       {e.why && <p className="text-sm mt-2 break-words" style={{ color: 'var(--color-text)' }}>{e.why}</p>}
       <div className="flex gap-2 mt-3">
-        <button type="button" onClick={() => answerSuggestion(e.id, 'accepted')} disabled={busy} aria-label={`Accept ${e.title}`}
+        <button type="button" onClick={() => answerSuggestion(e.id, 'accepted')} disabled={busy} aria-label={saving ? `Saving ${e.title}` : `Accept ${e.title}`}
           className={button} style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none', outlineColor: 'var(--color-accent)' }}>
           <Check size={16} aria-hidden /> {saving ? 'Saving…' : 'Accept'}
         </button>
@@ -117,10 +120,10 @@ function ClippingRow({ c }: { c: Clipping }) {
   );
 }
 
-function Section({ title, aside, children }: { title: string; aside?: string; children: ReactNode }) {
+function Section({ id, title, aside, children }: { id: string; title: string; aside?: string; children: ReactNode }) {
   return (
-    <section className="mb-8" aria-label={title}>
-      <h2 className="flex items-baseline gap-2 text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
+    <section className="mb-8" aria-labelledby={id}>
+      <h2 id={id} className="flex items-baseline gap-2 text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
         {title}{aside && <span className="text-xs font-normal" style={faint}>{aside}</span>}
       </h2>
       {children}
@@ -161,7 +164,7 @@ export default function ProspectsPage() {
             <div className="mb-6 p-3 rounded-lg text-sm flex flex-col items-start gap-3" role="status"
               style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
               <p>{p.note || 'The box is not connected.'}</p>
-              <button type="button" onClick={() => loadProspects()} className="shrink-0 px-3 min-h-9 rounded-lg cursor-pointer focus-visible:outline-2"
+              <button type="button" onClick={() => loadProspects()} className="shrink-0 px-3 min-h-11 rounded-lg cursor-pointer focus-visible:outline-2"
                 style={{ border: '1px solid var(--color-border)', color: 'var(--color-text)', outlineColor: 'var(--color-accent)' }}>
                 Try again
               </button>
@@ -169,7 +172,7 @@ export default function ProspectsPage() {
           )}
 
           {bothOff ? <Note>{OFF}</Note> : !nothingShown && <>
-          <Section title="Suggested events">
+          <Section id="prospects-events" title="Suggested events">
             {p.eventsNote && <Note alert>{p.eventsNote}</Note>}
             <Waiting phase={p.events} empty="No suggestions waiting. The events job adds new ones on its next run.">
               {p.pending.length > 0 && (
@@ -190,10 +193,10 @@ export default function ProspectsPage() {
             )}
           </Section>
 
-          <Section title="News" aside={newsAside}>
+          <Section id="prospects-news" title="News" aside={newsAside}>
             {p.newsNote && <Note alert>{p.newsNote}</Note>}
             <Waiting phase={p.news} empty="No news graded yet. The news job grades new items on its next run.">
-              {p.clippings.length > 0 && <ul>{p.clippings.map((c) => <ClippingRow key={c.url} c={c} />)}</ul>}
+              {p.clippings.length > 0 && <ul>{p.clippings.map((c, i) => <ClippingRow key={`${i}:${c.url}`} c={c} />)}</ul>}
             </Waiting>
           </Section>
           </>}

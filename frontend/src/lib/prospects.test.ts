@@ -179,6 +179,59 @@ describe('the Events and news page over the Talk socket', () => {
     expect(s.failed?.id).toBe('e1');
   });
 
+  it("a list read still out when an answer goes is answered first, and only the answer's reply ends the save", async () => {
+    const { prospects, ws } = await boot();
+    const queue: Frame[] = [];
+    box.answer = (_, f) => { queue.push(f); };
+    prospects.loadProspects();
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS); // the read gave up, so the buttons are back
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    const reply = () => surface(ws, queue.shift() as Frame);
+    reply(); // the old list, read before the answer
+    expect(prospects.currentProspects().answering).toBe('e1');
+    reply(); // the news
+    reply(); // the answer
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+  });
+
+  it("a read after an answer gave up clears the card's warning", async () => {
+    const { prospects } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    prospects.answerSuggestion('e1', 'accepted');
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    expect(prospects.currentProspects().failed?.id).toBe('e1');
+    box.answer = surface;
+    prospects.loadProspects();
+    expect(prospects.currentProspects().failed).toBeNull();
+  });
+
+  it("keeps the socket's own reason when it drops with a read out", async () => {
+    const { prospects, ws } = await boot();
+    box.answer = null;
+    prospects.loadProspects();
+    ws.readyState = 3;
+    ws.onclose?.({ code: 1006, reason: '' });
+    prospects.loadProspects();
+    const note = prospects.currentProspects().note;
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    expect(prospects.currentProspects().note).toBe(note);
+    expect(note).not.toMatch(/older release/);
+  });
+
+  it("forgets the last box's lists when the Talk session ends", async () => {
+    const { live, prospects } = await boot();
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toHaveLength(1);
+    live.stopTalk();
+    const s = prospects.currentProspects();
+    expect(s.pending).toEqual([]);
+    expect(s.clippings).toEqual([]);
+    expect(s.events).toBe('loading');
+  });
+
   it('is unreachable at once with the socket down, and an answer is not sent', async () => {
     const { prospects, ws } = await boot();
     prospects.loadProspects();
