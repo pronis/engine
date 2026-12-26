@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from openjarvis.core.door import door_media, door_target
+from openjarvis.core.door import door_target
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.server import chat_pictures
@@ -56,13 +56,6 @@ CODE_SENTENCES = {
 # What the door takes as a start or end picture.
 PICTURE_DATA_URI = re.compile(r"data:image/(png|jpeg|webp);base64,", re.IGNORECASE)
 _NUMBER = re.compile(r"(?:picture|image|photo)?\s*#?\s*(\d+)", re.IGNORECASE)
-
-
-def _last_frame_taken() -> bool:
-    """False only when the door says the box's video model takes no end picture."""
-    video = (door_media() or {}).get("video")
-    inputs = video.get("inputs") if isinstance(video, dict) else None
-    return not (isinstance(inputs, dict) and inputs.get("last_frame") is False)
 
 
 def _picture(reference: Any, pictures: tuple[str, ...]) -> str:
@@ -166,12 +159,11 @@ class VideoGenerateTool(BaseTool):
                 "type": "string",
                 "description": (
                     "A picture the video ends on, named like `image`. Only when the"
-                    " user wants a given ending."
+                    " user wants a given ending. The box may refuse it, as not every"
+                    " video model takes one: the refusal says so, then go on without."
                 ),
             },
         }
-        if not _last_frame_taken():
-            del pictures["last_frame"]
         return ToolSpec(
             name="video_generate",
             description=(
@@ -188,7 +180,7 @@ class VideoGenerateTool(BaseTool):
                 " pictures, pick the one to start from and describe what the"
                 " others show in the prompt. An end picture (`last_frame`) is for"
                 " a box whose model takes one. A refusal names"
-" the limit it hit: fix that and call again once."
+                " the limit it hit: fix that and call again once."
             ),
             parameters={
                 "type": "object",

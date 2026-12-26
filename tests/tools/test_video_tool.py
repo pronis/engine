@@ -360,21 +360,13 @@ class TestPictures:
         assert {"image", "last_frame"} <= set(props)
         assert "first frame" in VideoGenerateTool().spec.description
 
-    def test_last_frame_is_not_offered_when_the_box_model_cannot_take_it(
-        self, monkeypatch
-    ):
-        media = {"video": {"inputs": {"first_frame": True, "last_frame": False}}}
-        monkeypatch.setattr("openjarvis.tools.video_tool.door_media", lambda: media)
-        props = VideoGenerateTool().spec.parameters["properties"]
-        assert "last_frame" not in props and "image" in props
+    def test_spec_does_no_network_io(self, chat, monkeypatch):
+        def boom(*a, **k):
+            raise AssertionError("spec reached the network")
 
-    def test_last_frame_is_offered_when_taken_or_unknown(self, monkeypatch):
-        for media in (
-            None,
-            {"video": {"inputs": {"first_frame": True, "last_frame": True}}},
-            {"video": {"model": "v"}},
-        ):
-            monkeypatch.setattr(
-                "openjarvis.tools.video_tool.door_media", lambda m=media: m
-            )
-            assert "last_frame" in VideoGenerateTool().spec.parameters["properties"]
+        monkeypatch.setattr(httpx, "get", boom)
+        monkeypatch.setattr(httpx, "post", boom)
+        monkeypatch.setattr("openjarvis.core.door.door_target", boom)
+        props = VideoGenerateTool().spec.parameters["properties"]
+        # Always declared: the door's 400 says when the box's model takes none.
+        assert "box may refuse" in props["last_frame"]["description"]
