@@ -1,9 +1,10 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { initialTalk } from '../lib/talk';
-import { startPath } from '../lib/start-route';
+import { claimOpenFocus, resetOpenFocus, startPath } from '../lib/start-route';
 
-const live = vi.hoisted(() => ({ value: null as unknown }));
+const live = vi.hoisted(() => ({ value: null as unknown, phone: false }));
+vi.mock('../lib/androidUpdate', () => ({ isAndroidApp: () => live.phone }));
 vi.mock('../lib/talkLive', () => ({
   useTalkLive: () => live.value,
   sendTalk: () => true, startTalk: () => {}, answerApproval: () => true, leaveView: () => {},
@@ -22,8 +23,27 @@ describe('opening the app', () => {
     expect(startPath(false, '/')).toBeNull();
   });
 
-  it('puts the cursor in the message box', () => {
+  const show = (phone: boolean, owner: boolean) => {
+    live.phone = phone;
+    vi.stubEnv('VITE_OWNER_TALK', owner ? '1' : '');
     live.value = { talk: { ...initialTalk, talks: [{ id: 't1', title: 'Plan', updated: 'x', count: 0 }], current: 't1' }, status: 'live', reason: '' };
-    expect(renderToStaticMarkup(<TalkPage />)).toMatch(/<textarea[^>]*autofocus/);
+    return renderToStaticMarkup(<TalkPage />);
+  };
+  beforeEach(resetOpenFocus);
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('puts the cursor in the message box on the owner phone build', () => {
+    expect(show(true, true)).toMatch(/<textarea[^>]*autofocus/);
+  });
+
+  it('only the first Talk of the session takes the cursor, a return to Talk does not', () => {
+    expect(show(true, true)).toMatch(/autofocus/);
+    expect(show(true, true)).not.toMatch(/autofocus/);
+  });
+
+  it('web, desktop and the non-owner phone never steal focus', () => {
+    expect(show(false, true)).not.toMatch(/autofocus/);
+    expect(show(true, false)).not.toMatch(/autofocus/);
+    expect(claimOpenFocus(false)).toBe(false);
   });
 });

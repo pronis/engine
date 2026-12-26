@@ -1,4 +1,5 @@
 import { stripThinkTags } from './message-text';
+import { isAndroidApp } from './androidUpdate';
 
 export const ANSWER_READY_TITLE = 'Answer ready';
 const BODY_MAX = 100;
@@ -119,8 +120,11 @@ export async function notifyWhenAway(
       '@tauri-apps/plugin-notification'
     );
     if (!(await isPermissionGranted()) && (await requestPermission()) !== 'granted') return;
-    // Android draws a default icon unless it names its own (res/drawable/ic_stat_pronis.xml).
-    sendNotification({ title, body, icon: ANDROID_SMALL_ICON, iconColor: ANDROID_ACCENT });
+    // Android draws a default icon unless it names its own (res/drawable/ic_stat_pronis.xml); the
+    // desktop plugin reads `icon` as a freedesktop icon name, so only the phone gets it.
+    sendNotification(
+      isAndroidApp() ? { title, body, icon: ANDROID_SMALL_ICON, iconColor: ANDROID_ACCENT } : { title, body },
+    );
   } catch {
     // a notification is a courtesy; never break the caller over it
   }
