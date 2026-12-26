@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { Loader2, CheckCircle2, XCircle, Cpu, Server, Database } from 'lucide-react';
 import {
   getSetupStatus,
-  fetchModels,
+  fetchModelListing,
   fetchRecommendedModel,
   resetInferenceSource,
   type SetupStatus,
@@ -95,13 +95,14 @@ export function SetupScreen({ onReady }: { onReady: () => void }) {
       // first send. Without this, the main app's post-mount fetch can
       // lose a race to a fast first message and Ollama 400s.
       try {
-        const [models, rec] = await Promise.all([
-          fetchModels().catch(() => []),
+        const [{ models, media }, rec] = await Promise.all([
+          fetchModelListing().catch(() => ({ models: [], media: null })),
           fetchRecommendedModel().catch(() => ({ model: '', reason: '' })),
         ]);
         const store = useAppStore.getState();
         const hadSelection = !!store.selectedModel;
         store.setModels(models);
+        store.setMedia(media);
         store.setModelsLoading(false);
         const chatModels = models.filter((m) => !isEmbedOnlyModel(m.id));
         const recommended = rec.model && chatModels.some((m) => m.id === rec.model)

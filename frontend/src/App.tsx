@@ -12,7 +12,8 @@ import { SetupScreen } from './components/SetupScreen';
 import { toast } from 'sonner';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
-import { fetchModelListing, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
+import { loadModels } from './lib/loadModels';
+import { fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { LEADERBOARD_ENABLED } from './lib/supabase';
 import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, toasterPlacement, useGuestMode } from './lib/guest';
@@ -94,8 +95,6 @@ export default function App() {
     }
   }, []);
   const prevModelRef = useRef<string>('');
-  const setModels = useAppStore((s) => s.setModels);
-  const setMedia = useAppStore((s) => s.setMedia);
   const setModelsLoading = useAppStore((s) => s.setModelsLoading);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setServerInfo = useAppStore((s) => s.setServerInfo);
@@ -138,13 +137,7 @@ export default function App() {
     let live = true;
     let stop = () => {};
     setModelsLoading(true);
-    fetchModelListing()
-      .then((m) => {
-        if (live) {
-          setModels(m.models);
-          setMedia(m.media);
-        }
-      })
+    loadModels()
       // Preserve models already loaded by setup if this refresh fails.
       .catch(() => {})
       .finally(() => {
@@ -152,10 +145,7 @@ export default function App() {
         // the model's computer was off at launch: list again once the engine reads ok, so waiting messages can go
         if (live && !useAppStore.getState().models.length) {
           stop = loadWhenOk(registry, 'api', async () => {
-            const m = await fetchModelListing();
-            if (!m.models.length) throw new Error('no model listed yet');
-            setModels(m.models);
-            setMedia(m.media);
+            if (!(await loadModels()).length) throw new Error('no model listed yet');
           });
         }
       });
@@ -163,7 +153,7 @@ export default function App() {
       live = false;
       stop();
     };
-  }, [setupDone, setModels, setMedia, setModelsLoading]);
+  }, [setupDone, setModelsLoading]);
 
   // Fetch server info
   // Asked once the engine answers: at mount a fresh install's engine is still starting, and the
