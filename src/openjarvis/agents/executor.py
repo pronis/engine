@@ -13,6 +13,7 @@ from openjarvis.agents.errors import (
     AgentTickError,
     EscalateError,
     FatalError,
+    ModelConsentTickError,
     classify_error,
     retry_delay,
 )
@@ -809,21 +810,19 @@ class AgentExecutor:
             len(input_text),
         )
         _t0 = time.time()
-        try:
-            result = agent_instance.run(input_text, context=agent_ctx)
+        from openjarvis.security import model_egress
 
-            # Retry once if the model returned empty content (common with
-            # Qwen3.5 thinking mode consuming all tokens).
-            if _should_retry_empty_result(result):
-                self._set_activity(
-                    agent["id"],
-                    "Retrying (empty response)...",
-                )
-                logger.warning(
-                    "Agent %s: empty content, retrying once",
-                    agent["name"],
-                )
+        try:
+            with model_egress.turn(inner_executor, fresh=True):
                 result = agent_instance.run(input_text, context=agent_ctx)
+
+                # Retry once within the same tick, e.g. if thinking used all tokens.
+                if _should_retry_empty_result(result):
+                    self._set_activity(agent["id"], "Retrying (empty response)...")
+                    logger.warning(
+                        "Agent %s: empty content, retrying once", agent["name"],
+                    )
+                    result = agent_instance.run(input_text, context=agent_ctx)
         finally:
             resolved_toolkit.close()
 
@@ -858,6 +857,9 @@ class AgentExecutor:
 
         return {
             "error_type": error_type,
+            **(
+                {"code": error.code} if isinstance(error, ModelConsentTickError) else {}
+            ),
             "error_message": str(error)[:2000],
             "suggested_action": suggest_action(error),
             "stack_trace_summary": "".join(
@@ -997,6 +999,10 @@ class AgentExecutor:
                         "fatal"
                         if isinstance(error, FatalError)
                         else "retryable_exhausted"
+                    ),
+                    **(
+                        {"code": error.code}
+                        if isinstance(error, ModelConsentTickError) else {}
                     ),
                     "duration": duration,
                 },

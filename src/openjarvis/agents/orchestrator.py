@@ -25,6 +25,7 @@ from openjarvis.agents.loop_guard import LOOP_STOPPED_ASK, LOOP_STOPPED_NOTE
 from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
+from openjarvis.engine._base import ModelConsentError
 from openjarvis.engine._stubs import InferenceEngine
 from openjarvis.tools._stubs import REFUSED_ASK, BaseTool
 
@@ -829,6 +830,10 @@ class OrchestratorAgent(ToolUsingAgent):
         )
         try:
             result = self._generate([*messages, ask])
+        except ModelConsentError:
+            if turn_stop.stopped():
+                return None
+            raise
         except Exception:
             logger.exception("Wrap-up call after max turns failed")
             return None

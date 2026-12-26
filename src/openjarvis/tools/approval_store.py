@@ -13,16 +13,20 @@ from __future__ import annotations
 
 import functools
 import json
+import logging
 import sqlite3
 import threading
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from openjarvis.core.events import EventType
 from openjarvis.core.paths import get_config_dir
+from openjarvis.security.model_egress import CARD_TOOL
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Decision constants
@@ -60,6 +64,10 @@ class PendingAction:
     expires_at: str = ""
     notification_sent: bool = False
     decision_at: Optional[str] = None
+
+    @property
+    def model_consent(self) -> bool:
+        return self.action_type == "tool_call" and self.payload.get("tool") == CARD_TOOL
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -147,6 +155,13 @@ class PermissionRule:
         )
 
 
+@dataclass
+class ApprovalReceipt:
+    """One-shot output for a caller that must clean up an interrupted queue handoff."""
+
+    action_id: str | None = field(default=None, init=False)
+
+
 def _locked(method):
     """Serialize a store method: one connection serves the gate's thread and the
     answering thread, and an unlocked commit ends the other thread's open
@@ -228,9 +243,16 @@ class ApprovalStore:
         permission_key: str,
         tier: str,
         ttl_hours: int = 24,
+        *,
+        ttl_seconds: float | None = None,
+        receipt: ApprovalReceipt | None = None,
     ) -> PendingAction:
         """Create and persist a new pending action."""
         now = datetime.now(timezone.utc)
+        ttl = (
+            timedelta(hours=ttl_hours) if ttl_seconds is None
+            else timedelta(seconds=ttl_seconds)
+        )
         action = PendingAction(
             id=uuid.uuid4().hex[:12],
             action_type=action_type,
@@ -240,46 +262,69 @@ class ApprovalStore:
             tier=tier,
             status=STATUS_PENDING,
             created_at=now.isoformat(),
-            expires_at=(now + timedelta(hours=ttl_hours)).isoformat(),
+            expires_at=(now + ttl).isoformat(timespec="microseconds"),
         )
-        self._conn.execute(
-            """
-            INSERT OR REPLACE INTO pending_actions
-                (id, action_type, description, payload, permission_key,
-                 tier, status, created_at, expires_at, notification_sent, decision_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                action.id,
-                action.action_type,
-                action.description,
-                json.dumps(action.payload),
-                action.permission_key,
-                action.tier,
-                action.status,
-                action.created_at,
-                action.expires_at,
-                int(action.notification_sent),
-                action.decision_at,
-            ),
-        )
-        self._conn.commit()
-        self._publish(
-            EventType.APPROVAL_REQUESTED,
-            {
-                "id": action.id,
-                "action_type": action.action_type,
-                "description": action.description,
-                "permission_key": action.permission_key,
-                "tier": action.tier,
-                "expires_at": action.expires_at,
-                # The cockpit tab an outside agent asked from, never the
-                # arguments: this event also reaches the audit log and channels.
-                **({"terminal": action.payload["terminal"]}
-                   if "terminal" in action.payload else {}),
-            },
-        )
-        return action
+        inserted = False
+        try:
+            self._conn.execute(
+                """
+                INSERT INTO pending_actions
+                    (id, action_type, description, payload, permission_key,
+                     tier, status, created_at, expires_at, notification_sent,
+                     decision_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    action.id,
+                    action.action_type,
+                    action.description,
+                    json.dumps(action.payload),
+                    action.permission_key,
+                    action.tier,
+                    action.status,
+                    action.created_at,
+                    action.expires_at,
+                    int(action.notification_sent),
+                    action.decision_at,
+                ),
+            )
+            inserted = True
+            self._conn.commit()
+            if receipt is not None:
+                # Only expose an id we committed. Leave the receipt with the
+                # caller across publication and the decorated method's return.
+                receipt.action_id = action.id
+            self._publish(
+                EventType.APPROVAL_REQUESTED,
+                {
+                    "id": action.id,
+                    "action_type": action.action_type,
+                    "description": action.description,
+                    "permission_key": action.permission_key,
+                    "tier": action.tier,
+                    "expires_at": action.expires_at,
+                    # The cockpit tab, not arguments, reaches the log and channels.
+                    **({"terminal": action.payload["terminal"]}
+                       if "terminal" in action.payload else {}),
+                },
+            )
+            return action
+        except KeyboardInterrupt:
+            try:
+                if self._conn.in_transaction:
+                    self._conn.rollback()
+                elif inserted:
+                    # The insert succeeded and the transaction committed. Never
+                    # retire an existing row just because its id was generated.
+                    self.resolve_pending(action.id, STATUS_EXPIRED)
+                    if receipt is not None:
+                        receipt.action_id = None
+            except Exception:
+                logger.warning("Could not retire interrupted approval request")
+            raise
+        except Exception:
+            self._conn.rollback()
+            raise
 
     @_locked
     def get_action(self, action_id: str) -> Optional[PendingAction]:
@@ -336,6 +381,18 @@ class ApprovalStore:
         *,
         notification_sent: Optional[bool] = None,
     ) -> None:
+        action = self.get_action(action_id)
+        if action is not None and action.model_consent:
+            # Generic writers do not carry the named approver's authorization.
+            if status == STATUS_EXPIRED:
+                self.resolve_pending(action_id, STATUS_EXPIRED)
+            if notification_sent is not None:
+                self._conn.execute(
+                    "UPDATE pending_actions SET notification_sent = ? WHERE id = ?",
+                    (int(notification_sent), action_id),
+                )
+                self._conn.commit()
+            return
         now = datetime.now(timezone.utc).isoformat()
         if notification_sent is not None:
             self._conn.execute(
@@ -353,6 +410,31 @@ class ApprovalStore:
             EventType.APPROVAL_RESOLVED,
             {"id": action_id, "status": status, "decision_at": now},
         )
+
+    @_locked
+    def resolve_pending(self, action_id: str, status: str) -> bool:
+        """Answer only a live card; an elapsed pending card becomes expired."""
+        with self._conn:
+            # Take SQLite's writer lock before sampling the deadline clock,
+            # including when another process currently owns the database lock.
+            self._conn.execute("BEGIN IMMEDIATE")
+            now = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+            cur = self._conn.execute(
+                "UPDATE pending_actions SET status = "
+                "CASE WHEN expires_at <= ? THEN ? ELSE ? END, decision_at = ? "
+                "WHERE id = ? AND status = ? RETURNING status",
+                (now, STATUS_EXPIRED, status, now, action_id, STATUS_PENDING),
+            )
+            result = cur.fetchone()
+            cur.close()
+        if result is None:
+            return False
+        final = result[0]
+        self._publish(
+            EventType.APPROVAL_RESOLVED,
+            {"id": action_id, "status": final, "decision_at": now},
+        )
+        return final == status
 
     @_locked
     def expire_stale(self) -> int:

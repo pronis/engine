@@ -285,6 +285,20 @@ def declassify(taint: TaintSet, remove: TaintLabel, reason: str) -> TaintSet:
     return TaintSet(labels=taint.labels - {remove})
 
 
+def review_matches(text: str, *, force_generic: bool = False) -> Dict[str, int]:
+    """Pattern hits, not unique values. Never expose a match or a custom rule."""
+    counts: Dict[str, int] = {}
+    rules = [(label.value, pattern) for pattern, label in sensitive_rules()]
+    if force_generic or _generic_patterns:
+        rules.extend(zip(("ssn", "email", "card", "phone"), _PII_PATTERNS))
+        rules.extend(("secret", pattern) for pattern in _SECRET_PATTERNS)
+    for kind, pattern in rules:
+        hits = sum(1 for _ in pattern.finditer(text))
+        if hits:
+            counts[kind] = counts.get(kind, 0) + hits
+    return counts
+
+
 def auto_detect_taint(text: str) -> TaintSet:
     """Auto-detect taint labels in text content.
 
