@@ -29,6 +29,7 @@ from openjarvis.engine._stubs import (
     token_listener,
 )
 from openjarvis.security import talk_scope
+from openjarvis.server import chat_pictures
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -264,6 +265,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 request.headers.get(talk_scope.OLD_SECRET_HEADER),
             ),
         )
+
+    # video_generate may start from a picture of any message in this chat.
+    chat_pictures.PICTURES.set(chat_pictures.of_messages(request_body.messages))
 
     # Inject memory context into messages before dispatching
     memory_backend = getattr(request.app.state, "memory_backend", None)

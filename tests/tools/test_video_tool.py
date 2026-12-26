@@ -73,7 +73,7 @@ class TestVideoGenerateTool:
         assert spec.name == "video_generate"
         assert spec.parameters["required"] == ["prompt"]
         props = spec.parameters["properties"]
-        assert set(props) == {"prompt", "size", "seconds"}
+        assert set(props) == {"prompt", "size", "seconds", "image", "last_frame"}
         assert "1280x704" in props["size"]["description"]
 
     def test_no_prompt(self):
@@ -235,3 +235,146 @@ class TestVideoGenerateTool:
         assert door.seen[0]["path"] == "/v1/videos/generations"
         assert door.seen[0]["auth"] == "Bearer local-bearer"
         assert "local-bearer" not in result.content
+
+
+# ---- pictures: a video may start from a picture in the chat ---------------
+
+from openjarvis.server import chat_pictures  # noqa: E402
+
+
+def _png(tag: str = "a") -> str:
+    return "data:image/png;base64," + tag * 8
+
+
+def _jpg(tag: str = "b") -> str:
+    return "data:image/jpeg;base64," + tag * 8
+
+
+@pytest.fixture
+def chat(monkeypatch):
+    def put(*pictures):
+        chat_pictures.PICTURES.set(tuple(pictures))
+
+    put()
+    return put
+
+
+class TestPictures:
+    def test_of_messages_is_oldest_first_and_user_only(self):
+        msgs = [
+            SimpleNamespace(role="user", images=["one"]),
+            SimpleNamespace(role="assistant", images=["no"]),
+            SimpleNamespace(role="user", images=None),
+            SimpleNamespace(role="user", images=["two", "three"]),
+        ]
+        assert chat_pictures.of_messages(msgs) == ("one", "two", "three")
+
+    def test_no_picture_is_text_to_video(self, door, chat):
+        VideoGenerateTool().execute(prompt="x")
+        assert door.seen[0]["body"] == {"prompt": "x"}
+
+    def test_the_only_picture_is_the_start_frame_without_a_size(self, door, chat):
+        chat(_png())
+        result = VideoGenerateTool().execute(prompt="x")
+        assert result.success is True
+        assert door.seen[0]["body"] == {"prompt": "x", "image": _png()}
+
+    def test_a_size_the_model_asked_for_is_kept(self, door, chat):
+        chat(_jpg())
+        VideoGenerateTool().execute(prompt="x", size="640x352")
+        assert door.seen[0]["body"]["size"] == "640x352"
+        assert door.seen[0]["body"]["image"] == _jpg()
+
+    @pytest.mark.parametrize(
+        "ref,want",
+        [("1", 0), (1, 0), ("2", 1), ("picture 3", 2), ("latest", 2), ("last", 2)],
+    )
+    def test_references_pick_by_order_or_latest(self, door, chat, ref, want):
+        pics = [_png("a"), _png("b"), _jpg("c")]
+        chat(*pics)
+        VideoGenerateTool().execute(prompt="x", image=ref)
+        assert door.seen[0]["body"]["image"] == pics[want]
+
+    def test_several_pictures_and_none_named_asks_the_model_to_name_one(
+        self, door, chat
+    ):
+        chat(_png("a"), _png("b"))
+        result = VideoGenerateTool().execute(prompt="x")
+        assert result.success is False
+        assert "picture 1" in result.content and "picture 2" in result.content
+        assert door.seen == []
+
+    def test_an_unknown_name_lists_the_pictures_it_can_name(self, door, chat):
+        chat(_png("a"), _png("b"))
+        result = VideoGenerateTool().execute(prompt="x", image="cat.png")
+        assert result.success is False
+        assert "cat.png" in result.content
+        for word in ("picture 1", "picture 2", "latest"):
+            assert word in result.content
+        assert door.seen == []
+
+    def test_a_number_past_the_last_picture_is_unknown(self, door, chat):
+        chat(_png())
+        result = VideoGenerateTool().execute(prompt="x", image="2")
+        assert result.success is False and door.seen == []
+
+    def test_a_picture_named_with_none_in_the_chat(self, door, chat):
+        result = VideoGenerateTool().execute(prompt="x", image="1")
+        assert result.success is False
+        assert "no picture" in result.content.lower()
+        assert door.seen == []
+
+    def test_last_frame_passes_through_with_its_mime(self, door, chat):
+        chat(_png("a"), _jpg("b"))
+        VideoGenerateTool().execute(prompt="x", image="1", last_frame="2")
+        body = door.seen[0]["body"]
+        assert body["image"] == _png("a") and body["last_frame"] == _jpg("b")
+
+    def test_last_frame_without_image_among_several_asks_for_both(self, door, chat):
+        chat(_png("a"), _png("b"))
+        result = VideoGenerateTool().execute(prompt="x", last_frame="2")
+        assert result.success is False and door.seen == []
+
+    def test_the_door_refusal_of_last_frame_reaches_the_model(self, door, chat):
+        chat(_png("a"), _png("b"))
+        _refuse(door, 400, "invalid_request", "It starts from one picture.")
+        result = VideoGenerateTool().execute(
+            prompt="x", image="1", last_frame="2"
+        )
+        assert result.success is False
+        assert "starts from one picture" in result.content
+
+    def test_a_picture_that_is_not_png_jpeg_or_webp_is_said_plainly(self, door, chat):
+        chat("data:image/gif;base64,AAAA")
+        result = VideoGenerateTool().execute(prompt="x")
+        assert result.success is False and "PNG, JPEG or WebP" in result.content
+        assert door.seen == []
+
+    def test_a_bare_base64_picture_is_sent_as_jpeg(self, door, chat):
+        chat("QUJDRA==")
+        VideoGenerateTool().execute(prompt="x")
+        assert door.seen[0]["body"]["image"] == "data:image/jpeg;base64,QUJDRA=="
+
+    def test_spec_names_image_and_last_frame(self, chat):
+        props = VideoGenerateTool().spec.parameters["properties"]
+        assert {"image", "last_frame"} <= set(props)
+        assert "first frame" in VideoGenerateTool().spec.description
+
+    def test_last_frame_is_not_offered_when_the_box_model_cannot_take_it(
+        self, monkeypatch
+    ):
+        media = {"video": {"inputs": {"first_frame": True, "last_frame": False}}}
+        monkeypatch.setattr("openjarvis.tools.video_tool.door_media", lambda: media)
+        props = VideoGenerateTool().spec.parameters["properties"]
+        assert "last_frame" not in props and "image" in props
+
+    def test_last_frame_is_offered_when_taken_or_unknown(self, monkeypatch):
+        for media in (
+            None,
+            {"video": {"inputs": {"first_frame": True, "last_frame": True}}},
+            {"video": {"model": "v"}},
+        ):
+            monkeypatch.setattr(
+                "openjarvis.tools.video_tool.door_media", lambda m=media: m
+            )
+            assert "last_frame" in VideoGenerateTool().spec.parameters["properties"]

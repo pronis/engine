@@ -8,9 +8,10 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from openjarvis.core.door import door_target
+from openjarvis.core.door import door_media, door_target
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
+from openjarvis.server import chat_pictures
 from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 # The door's own default; sent only when the model or person asks for another.
@@ -50,6 +51,61 @@ CODE_SENTENCES = {
         "The box was still loading the video model. Try again in a few minutes."
     ),
 }
+
+
+# What the door takes as a start or end picture.
+PICTURE_DATA_URI = re.compile(r"data:image/(png|jpeg|webp);base64,", re.IGNORECASE)
+_NUMBER = re.compile(r"(?:picture|image|photo)?\s*#?\s*(\d+)", re.IGNORECASE)
+
+
+def _last_frame_taken() -> bool:
+    """False only when the door says the box's video model takes no end picture."""
+    video = (door_media() or {}).get("video")
+    inputs = video.get("inputs") if isinstance(video, dict) else None
+    return not (isinstance(inputs, dict) and inputs.get("last_frame") is False)
+
+
+def _picture(reference: Any, pictures: tuple[str, ...]) -> str:
+    """The data URI *reference* names among the conversation's *pictures*.
+
+    Raises ValueError with the sentence the model reads. The app sends a picture
+    without its file name, so it is named by its place: ``1`` is the oldest.
+    """
+    count = len(pictures)
+    ref = str(reference).strip().lower()
+    if not count:
+        raise ValueError("There is no picture in this conversation to start from.")
+    if ref in ("latest", "last", "newest"):
+        index = count - 1
+    elif (m := _NUMBER.fullmatch(ref)) and 1 <= int(m.group(1)) <= count:
+        index = int(m.group(1)) - 1
+    else:
+        raise ValueError(
+            f"No picture is named {reference!r}. Pictures in this conversation:"
+            f" {_listing(count)}."
+        )
+    picture = pictures[index]
+    if not picture.startswith("data:"):
+        picture = f"data:image/jpeg;base64,{picture}"
+    if not PICTURE_DATA_URI.match(picture):
+        raise ValueError(
+            f"Picture {index + 1} is not a PNG, JPEG or WebP picture, which a video"
+            " can start from."
+        )
+    return picture
+
+
+def _size_of(body: dict[str, Any]) -> dict[str, str]:
+    # With a picture and no size the door picks the canvas: unknown here.
+    if "size" in body:
+        return {"size": body["size"]}
+    return {} if "image" in body else {"size": DEFAULT_SIZE}
+
+
+def _listing(count: int) -> str:
+    return ", ".join(f"picture {i}" for i in range(1, count + 1)) + (
+        ", or 'latest'" if count > 1 else ""
+    ) + " (1 is the oldest)"
 
 
 def videos_dir() -> Path:
@@ -96,6 +152,26 @@ class VideoGenerateTool(BaseTool):
 
     @property
     def spec(self) -> ToolSpec:
+        pictures = {
+            "image": {
+                "type": "string",
+                "description": (
+                    "The picture the video starts from (its first frame): a number"
+                    " for its place among the pictures in the conversation, 1 being"
+                    " the oldest, or 'latest'. Leave it out when the conversation"
+                    " has one picture and the video should start from it, or none."
+                ),
+            },
+            "last_frame": {
+                "type": "string",
+                "description": (
+                    "A picture the video ends on, named like `image`. Only when the"
+                    " user wants a given ending."
+                ),
+            },
+        }
+        if not _last_frame_taken():
+            del pictures["last_frame"]
         return ToolSpec(
             name="video_generate",
             description=(
@@ -105,8 +181,14 @@ class VideoGenerateTool(BaseTool):
                 " user asks for another size or length. One video per call. The prompt"
                 " is at most 2000 characters: write a short visual description of the"
                 " scene and its movement (subject, setting, camera, style), never a"
-                " long text. A refusal names the limit it hit: fix that and call"
-                " again once."
+                " long text. The video can start from one picture the user gave (its"
+                " first frame), in this message or an earlier one: name it in"
+                " `image`, or leave `image` out when the conversation has exactly"
+                " one picture and the video should start from it. With several"
+                " pictures, pick the one to start from and describe what the"
+                " others show in the prompt. An end picture (`last_frame`) is for"
+                " a box whose model takes one. A refusal names"
+" the limit it hit: fix that and call again once."
             ),
             parameters={
                 "type": "object",
@@ -131,6 +213,7 @@ class VideoGenerateTool(BaseTool):
                             "Length in seconds, above 0 and at most 10. Default 5."
                         ),
                     },
+                    **pictures,
                 },
                 "required": ["prompt"],
             },
@@ -151,6 +234,11 @@ class VideoGenerateTool(BaseTool):
         for key in ("size", "seconds", "seed"):
             if params.get(key) is not None:
                 body[key] = params[key]
+
+        try:
+            self._add_pictures(body, params)
+        except ValueError as exc:
+            return fail(str(exc))
 
         target = door_target()
         if target is None:
@@ -189,8 +277,27 @@ class VideoGenerateTool(BaseTool):
             tool_name="video_generate",
             content="The video is generated and shown to the user.",
             success=True,
-            metadata={"video": name, "size": body.get("size", DEFAULT_SIZE)},
+            metadata={"video": name, **_size_of(body)},
         )
+
+    @staticmethod
+    def _add_pictures(body: dict[str, Any], params: dict[str, Any]) -> None:
+        """Put the start (and end) picture the model named into *body*."""
+        pictures = chat_pictures.PICTURES.get()
+        first, last = params.get("image"), params.get("last_frame")
+        first = None if first == "" else first
+        last = None if last == "" else last
+        if first is None and len(pictures) == 1 and last is None:
+            first = "1"  # the person attached one picture: they meant it
+        elif first is None and pictures and (last is not None or len(pictures) > 1):
+            raise ValueError(
+                "Name the picture to start from in `image`:"
+                f" {_listing(len(pictures))}."
+            )
+        if first is not None:
+            body["image"] = _picture(first, pictures)
+        if last is not None:
+            body["last_frame"] = _picture(last, pictures)
 
 
 __all__ = [
