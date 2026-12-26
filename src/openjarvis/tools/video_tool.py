@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from openjarvis.core.door import door_headers
+from openjarvis.core.door import door_target
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
@@ -152,24 +152,13 @@ class VideoGenerateTool(BaseTool):
             if params.get(key) is not None:
                 body[key] = params[key]
 
-        from openjarvis.core.config import load_config
-
-        cfg = load_config()
-        base = cfg.speech.api_base.rstrip("/")
-        headers: dict[str, str] = door_headers(base)
-        if not base:
-            # The desktop engine has no door: its proxy serves the same route, behind
-            # the bearer the engine already holds. Read now, never kept or echoed.
-            host = cfg.engine.llamacpp.host.rstrip("/")
-            if not host:
-                return fail(
-                    "Video generation is not set up: no door address in [speech]"
-                    " api_base and no proxy in [engine.llamacpp] host."
-                )
-            base = f"{host}/v1"
-            key = os.environ.get("LLAMACPP_API_KEY", "")
-            if key:
-                headers["Authorization"] = f"Bearer {key}"
+        target = door_target()
+        if target is None:
+            return fail(
+                "Video generation is not set up: no door address in [speech]"
+                " api_base and no proxy in [engine.llamacpp] host."
+            )
+        base, headers, _ = target
 
         import httpx
 

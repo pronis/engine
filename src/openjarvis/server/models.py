@@ -6,7 +6,7 @@ import time
 import uuid
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, model_serializer
 
 # ---------------------------------------------------------------------------
 # Request models
@@ -132,6 +132,15 @@ class ModelObject(BaseModel):
 class ModelListResponse(BaseModel):
     object: str = "list"
     data: List[ModelObject] = Field(default_factory=list)
+    # The door's picture/video block; the key is left out when the door gave none.
+    media: Optional[Dict[str, Any]] = None
+
+    @model_serializer(mode="wrap")
+    def _omit_missing_media(self, handler):
+        out = handler(self)
+        if out.get("media") is None:
+            out.pop("media", None)
+        return out
 
 
 __all__ = [

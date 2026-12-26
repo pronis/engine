@@ -1811,6 +1811,11 @@ async def list_models(request: Request) -> ModelListResponse:
     if active_model and active_model in model_ids:
         model_ids = [active_model] + [m for m in model_ids if m != active_model]
 
+    # The door says which picture and video models it has and whether this caller may
+    # use them; any failure leaves the key out, which the app reads as "not available".
+    from openjarvis.core.door import door_media
+
+    media = await asyncio.get_running_loop().run_in_executor(None, door_media)
     return ModelListResponse(
         data=[
             ModelObject(
@@ -1824,6 +1829,7 @@ async def list_models(request: Request) -> ModelListResponse:
             )
             for mid in model_ids
         ],
+        media=media,
     )
 
 
