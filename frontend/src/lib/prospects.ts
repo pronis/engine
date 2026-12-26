@@ -96,7 +96,7 @@ function take(frame: Frame): boolean {
       const now = pending.some((e) => e.id === asked!.id) ? 'pending' : accepted.some((e) => e.id === asked!.id) ? 'accepted' : 'refused';
       // A list read before the answer (even one that outlived its wait) shows the old status: not the answer's reply.
       // Undoing an accept the calendar already holds: the card comes back pending, and the calendar filter hides it.
-      const hidden = asked.status === 'pending' && asked.was === 'accepted' && now === 'refused';
+      const hidden = asked.status === 'pending' && asked.was === 'accepted' && now === 'refused' && !value.error;
       if (now !== asked.status && !hidden) {
         clearTimeout(timers.events);
         if (state.events === 'loading') set({ events: 'ready', pending, accepted, eventsNote: String(value.error ?? ''), note: '' });

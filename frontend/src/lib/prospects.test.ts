@@ -269,6 +269,17 @@ describe('the Events and news page over the Talk socket', () => {
     expect(s.failed).toBeNull();
   });
 
+  it('while an undo is out, a read still showing the card accepted, or an error with empty lists, is not its reply', async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = (_, f) => { if (f.type !== 'prospects.answer') surface(ws, f); };
+    expect(prospects.answerSuggestion('e2', 'pending')).toBe(true);
+    ws.say(custom('prospects.read', read())); // an older read: e2 still accepted
+    expect(prospects.currentProspects().answering).toBe('e2');
+    ws.say(custom('prospects.read', { error: 'store unreadable', pending: [], accepted: [] }));
+    expect(prospects.currentProspects().answering).toBe('e2');
+  });
+
   it("forgets the last box's lists when the Talk session ends", async () => {
     const { live, prospects } = await boot();
     prospects.loadProspects();
