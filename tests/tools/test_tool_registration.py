@@ -72,6 +72,8 @@ EXPECTED_TOOLS = {
     "pdf_extract",
     # image_tool.py
     "image_generate",
+    # video_tool.py
+    "video_generate",
     # audio_tool.py
     "audio_transcribe",
     # text_to_speech.py

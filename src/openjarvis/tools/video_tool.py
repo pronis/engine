@@ -1,0 +1,213 @@
+"""Video generation tool: clips made on the owner's box, never a cloud."""
+
+from __future__ import annotations
+
+import os
+import re
+import uuid
+from pathlib import Path
+from typing import Any
+
+from openjarvis.core.door import door_headers
+from openjarvis.core.registry import ToolRegistry
+from openjarvis.core.types import ToolResult
+from openjarvis.tools._stubs import BaseTool, ToolSpec
+
+# The door's own default; sent only when the model or person asks for another.
+DEFAULT_SIZE = "1280x704"
+# The door holds the call while the box renders: its own cap is 900 s, plus margin.
+DEFAULT_TIMEOUT_S = 960.0
+# The only names the video route serves: what ``save_video`` writes.
+VIDEO_NAME = re.compile(r"[0-9a-f]{32}\.mp4")
+
+# One plain sentence per door error code, for the model and the person.
+CODE_SENTENCES = {
+    "unauthorized": "The door did not accept this sign-in. Sign in again.",
+    "videos_not_shared": (
+        "The owner has not shared video making with you on this box."
+    ),
+    "not_a_guest": "Video making is open to guests of the owner's box only.",
+    "box_unknown": "The box that makes videos is not known to the door.",
+    "no_video_box": "No box is set up to make videos.",
+    "too_large": "The video request was too large for the door.",
+    "daily_cap": "Today's limit for this account is used up. Try again tomorrow.",
+    "daily_media_cap": (
+        "Today's limit of pictures and videos is used up. Try again tomorrow."
+    ),
+    "video_failed": "The box could not make this video. Try a different prompt.",
+    "video_lost": (
+        "The box lost the video while making it, most likely a restart. Try again."
+    ),
+    "box_error": "The box that makes videos answered with an error. Try again later.",
+    "box_unreachable": "The box that makes videos cannot be reached right now.",
+    "remote_unreachable": "The owner's door cannot be reached right now.",
+    "queue_timeout": (
+        "The box is busy with other people's work. Try again in a few minutes."
+    ),
+    "box_key": "The door cannot sign in to the box that makes videos.",
+    "video_timeout": "The video took too long to make and was stopped.",
+    "box_load_timeout": (
+        "The box was still loading the video model. Try again in a few minutes."
+    ),
+}
+
+
+def videos_dir() -> Path:
+    from openjarvis.core.paths import get_config_dir
+
+    return get_config_dir() / "videos"
+
+
+def save_video(mp4: bytes) -> str:
+    """Write ``mp4`` into the engine's own videos folder and return its file name."""
+    folder = videos_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.mp4"
+    (folder / name).write_bytes(mp4)
+    return name
+
+
+def _is_mp4(data: bytes) -> bool:
+    return len(data) > 12 and data[4:8] == b"ftyp"
+
+
+def _door_error(resp: Any) -> str:
+    try:
+        error = resp.json()["error"]
+        code, message = str(error.get("code", "")), str(error["message"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return f"HTTP {resp.status_code}"
+    # invalid_request names the exact limit hit: the model needs it to retry.
+    return CODE_SENTENCES.get(code) or message
+
+
+@ToolRegistry.register("video_generate")
+class VideoGenerateTool(BaseTool):
+    """Generate a short video on the owner's box.
+
+    ``[speech] api_base`` set: through that guest door, no credential.
+    Empty: through the local proxy at ``[engine.llamacpp] host``, with the
+    ``LLAMACPP_API_KEY`` bearer.
+    """
+
+    tool_id = "video_generate"
+    group = "Documents and pictures"
+    is_local = True
+
+    @property
+    def spec(self) -> ToolSpec:
+        return ToolSpec(
+            name="video_generate",
+            description=(
+                "Generate a short video from a text description. The video is shown to"
+                " the user in the chat; you get no video back. It takes minutes and"
+                " holds up everyone else on the box, so use the defaults unless the"
+                " user asks for another size or length. One video per call. The prompt"
+                " is at most 2000 characters: write a short visual description of the"
+                " scene and its movement (subject, setting, camera, style), never a"
+                " long text. A refusal names the limit it hit: fix that and call"
+                " again once."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "prompt": {
+                        "type": "string",
+                        "description": (
+                            "Short visual description of the video, at most 2000"
+                            " characters."
+                        ),
+                    },
+                    "size": {
+                        "type": "string",
+                        "description": (
+                            "WIDTHxHEIGHT, both multiples of 16 and at least 64, at"
+                            " most 1280x704 in area. Default '1280x704'."
+                        ),
+                    },
+                    "seconds": {
+                        "type": "number",
+                        "description": (
+                            "Length in seconds, above 0 and at most 10. Default 5."
+                        ),
+                    },
+                },
+                "required": ["prompt"],
+            },
+            category="media",
+            required_capabilities=["network:fetch"],
+        )
+
+    def execute(self, **params: Any) -> ToolResult:
+        def fail(message: str) -> ToolResult:
+            return ToolResult(
+                tool_name="video_generate", content=message, success=False
+            )
+
+        prompt = params.get("prompt", "")
+        if not prompt:
+            return fail("No prompt provided.")
+        body: dict[str, Any] = {"prompt": prompt}
+        for key in ("size", "seconds", "seed"):
+            if params.get(key) is not None:
+                body[key] = params[key]
+
+        from openjarvis.core.config import load_config
+
+        cfg = load_config()
+        base = cfg.speech.api_base.rstrip("/")
+        headers: dict[str, str] = door_headers(base)
+        if not base:
+            # The desktop engine has no door: its proxy serves the same route, behind
+            # the bearer the engine already holds. Read now, never kept or echoed.
+            host = cfg.engine.llamacpp.host.rstrip("/")
+            if not host:
+                return fail(
+                    "Video generation is not set up: no door address in [speech]"
+                    " api_base and no proxy in [engine.llamacpp] host."
+                )
+            base = f"{host}/v1"
+            key = os.environ.get("LLAMACPP_API_KEY", "")
+            if key:
+                headers["Authorization"] = f"Bearer {key}"
+
+        import httpx
+
+        try:
+            timeout = float(
+                os.environ.get("OPENJARVIS_VIDEO_TIMEOUT_S") or DEFAULT_TIMEOUT_S
+            )
+        except ValueError:
+            timeout = DEFAULT_TIMEOUT_S
+        try:
+            resp = httpx.post(
+                f"{base}/videos/generations",
+                json=body,
+                headers=headers,
+                timeout=timeout,
+            )
+        except httpx.TimeoutException:
+            return fail(CODE_SENTENCES["video_timeout"])
+        except httpx.HTTPError as exc:
+            return fail(f"Video generation error: {type(exc).__name__}")
+        if resp.status_code != 200:
+            return fail(_door_error(resp))
+        if not _is_mp4(resp.content):
+            return fail("Video generation error: the door's answer was not a video.")
+
+        name = save_video(resp.content)
+        return ToolResult(
+            tool_name="video_generate",
+            content="The video is generated and shown to the user.",
+            success=True,
+            metadata={"video": name, "size": body.get("size", DEFAULT_SIZE)},
+        )
+
+
+__all__ = [
+    "CODE_SENTENCES",
+    "VIDEO_NAME",
+    "VideoGenerateTool",
+    "save_video",
+    "videos_dir",
+]

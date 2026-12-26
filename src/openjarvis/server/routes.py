@@ -2105,6 +2105,19 @@ async def get_image(name: str):
     return FileResponse(path, media_type="image/png")
 
 
+@router.get("/v1/videos/{name}")
+async def get_video(name: str):
+    """A video ``video_generate`` saved in this engine's own folder; only the name
+    shape the tool writes is served, so no path from the URL reaches the disk.
+    ``FileResponse`` answers Range requests, which the browser's player seeks with."""
+    from openjarvis.tools.video_tool import VIDEO_NAME, videos_dir
+
+    path = videos_dir() / name
+    if not VIDEO_NAME.fullmatch(name) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Video not found")
+    return FileResponse(path, media_type="video/mp4")
+
+
 #: What each save format is sent as.
 DOCUMENT_FORMATS = {
     "md": ("text/markdown; charset=utf-8", "md"),

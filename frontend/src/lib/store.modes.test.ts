@@ -29,3 +29,32 @@ it('Deep Research and Image are one mode at a time', async () => {
   store.getState().setImageMode(false);
   expect(modes()).toEqual([false, false]);
 });
+
+it('Image, Video and Deep Research are one mode at a time', async () => {
+  const store = (await import('./store')).useAppStore;
+  const modes = () => {
+    const s = store.getState();
+    return [s.deepResearch, s.imageMode, s.videoMode];
+  };
+  expect(modes()).toEqual([false, false, false]);
+  store.getState().setVideoMode(true);
+  expect(modes()).toEqual([false, false, true]);
+  store.getState().setImageMode(true);
+  expect(modes()).toEqual([false, true, false]);
+  store.getState().setVideoMode(true);
+  expect(modes()).toEqual([false, false, true]);
+  store.getState().setDeepResearch(true);
+  expect(modes()).toEqual([true, false, false]);
+  store.getState().setVideoMode(true);
+  expect(modes()).toEqual([false, false, true]);
+  store.getState().setVideoMode(false);
+  expect(modes()).toEqual([false, false, false]);
+});
+
+it('keeps the media block the door listed beside the models', async () => {
+  const store = (await import('./store')).useAppStore;
+  expect(store.getState().media).toBeNull();
+  const media = { video: { model: 'v', running: false, available: true } };
+  store.getState().setMedia(media);
+  expect(store.getState().media).toEqual(media);
+});

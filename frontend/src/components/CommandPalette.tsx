@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Search, Cpu, X, Download, Loader2, Trash2, Check, Cloud, Key, Eye, EyeOff } from 'lucide-react';
 import { useAppStore } from '../lib/store';
+import { MediaLines } from './MediaLines';
 import { modelPickerTabs, useGuestMode, type PickerTab } from '../lib/guest';
 import {
   pullModel,
@@ -110,6 +111,7 @@ export function CommandPalette() {
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
   const setModels = useAppStore((s) => s.setModels);
+  const media = useAppStore((s) => s.media);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
 
   const memoryGb = useAppStore((s) => s.serverInfo?.model_memory_gb);
@@ -572,6 +574,8 @@ export function CommandPalette() {
             </div>
           )}
         </div>
+
+        <MediaLines media={media} />
 
         {/* Footer */}
         <div

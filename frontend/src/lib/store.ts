@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { carryPictures, loadPictures } from './pictures';
+import type { Media } from './media';
 import type {
   A2uiNode,
   Conversation,
@@ -301,6 +302,11 @@ interface AppState {
   // Each message asks for a picture (the engine's image_generate tool).
   imageMode: boolean;
   setImageMode: (on: boolean) => void;
+  videoMode: boolean;
+  setVideoMode: (on: boolean) => void;
+  /** the door's media block: the picture and video models and who may use them */
+  media: Media | null;
+  setMedia: (media: Media | null) => void;
 
   // Composer draft — store-backed so a finished transcription can land in it
   // as editable text without anything sending it
@@ -638,9 +644,13 @@ export const useAppStore = create<AppState>((set, get) => {
     // ── Deep Research ─────────────────────────────────────────────
     deepResearch: false,
     // One mode at a time: Deep Research answers in text, Image in a picture.
-    setDeepResearch: (on: boolean) => set(on ? { deepResearch: true, imageMode: false } : { deepResearch: false }),
+    setDeepResearch: (on: boolean) => set(on ? { deepResearch: true, imageMode: false, videoMode: false } : { deepResearch: false }),
     imageMode: false,
-    setImageMode: (on: boolean) => set(on ? { imageMode: true, deepResearch: false } : { imageMode: false }),
+    setImageMode: (on: boolean) => set(on ? { imageMode: true, deepResearch: false, videoMode: false } : { imageMode: false }),
+    videoMode: false,
+    setVideoMode: (on: boolean) => set(on ? { videoMode: true, imageMode: false, deepResearch: false } : { videoMode: false }),
+    media: null,
+    setMedia: (media: Media | null) => set({ media }),
 
     // ── Composer draft ────────────────────────────────────────────
     composerDraft: '',

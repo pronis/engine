@@ -42,6 +42,7 @@ _BUILTIN_TOOL_MODULES = (
     "db_query",
     "pdf_tool",
     "image_tool",
+    "video_tool",
     "document_tool",
     "audio_tool",
     "knowledge_tools",

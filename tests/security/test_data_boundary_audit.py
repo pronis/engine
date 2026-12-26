@@ -46,6 +46,7 @@ EXPECTED_CLOUD_MEDIA_TOOLS = {
     "audio_transcribe",
     "image_generate",
     "text_to_speech",
+    "video_generate",
 }
 EXPECTED_KNOWLEDGE_ENGINE_TOOLS = {"scan_chunks"}
 
