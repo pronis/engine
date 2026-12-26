@@ -29,7 +29,9 @@ CODE_SENTENCES = {
     ),
     "not_a_guest": "Video making is open to guests of the owner's box only.",
     "box_unknown": "The box that makes videos is not known to the door.",
-    "no_video_box": "No box is set up to make videos.",
+    "invalid_api_key": "The door did not accept this sign-in. Sign in again.",
+    "no_video_box": "The door has no box to make videos on right now.",
+    "no_video_model": "No video model is installed on the box.",
     "too_large": "The video request was too large for the door.",
     "daily_cap": "Today's limit for this account is used up. Try again tomorrow.",
     "daily_media_cap": (
@@ -46,12 +48,18 @@ CODE_SENTENCES = {
         "The box is busy with other people's work. Try again in a few minutes."
     ),
     "box_key": "The door cannot sign in to the box that makes videos.",
+    "box_locked": (
+        "The box is locked; it unlocks itself within a minute, try again shortly."
+    ),
+    "invalid_request": "The door refused this video request.",
     "video_timeout": "The video took too long to make and was stopped.",
     "box_load_timeout": (
         "The box was still loading the video model. Try again in a few minutes."
     ),
 }
-
+# The door words these for people and names the exact limit or the box's reason.
+RELAYED_CODES = ("invalid_request", "too_large", "video_failed")
+CODE_PATTERN = re.compile(r"[a-z0-9_]{1,40}")
 
 # What the door takes as a start or end picture.
 PICTURE_DATA_URI = re.compile(r"data:image/(png|jpeg|webp);base64,", re.IGNORECASE)
@@ -123,11 +131,17 @@ def _is_mp4(data: bytes) -> bool:
 def _door_error(resp: Any) -> str:
     try:
         error = resp.json()["error"]
-        code, message = str(error.get("code", "")), str(error["message"])
+        code, message = str(error.get("code", "")), str(error.get("message", ""))
     except (ValueError, KeyError, TypeError, AttributeError):
-        return f"HTTP {resp.status_code}"
-    # invalid_request names the exact limit hit: the model needs it to retry.
-    return CODE_SENTENCES.get(code) or message
+        # A proxy's HTML 502/504: the door itself never answered.
+        return "The connection to the door dropped before it answered. Try again."
+    if code in RELAYED_CODES and message.strip():
+        return message.strip()
+    if code in CODE_SENTENCES:
+        return CODE_SENTENCES[code]
+    # Never the raw upstream text: a friend reads this.
+    shown = code if CODE_PATTERN.fullmatch(code) else "unknown"
+    return f"The door refused this video request (code {shown})."
 
 
 @ToolRegistry.register("video_generate")

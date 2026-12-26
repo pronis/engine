@@ -16,6 +16,33 @@ from openjarvis.tools.video_tool import (
     VideoGenerateTool,
 )
 
+DOOR_CODES = [
+    (400, "invalid_request"),
+    (401, "unauthorized"),
+    (401, "invalid_api_key"),
+    (403, "videos_not_shared"),
+    (403, "not_a_guest"),
+    (404, "box_unknown"),
+    (404, "no_video_box"),
+    (404, "no_video_model"),
+    (413, "too_large"),
+    (429, "daily_cap"),
+    (429, "daily_media_cap"),
+    (502, "video_failed"),
+    (502, "video_lost"),
+    (502, "box_error"),
+    (502, "box_unreachable"),
+    (502, "remote_unreachable"),
+    (503, "queue_timeout"),
+    (503, "box_key"),
+    (503, "box_locked"),
+    (503, "box_unreachable"),
+    (504, "video_timeout"),
+    (504, "box_load_timeout"),
+]
+# The door writes these messages for people: the tool relays them.
+RELAYED = {"invalid_request", "too_large", "video_failed"}
+
 MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2fake-video-data"
 
 
@@ -108,61 +135,57 @@ class TestVideoGenerateTool:
         VideoGenerateTool().execute(prompt="x")
         assert door.seen[0]["auth"] == "Bearer pdt_abc"
 
-    @pytest.mark.parametrize(
-        "status,code",
-        [
-            (401, "unauthorized"),
-            (403, "videos_not_shared"),
-            (403, "not_a_guest"),
-            (404, "box_unknown"),
-            (404, "no_video_box"),
-            (413, "too_large"),
-            (429, "daily_cap"),
-            (429, "daily_media_cap"),
-            (502, "video_failed"),
-            (502, "video_lost"),
-            (502, "box_error"),
-            (502, "box_unreachable"),
-            (502, "remote_unreachable"),
-            (503, "queue_timeout"),
-            (503, "box_key"),
-            (504, "video_timeout"),
-            (504, "box_load_timeout"),
-        ],
-    )
-    def test_each_door_code_has_its_sentence(self, door, tmp_path, status, code):
-        _refuse(door, status, code)
+    @pytest.mark.parametrize("status,code", DOOR_CODES)
+    def test_each_door_code_reads_as_a_sentence(self, door, tmp_path, status, code):
+        _refuse(door, status, code, "door words")
         result = VideoGenerateTool().execute(prompt="a cat")
         assert result.success is False
-        assert result.content == CODE_SENTENCES[code]
+        assert result.content.strip()
+        assert "{" not in result.content and '"error"' not in result.content
+        assert "HTTP" not in result.content
+        if code in RELAYED:
+            assert result.content == "door words"
+        else:
+            assert result.content == CODE_SENTENCES[code]
         assert not (tmp_path / "videos").exists()
 
-    def test_every_documented_code_is_covered(self):
-        documented = {
-            "invalid_request", "unauthorized", "videos_not_shared", "not_a_guest",
-            "box_unknown", "no_video_box", "too_large", "daily_cap",
-            "daily_media_cap", "video_failed", "video_lost", "box_error",
-            "box_unreachable", "remote_unreachable", "queue_timeout", "box_key",
-            "video_timeout", "box_load_timeout",
-        }  # fmt: skip
-        assert documented - {"invalid_request"} <= set(CODE_SENTENCES)
+    def test_the_code_list_is_populated_and_covered(self):
+        codes = {code for _, code in DOOR_CODES}
+        assert len(codes) >= 20
+        assert codes - RELAYED <= set(CODE_SENTENCES)
 
-    def test_unknown_code_falls_back_to_the_door_message(self, door):
-        _refuse(door, 418, "teapot", "short and stout")
+    @pytest.mark.parametrize(
+        "status,code,message",
+        [
+            (413, "too_large", "The picture is over 10 MiB (it is 12 MiB)."),
+            (502, "video_failed", "The box said: out of memory at 1280x704."),
+            (400, "invalid_request", "seconds must be at most 10"),
+        ],
+    )
+    def test_the_door_message_is_relayed_for_limits_and_reasons(
+        self, door, status, code, message
+    ):
+        _refuse(door, status, code, message)
+        assert VideoGenerateTool().execute(prompt="a cat").content == message
+
+    def test_a_relayed_code_without_a_message_still_has_a_sentence(self, door):
+        _refuse(door, 502, "video_failed", "")
+        assert VideoGenerateTool().execute(prompt="a cat").content == (
+            CODE_SENTENCES["video_failed"]
+        )
+
+    def test_unknown_code_is_a_neutral_sentence_with_the_code(self, door):
+        _refuse(door, 418, "teapot", "raw upstream text")
         result = VideoGenerateTool().execute(prompt="a cat")
-        assert result.content == "short and stout"
-
-    def test_invalid_request_keeps_the_limit_it_names(self, door):
-        _refuse(door, 400, "invalid_request", "seconds must be at most 10")
-        result = VideoGenerateTool().execute(prompt="a cat", seconds=99)
-        assert result.success is False
-        assert "seconds must be at most 10" in result.content
+        assert "teapot" in result.content
+        assert "raw upstream text" not in result.content
 
     def test_non_json_error_body(self, door):
         door.status, door.ctype, door.body = 502, "text/html", b"<html>bad gateway"
         result = VideoGenerateTool().execute(prompt="a cat")
         assert result.success is False
-        assert "502" in result.content
+        assert "connection to the door dropped" in result.content
+        assert "502" not in result.content and "<html" not in result.content
 
     def test_timeout_is_a_plain_sentence(self, door, monkeypatch):
         def boom(*a, **k):
