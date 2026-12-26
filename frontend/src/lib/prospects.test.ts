@@ -280,6 +280,17 @@ describe('the Events and news page over the Talk socket', () => {
     expect(prospects.currentProspects().answering).toBe('e2');
   });
 
+  it('while a refuse is out, an error reply with empty lists is not its reply', async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = (_, f) => { if (f.type !== 'prospects.answer') surface(ws, f); };
+    expect(prospects.answerSuggestion('e1', 'refused')).toBe(true);
+    ws.say(custom('prospects.read', { error: 'store unreadable', pending: [], accepted: [] }));
+    expect(prospects.currentProspects().answering).toBe('e1');
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    expect(prospects.currentProspects().failed?.id).toBe('e1');
+  });
+
   it("forgets the last box's lists when the Talk session ends", async () => {
     const { live, prospects } = await boot();
     prospects.loadProspects();
