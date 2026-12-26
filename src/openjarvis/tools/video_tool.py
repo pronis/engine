@@ -37,7 +37,9 @@ CODE_SENTENCES = {
     "daily_media_cap": (
         "Today's limit of pictures and videos is used up. Try again tomorrow."
     ),
-    "video_failed": "The box could not make this video. Try a different prompt.",
+    "video_failed": (
+        "The box could not make this video. Try a different prompt or picture."
+    ),
     "video_lost": (
         "The box lost the video while making it, most likely a restart. Try again."
     ),
@@ -58,7 +60,10 @@ CODE_SENTENCES = {
     ),
 }
 # The door words these for people and names the exact limit or the box's reason.
-RELAYED_CODES = ("invalid_request", "too_large", "video_failed")
+# video_failed is not among them: its message is the box's raw upstream error.
+RELAYED_CODES = ("invalid_request", "too_large")
+RELAYED_MAX_CHARS = 300
+_TAG_OR_CONTROL = re.compile(r"<[^>]*>?|[\x00-\x1f\x7f-\x9f]")
 CODE_PATTERN = re.compile(r"[a-z0-9_]{1,40}")
 
 # What the door takes as a start or end picture.
@@ -135,8 +140,12 @@ def _door_error(resp: Any) -> str:
     except (ValueError, KeyError, TypeError, AttributeError):
         # A proxy's HTML 502/504: the door itself never answered.
         return "The connection to the door dropped before it answered. Try again."
-    if code in RELAYED_CODES and message.strip():
-        return message.strip()
+    if code in RELAYED_CODES:
+        # A friend reads this: no markup, no control characters, a bounded length.
+        shown = _TAG_OR_CONTROL.sub(" ", message)
+        shown = " ".join(shown.split())[:RELAYED_MAX_CHARS]
+        if shown:
+            return shown
     if code in CODE_SENTENCES:
         return CODE_SENTENCES[code]
     # Never the raw upstream text: a friend reads this.

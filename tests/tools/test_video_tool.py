@@ -41,7 +41,7 @@ DOOR_CODES = [
     (504, "box_load_timeout"),
 ]
 # The door writes these messages for people: the tool relays them.
-RELAYED = {"invalid_request", "too_large", "video_failed"}
+RELAYED = {"invalid_request", "too_large"}
 
 MP4 = b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00isomiso2fake-video-data"
 
@@ -158,7 +158,6 @@ class TestVideoGenerateTool:
         "status,code,message",
         [
             (413, "too_large", "The picture is over 10 MiB (it is 12 MiB)."),
-            (502, "video_failed", "The box said: out of memory at 1280x704."),
             (400, "invalid_request", "seconds must be at most 10"),
         ],
     )
@@ -168,10 +167,36 @@ class TestVideoGenerateTool:
         _refuse(door, status, code, message)
         assert VideoGenerateTool().execute(prompt="a cat").content == message
 
-    def test_a_relayed_code_without_a_message_still_has_a_sentence(self, door):
-        _refuse(door, 502, "video_failed", "")
+    def test_the_boxs_own_failure_text_is_never_shown(self, door):
+        _refuse(door, 502, "video_failed", "CUDA out of memory at /srv/x.py:12")
+        content = VideoGenerateTool().execute(prompt="a cat").content
+        assert content == (
+            "The box could not make this video. Try a different prompt or picture."
+        )
+
+    def test_a_relayed_message_is_capped(self, door):
+        _refuse(door, 400, "invalid_request", "a" * 5000)
+        assert VideoGenerateTool().execute(prompt="a cat").content == "a" * 300
+
+    def test_a_relayed_message_loses_tags_and_control_characters(self, door):
+        _refuse(
+            door, 413, "too_large", "Too big <script>alert(1)</script>\x1b[31m now\x00!"
+        )
+        content = VideoGenerateTool().execute(prompt="a cat").content
+        assert "<" not in content and ">" not in content
+        assert not any(ord(c) < 32 or 127 <= ord(c) < 160 for c in content)
+        assert "Too big" in content and "now" in content
+
+    def test_a_relayed_message_of_only_tags_has_a_sentence(self, door):
+        _refuse(door, 400, "invalid_request", "<b></b>")
         assert VideoGenerateTool().execute(prompt="a cat").content == (
-            CODE_SENTENCES["video_failed"]
+            CODE_SENTENCES["invalid_request"]
+        )
+
+    def test_a_relayed_code_without_a_message_still_has_a_sentence(self, door):
+        _refuse(door, 400, "invalid_request", "")
+        assert VideoGenerateTool().execute(prompt="a cat").content == (
+            CODE_SENTENCES["invalid_request"]
         )
 
     def test_unknown_code_is_a_neutral_sentence_with_the_code(self, door):
