@@ -93,6 +93,10 @@ def test_the_cache_expires(door, client, monkeypatch):
     client.get("/v1/models")
     monkeypatch.setattr(door_mod, "MEDIA_CACHE_S", 0.0)
     client.get("/v1/models")
+    # The refresh runs in the background: wait for its door call.
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and len(door.seen) < 2:
+        time.sleep(0.05)
     assert len(door.seen) == 2
 
 
@@ -119,6 +123,35 @@ def test_a_slow_door_does_not_hold_the_listing(door, client, monkeypatch):
     r = client.get("/v1/models")
     assert time.monotonic() - started < 1.2
     assert r.status_code == 200 and "media" not in r.json()
+
+
+def test_a_slow_door_answers_the_next_listing(door, client, monkeypatch):
+    # A door asking a friend's offline box waits out its own listing timeout (3 s)
+    # first: the fetch outlives the listing's wait and lands for the next one.
+    monkeypatch.setattr(door_mod, "MEDIA_TIMEOUT_S", 0.2)
+    door.delay = 0.5
+    assert "media" not in client.get("/v1/models").json()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not door_mod._media_cache:
+        time.sleep(0.05)
+    assert client.get("/v1/models").json()["media"] == MEDIA
+    assert len(door.seen) == 1
+
+
+def test_an_expired_answer_is_served_while_it_refreshes(door, client, monkeypatch):
+    monkeypatch.setattr(door_mod, "MEDIA_TIMEOUT_S", 0.2)
+    door.delay = 1.0
+    url = f"http://127.0.0.1:{door.server_port}/as/key/v1/models"
+    old = {"image": {"model": "old", "running": True, "available": True}}
+    door_mod._media_cache[url] = (time.monotonic() - door_mod.MEDIA_CACHE_S - 1, old)
+    started = time.monotonic()
+    r = client.get("/v1/models")
+    assert time.monotonic() - started < 0.8
+    assert r.json()["media"] == old
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and door_mod._media_cache[url][1] == old:
+        time.sleep(0.05)
+    assert client.get("/v1/models").json()["media"] == MEDIA
 
 
 def test_a_door_that_is_down_leaves_the_key_out(client, monkeypatch):

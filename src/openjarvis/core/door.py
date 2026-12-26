@@ -10,6 +10,7 @@ that exact origin, so a config that points elsewhere never receives it.
 from __future__ import annotations
 
 import os
+import threading
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -69,11 +70,37 @@ def door_target() -> tuple[str, dict[str, str], bool] | None:
 # picker does not cost a door round trip each time it opens.
 MEDIA_CACHE_S = 30.0
 MEDIA_TIMEOUT_S = 2.0
+# How long the fetch itself may run: a door that asks a friend's offline box waits
+# out its own listing timeout (3 s) first, so the answer often comes after the
+# listing stopped waiting; it then lands in the cache for the next listing.
+MEDIA_FETCH_TIMEOUT_S = 15.0
 _media_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
+_media_fetching: dict[str, threading.Thread] = {}
+_media_lock = threading.Lock()
+
+
+def _fetch_media(url: str, headers: dict[str, str]) -> None:
+    import httpx
+
+    media: dict[str, Any] | None = None
+    try:
+        resp = httpx.get(url, headers=headers, timeout=MEDIA_FETCH_TIMEOUT_S)
+        if resp.status_code == 200:
+            found = resp.json().get("media")
+            media = found if isinstance(found, dict) else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        media = None
+    with _media_lock:
+        _media_cache[url] = (time.monotonic(), media)
+        _media_fetching.pop(url, None)
 
 
 def door_media() -> dict[str, Any] | None:
-    """The ``media`` block of the door's model listing, or None for any failure."""
+    """The ``media`` block of the door's model listing, or None for any failure.
+
+    Waits at most ``MEDIA_TIMEOUT_S``; an expired answer is returned at once while
+    one background fetch refreshes it.
+    """
     try:
         target = door_target()
     except (AttributeError, OSError, ValueError):
@@ -83,19 +110,20 @@ def door_media() -> dict[str, Any] | None:
     base, headers, proxy = target
     # The proxy's full listing wakes an unloaded model; ``shared=only`` does not.
     url = f"{base}/models" + ("?shared=only" if proxy else "")
-    now = time.monotonic()
-    hit = _media_cache.get(url)
-    if hit and now - hit[0] < MEDIA_CACHE_S:
+    with _media_lock:
+        hit = _media_cache.get(url)
+        if hit and time.monotonic() - hit[0] < MEDIA_CACHE_S:
+            return hit[1]
+        worker = _media_fetching.get(url)
+        if worker is None:
+            worker = threading.Thread(
+                target=_fetch_media, args=(url, headers), daemon=True
+            )
+            _media_fetching[url] = worker
+            worker.start()
+    if hit:
         return hit[1]
-    import httpx
-
-    media: dict[str, Any] | None = None
-    try:
-        resp = httpx.get(url, headers=headers, timeout=MEDIA_TIMEOUT_S)
-        if resp.status_code == 200:
-            found = resp.json().get("media")
-            media = found if isinstance(found, dict) else None
-    except (httpx.HTTPError, ValueError, AttributeError):
-        media = None
-    _media_cache[url] = (now, media)
-    return media
+    worker.join(MEDIA_TIMEOUT_S)
+    with _media_lock:
+        hit = _media_cache.get(url)
+    return hit[1] if hit else None
