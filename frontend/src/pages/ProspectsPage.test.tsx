@@ -1,0 +1,82 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { Prospects } from '../lib/prospects';
+
+// useSyncExternalStore has no server snapshot in the stores, so the page reads fixed states here.
+const state = vi.hoisted(() => ({ value: null as unknown, status: 'live' }));
+vi.mock('../lib/prospects', () => ({
+  useProspects: () => state.value,
+  loadProspects: () => {},
+  answerSuggestion: () => true,
+}));
+vi.mock('../lib/talkLive', () => ({
+  useTalkLive: () => ({ talk: {}, status: state.status, reason: '' }),
+  startTalk: () => {},
+}));
+
+import ProspectsPage from './ProspectsPage';
+
+const E1 = {
+  id: 'e1', title: 'BruSec Meetup', url: 'https://b.example/brusec', date: '2999-01-01', start: '19:00',
+  where: 'Brussels', cost: 'free', category: 'security', score: 8, why: 'A local security meetup you go to.',
+  deadline: '2998-12-30', clash: 'Dentist',
+};
+const E2 = { id: 'e2', title: 'Jazz night', url: 'https://j.example/', date: '2999-01-02', start: null, where: 'Flagey', score: 6, why: 'Small live music.' };
+const CLIP = { url: 'https://n.example/a', title: 'A patch for the bug', feed: 'https://feeds.example/rss', published: '2026-12-26T07:00:00Z', score: 8, why: 'It touches your stack.' };
+const base: Prospects = {
+  events: 'ready', pending: [], accepted: [], eventsNote: '',
+  news: 'ready', clippings: [], newsDay: '2026-12-26', newsToday: true, newsNote: '',
+  answering: null, failed: null, note: '',
+};
+const page = (over: Partial<Prospects>, status = 'live') => {
+  state.value = { ...base, ...over };
+  state.status = status;
+  return renderToStaticMarkup(<ProspectsPage />);
+};
+
+describe('the Events and news page', () => {
+  it('draws a card per suggestion with when, where, why, score and the clash, and both answers', () => {
+    const html = page({ pending: [E1 as never], accepted: [E2 as never] });
+    for (const t of ['BruSec Meetup', '19:00', 'Brussels', 'free', 'book by', 'Clashes with Dentist', 'A local security meetup you go to.', '8/10']) {
+      expect(html).toContain(t);
+    }
+    expect(html).toContain('aria-label="Accept BruSec Meetup"');
+    expect(html).toContain('aria-label="Refuse BruSec Meetup"');
+    expect(html).toContain('href="https://b.example/brusec"');
+    expect(html).toContain('Coming up');
+    expect(html).toContain('Jazz night');
+    expect(html).toContain('aria-label="Take back Jazz night"');
+  });
+
+  it('holds every answer button while one answer is out, and shows a failure on its own card', () => {
+    let html = page({ pending: [E1 as never, { ...E1, id: 'e3', title: 'Other' } as never], answering: 'e1' });
+    expect(html.match(/<button[^>]*disabled=""[^>]*aria-label="(Accept|Refuse)/g)).toHaveLength(4);
+    expect(html).toContain('Saving');
+    html = page({ pending: [E1 as never], failed: { id: 'e1', message: 'no such suggestion' } });
+    expect(html).toMatch(/role="alert"[^>]*>[^<]*no such suggestion/);
+  });
+
+  it('lists the news with its source and date, each opening its link outside the app', () => {
+    const html = page({ clippings: [CLIP as never] });
+    expect(html).toContain('A patch for the bug');
+    expect(html).toContain('feeds.example');
+    expect(html).toContain('href="https://n.example/a"');
+    expect(html).toContain('target="_blank"');
+    expect(html).toContain('rel="noopener noreferrer"');
+  });
+
+  it('says how to switch the addon on when it is off', () => {
+    const html = page({ events: 'off', news: 'off' });
+    expect(html).toContain('Events and news is off on this box');
+    expect(html).toContain('Marketplace');
+  });
+
+  it('says so when there is nothing, while loading, and when the box is away', () => {
+    expect(page({})).toContain('No suggestions waiting');
+    expect(page({})).toContain('No news graded yet');
+    expect(page({ events: 'loading', news: 'loading' })).toContain('aria-busy="true"');
+    const away = page({ events: 'unreachable', news: 'unreachable', note: 'The box did not answer.' }, 'offline');
+    expect(away).toContain('The box did not answer.');
+    expect(away).toContain('Try again');
+  });
+});

@@ -1,0 +1,86 @@
+// The owner build's Events and news page against faketalk.py: the menu entry, the suggestion cards
+// and the news, Accept pressed twice quickly (one answer frame must leave), the card moving to
+// "Coming up", the keyboard order, and any element wider than the screen.
+// Usage: node events.mjs <chrome> <url> <outdir> <chatlog> [width] [label]   (url is the app root, e.g. http://127.0.0.1:5191/)
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const [,, chrome, url, dir, chatlog, w = '412', label = 'events'] = process.argv;
+const width = Number(w);
+const port = 9341;
+const profile = mkdtempSync(join(tmpdir(), 'events-check-'));
+const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+try {
+  let target;
+  for (let i = 0; i < 50 && !target; i++) { await sleep(200); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'); } catch {} }
+  const ws = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((r) => ws.addEventListener('open', r));
+  let id = 0; const pending = new Map();
+  ws.addEventListener('message', (e) => { const m = JSON.parse(e.data); pending.get(m.id)?.(m); });
+  const send = (method, params = {}) => new Promise((r) => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const ev = async (expression) => (await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })).result?.result?.value;
+  const shot = async (name, full = false) => {
+    const clip = full ? { x: 0, y: 0, width, height: await ev(`Math.max(915, document.querySelector('[data-prospects] .overflow-y-auto')?.scrollHeight + 60 || 0)`), scale: 1 } : undefined;
+    if (clip) await send('Emulation.setDeviceMetricsOverride', { width, height: clip.height, deviceScaleFactor: 2, mobile: true });
+    writeFileSync(`${dir}/${name}-${width}.png`, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
+    if (clip) await send('Emulation.setDeviceMetricsOverride', { width, height: 915, deviceScaleFactor: 2, mobile: true });
+  };
+  await send('Emulation.setDeviceMetricsOverride', { width, height: 915, deviceScaleFactor: 2, mobile: true });
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  await send('Page.navigate', { url });
+  await sleep(3000);
+  // The first-run sharing question covers every page; answer it "no", dark theme, and load again.
+  await ev(`localStorage.setItem('openjarvis-settings', JSON.stringify(
+    { ...JSON.parse(localStorage.getItem('openjarvis-settings') || '{}'), shareReviews: 'off', theme: 'dark' }))`);
+  await send('Page.navigate', { url });
+  // A dev server's first load bundles its dependencies: wait for the app, not a fixed time.
+  for (let i = 0; i < 120 && !(await ev(`!!document.querySelector('button[aria-label="Menu"]')`)); i++) await sleep(250);
+  await sleep(1500);
+  await ev(`document.querySelector('button[aria-label="Menu"]')?.click()`);
+  await sleep(800);
+  const navButtons = `[...document.querySelectorAll('aside button, nav button')]`;
+  console.log('menu', await ev(`JSON.stringify(${navButtons}.map((b) => b.textContent.trim()).filter(Boolean).slice(0, 12))`));
+  await shot(`${label}-menu`);
+  const entry = await ev(`${navButtons}.some((b) => b.textContent.trim() === 'Events and news')`);
+  console.log('menu entry', entry);
+  if (!entry) process.exit(0); // the build before this change: the menu is the whole "before"
+  await ev(`${navButtons}.find((b) => b.textContent.trim() === 'Events and news').click()`);
+  // Up to 20 s: an unanswered read gives up after 15 (prospects.ts ANSWER_WAIT_MS).
+  for (let i = 0; i < 80 && !(await ev(`!!document.querySelector('[data-prospects]') && !document.querySelector('[data-prospects] [aria-busy="true"]')`)); i++) await sleep(250);
+  await sleep(400);
+  console.log('path', await ev('location.pathname'));
+  console.log('cards', await ev(`JSON.stringify([...document.querySelectorAll('[data-suggestion]')].map((c) => c.dataset.suggestion))`));
+  console.log('coming up', await ev(`JSON.stringify([...document.querySelectorAll('[data-accepted]')].map((c) => c.dataset.accepted))`));
+  console.log('news', await ev(`JSON.stringify([...document.querySelectorAll('section[aria-label="News"] li a')].map((a) => [a.textContent, a.target, a.rel]))`));
+  console.log('status line', await ev(`document.querySelector('[data-prospects] [role="status"]')?.textContent ?? ''`));
+  console.log('wider than the screen', await ev(`JSON.stringify([...document.querySelectorAll('[data-prospects] *')].filter((e) => e.getBoundingClientRect().right > ${width} + 0.5).map((e) => e.tagName + '.' + e.className).slice(0, 5))`));
+  await shot(label, true);
+  // Keyboard: Tab order from Refresh through the first card's link and both answers.
+  await ev(`document.querySelector('button[aria-label="Refresh"]').focus()`);
+  const order = [];
+  for (let i = 0; i < 4; i++) {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 });
+    order.push(await ev(`document.activeElement?.getAttribute('aria-label') || document.activeElement?.textContent?.trim().slice(0, 30)`));
+  }
+  console.log('tab order', JSON.stringify(order));
+  console.log('focus ring', await ev(`getComputedStyle(document.activeElement).outlineStyle + ' ' + getComputedStyle(document.activeElement).outlineWidth`));
+  if (!(await ev(`document.querySelectorAll('[data-suggestion]').length`))) process.exit(0);
+  // Accept the first card, pressed twice at once: one answer frame, the buttons held meanwhile.
+  const first = await ev(`document.querySelector('[data-suggestion]').dataset.suggestion`);
+  await ev(`(() => { const b = document.querySelector('[data-suggestion="${first}"] button[aria-label^="Accept"]'); b.click(); b.click(); })()`);
+  await sleep(150);
+  console.log('held while saving', await ev(`[...document.querySelectorAll('[data-suggestion] button')].every((b) => b.disabled)`));
+  await shot(`${label}-saving`);
+  for (let i = 0; i < 40 && (await ev(`!!document.querySelector('[data-suggestion="${first}"]')`)); i++) await sleep(250);
+  console.log('answer frames the socket got', readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"prospects.answer"')).join('\n'));
+  console.log('cards after', await ev(`JSON.stringify([...document.querySelectorAll('[data-suggestion]')].map((c) => c.dataset.suggestion))`));
+  console.log('coming up after', await ev(`JSON.stringify([...document.querySelectorAll('[data-accepted]')].map((c) => c.dataset.accepted))`));
+  await shot(`${label}-accepted`, true);
+  ws.close();
+} finally {
+  proc.kill('SIGKILL');
+}

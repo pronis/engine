@@ -6,6 +6,7 @@ approval to every open socket on a GET of /push-approval (the notification check
 socket cut without a close on a GET of /drop (what a phone sees when Android or the network drops
 its link in the background; a reply in flight goes on, as surface's does), or left open but silent both ways on a GET of /stall (a link that died with no reset: the phone changed network while it slept). Every frame the page sends is appended to the log.
 With JARVIS=<seconds per step> in the environment, a talk in a chat room is written by an @jarvis turn: its row is `answering` with `steps` rising (a talk.list to every socket on each), a talk.open of it comes back as a view with the tool calls made so far, and `chat.stop` naming it ends the turn.
+The Events and news page's kinds (`prospects.suggestions`, `prospects.answer`, `prospects.news`) are answered as surface does with the prospects addon on; PROSPECTS=off refuses them as a box without the addon does, PROSPECTS=drop leaves them unanswered as an older door does, and PROSPECTS_SLOW=<seconds> holds each answer that long.
 Usage: faketalk.py <port> <log> [seconds before the tool call]   (EvolveJarvis/.venv has websockets)"""
 import asyncio, json, os, sys, time
 from websockets.asyncio.server import serve
@@ -24,6 +25,49 @@ LIVE = [{"id": "m1", "role": "user", "content": "What is on my plate today?"},
         {"id": "m2", "role": "assistant", "content": "Two meetings and the **Talk** page review."}]
 TURN = []  # the reply streaming, if any
 SLOW = float(sys.argv[3]) if len(sys.argv) > 3 else 0.4  # seconds between the first text and the tool
+
+# The prospects addon's store as `store.read` hands it out (ids folded in, a calendar clash added).
+SUGGESTIONS = {
+    "e1": {"title": "Open-source security meetup", "url": "https://events.example/oss-security", "date": "2999-01-08",
+           "start": "19:00", "end": "21:30", "where": "Community hall, 2nd floor", "cost": "free",
+           "category": "security", "score": 9, "why": "A talk on supply-chain attacks, the subject your notes come back to most.",
+           "status": "pending", "clash": "Dentist"},
+    "e2": {"title": "Small-venue jazz trio", "url": "https://events.example/jazz", "date": "2999-01-09", "start": "20:30",
+           "end": None, "where": "Le Studio", "cost": "12 EUR", "deadline": "2999-01-07", "category": "music", "score": 7,
+           "why": "Live music in a room of about forty seats, the size you said you prefer.", "status": "pending"},
+    "e3": {"title": "Board game night", "url": "https://events.example/games", "date": "2999-01-12", "start": "18:00",
+           "end": None, "where": "Café des Jeux", "cost": "", "category": "social", "score": 6,
+           "why": "A regular evening open to newcomers.", "status": "accepted"},
+}
+NEWS = {"items": [], "total": 3, "feeds": [], "drawer": {"day": "2999-01-05", "today": True, "items": [
+    {"url": "https://news.example/patch", "title": "A widely used compression library ships a fix for a remote crash",
+     "feed": "https://www.securityweekly.example/rss", "published": "2999-01-05T07:40:00Z", "graded": "2999-01-05",
+     "score": 9, "why": "The library is in two of the projects you follow.", "kept": True, "same_as": ""},
+    {"url": "https://news.example/transit", "title": "Night trams return on three lines from February",
+     "feed": "https://city.example/feed", "published": "2999-01-05T06:10:00Z", "graded": "2999-01-05",
+     "score": 7, "why": "Your evenings out end after the last bus.", "kept": True, "same_as": ""},
+]}}
+
+def prospects_read():
+    return {"pending": [{"id": k, **e} for k, e in SUGGESTIONS.items() if e["status"] == "pending"],
+            "accepted": [{"id": k, **e} for k, e in SUGGESTIONS.items() if e["status"] == "accepted"]}
+
+async def prospects(ws, frame):
+    mode = os.environ.get("PROSPECTS", "on")
+    if mode == "drop":
+        return
+    await asyncio.sleep(float(os.environ.get("PROSPECTS_SLOW", 0)))
+    kind = frame["type"]
+    if mode == "off":
+        await ws.send(custom("refused", {"type": kind, "error": f"principal 'phone' may not send {kind!r}"}))
+    elif kind == "prospects.news":
+        await ws.send(custom("prospects.news", NEWS))
+    elif kind == "prospects.answer" and frame.get("id") not in SUGGESTIONS:
+        await ws.send(custom("prospects.read", {"error": "no such suggestion"}))
+    else:
+        if kind == "prospects.answer":
+            SUGGESTIONS[frame["id"]]["status"] = frame.get("status")
+        await ws.send(custom("prospects.read", prospects_read()))
 
 def ev(type_, **kw):
     global seq
@@ -123,6 +167,8 @@ async def talk(ws):
             await ws.send(custom("approval.resolved", done))
             await ws.send(ev("ACTIVITY_SNAPSHOT", messageId=f"approval-{frame['id']}",
                              activityType="approval", content={"status": frame["decision"], **done}))
+        elif str(frame.get("type")).startswith("prospects."):
+            asyncio.ensure_future(prospects(ws, frame))
         elif frame.get("type") == "talk.list":
             await ws.send(custom("talk.list", listing()))
         elif frame.get("type") == "chat.stop" and frame.get("talk") == JID:

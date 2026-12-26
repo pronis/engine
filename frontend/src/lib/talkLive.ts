@@ -27,6 +27,9 @@ let link: TalkLink | null = null;
 // The door address the open socket was made for.
 let linkBase: string | undefined;
 const listeners = new Set<() => void>();
+// Pages that ask the box over this socket for something other than Talk (prospects.ts): a frame one
+// of them claims never reaches the Talk thread, where a stray reply or refusal would read as an error.
+const takers = new Set<(frame: Frame) => boolean>();
 // Approval ids already told about: one notification per id for the life of the app.
 const told = new Set<string>();
 const toldQuestions = new Set<string>();
@@ -128,6 +131,7 @@ export function startTalk(given?: string): void {
   link = connectTalk(
     url,
     (frame) => {
+      for (const take of takers) if (take(frame)) return;
       // A live open is a new ask, even under an id still listed (the last one was cancelled with Esc).
       if (frame?.name === 'question.open') toldQuestions.delete(String(frame.value?.id));
       const prev = live.talk;
@@ -194,6 +198,12 @@ export function leaveView(): void {
 
 export function answerApproval(id: string, decision: 'approve' | 'deny'): boolean {
   return sendTalk(approvalFrame(id, decision));
+}
+
+/** Claim frames before Talk reads them; returns the release. */
+export function takeFrames(take: (frame: Frame) => boolean): () => void {
+  takers.add(take);
+  return () => takers.delete(take);
 }
 
 function subscribe(listener: () => void): () => void {
