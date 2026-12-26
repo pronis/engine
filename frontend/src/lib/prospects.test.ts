@@ -254,6 +254,21 @@ describe('the Events and news page over the Talk socket', () => {
     expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
   });
 
+  it('takes an undone accept back even when the calendar already holds that event and hides it', async () => {
+    const { prospects } = await boot();
+    prospects.loadProspects();
+    box.answer = (ws, f) => {
+      if (f.type !== 'prospects.answer') return surface(ws, f);
+      store.e2 = { ...E2, status: 'pending' } as typeof E2;
+      // core.apply_calendar drops a pending card whose title the calendar holds that day
+      ws.say(custom('prospects.read', { pending: [], accepted: [] }));
+    };
+    expect(prospects.answerSuggestion('e2', 'pending')).toBe(true);
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.failed).toBeNull();
+  });
+
   it("forgets the last box's lists when the Talk session ends", async () => {
     const { live, prospects } = await boot();
     prospects.loadProspects();

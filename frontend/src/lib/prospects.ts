@@ -65,7 +65,7 @@ let state = initial;
 const listeners = new Set<() => void>();
 const timers: Partial<Record<'events' | 'news' | 'answer', ReturnType<typeof setTimeout>>> = {};
 /** The answer on its way: replies carry no id, so its reply is the one whose lists show the new status. */
-let asked: { id: string; status: 'accepted' | 'refused' | 'pending' } | null = null;
+let asked: { id: string; status: 'accepted' | 'refused' | 'pending'; was: string } | null = null;
 
 function set(next: Partial<Prospects>): void {
   state = { ...state, ...next };
@@ -95,7 +95,9 @@ function take(frame: Frame): boolean {
       }
       const now = pending.some((e) => e.id === asked!.id) ? 'pending' : accepted.some((e) => e.id === asked!.id) ? 'accepted' : 'refused';
       // A list read before the answer (even one that outlived its wait) shows the old status: not the answer's reply.
-      if (now !== asked.status) {
+      // Undoing an accept the calendar already holds: the card comes back pending, and the calendar filter hides it.
+      const hidden = asked.status === 'pending' && asked.was === 'accepted' && now === 'refused';
+      if (now !== asked.status && !hidden) {
         clearTimeout(timers.events);
         if (state.events === 'loading') set({ events: 'ready', pending, accepted, eventsNote: String(value.error ?? ''), note: '' });
         return true;
@@ -166,7 +168,7 @@ function ask(key: 'events' | 'news', type: string): boolean {
 /** Accept, refuse or take back one suggestion, as the cockpit's buttons do; false when nothing was sent. */
 export function answerSuggestion(id: string, status: 'accepted' | 'refused' | 'pending'): boolean {
   if (state.answering || state.events === 'loading') return false;
-  asked = { id, status };
+  asked = { id, status, was: state.accepted.some((e) => e.id === id) ? 'accepted' : state.pending.some((e) => e.id === id) ? 'pending' : 'refused' };
   set({ answering: id, failed: null });
   wait('answer', () => set({ answering: null, failed: { id, message: 'The box did not answer, so this may not be saved. Refresh to see.' } }));
   if (sendTalk({ type: 'prospects.answer', id, status })) return true;
