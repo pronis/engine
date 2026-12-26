@@ -10,6 +10,8 @@ that exact origin, so a config that points elsewhere never receives it.
 from __future__ import annotations
 
 import os
+import time
+from typing import Any
 from urllib.parse import urlsplit
 
 
@@ -37,3 +39,63 @@ def door_headers(url: str) -> dict[str, str]:
     """``{"Authorization": "Bearer <token>"}`` for a call to the door, else ``{}``."""
     token = door_token(url)
     return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def door_target() -> tuple[str, dict[str, str], bool] | None:
+    """Where this engine reaches its door and who it is there, or None when unset.
+
+    ``[speech] api_base`` set: that guest door (``.../as/<key>/v1``, the key names the
+    friend), no credential. Empty: the local proxy at ``[engine.llamacpp] host`` with
+    the ``LLAMACPP_API_KEY`` bearer (the owner). The bearer is read now, never kept.
+    The third value is True for the proxy.
+    """
+    from openjarvis.core.config import load_config
+
+    cfg = load_config()
+    base = cfg.speech.api_base.rstrip("/")
+    headers = door_headers(base)
+    if base:
+        return base, headers, False
+    host = cfg.engine.llamacpp.host.rstrip("/")
+    if not host:
+        return None
+    key = os.environ.get("LLAMACPP_API_KEY", "")
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    return f"{host}/v1", headers, True
+
+
+# What the door said about its picture and video models, kept briefly so the model
+# picker does not cost a door round trip each time it opens.
+MEDIA_CACHE_S = 30.0
+MEDIA_TIMEOUT_S = 2.0
+_media_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
+
+
+def door_media() -> dict[str, Any] | None:
+    """The ``media`` block of the door's model listing, or None for any failure."""
+    try:
+        target = door_target()
+    except (AttributeError, OSError, ValueError):
+        return None
+    if target is None:
+        return None
+    base, headers, proxy = target
+    # The proxy's full listing wakes an unloaded model; ``shared=only`` does not.
+    url = f"{base}/models" + ("?shared=only" if proxy else "")
+    now = time.monotonic()
+    hit = _media_cache.get(url)
+    if hit and now - hit[0] < MEDIA_CACHE_S:
+        return hit[1]
+    import httpx
+
+    media: dict[str, Any] | None = None
+    try:
+        resp = httpx.get(url, headers=headers, timeout=MEDIA_TIMEOUT_S)
+        if resp.status_code == 200:
+            found = resp.json().get("media")
+            media = found if isinstance(found, dict) else None
+    except (httpx.HTTPError, ValueError, AttributeError):
+        media = None
+    _media_cache[url] = (now, media)
+    return media

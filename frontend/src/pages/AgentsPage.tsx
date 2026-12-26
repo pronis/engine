@@ -237,6 +237,7 @@ const POPULAR_TOOLS = new Set([
   'retrieval', 'memory_store',
   'think', 'llm', 'calculator',
   'image_generate',
+  'video_generate',
 ]);
 
 const BROWSER_SUB_TOOLS = [

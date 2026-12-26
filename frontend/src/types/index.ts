@@ -44,6 +44,8 @@ export interface ToolCallInfo {
   latency?: number;
   /** file name of a picture the tool saved on the engine (`image_generate`); the bytes stay there */
   image?: string;
+  /** file name of a video the tool saved on the engine (`video_generate`) */
+  video?: string;
   /** name of a document the tool saved on the engine (`document_write`), served as Word, PDF or Markdown */
   document?: string;
   /** that document's title */

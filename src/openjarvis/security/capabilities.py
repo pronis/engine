@@ -295,6 +295,7 @@ DEFAULT_TOOL_CAPABILITIES: Dict[str, List[str]] = {
     # Writes only into the engine's own documents folder (tools/document_tool.py).
     "document_write": [Capability.FILE_WRITE],
     "image_generate": [Capability.NETWORK_FETCH, Capability.FILE_WRITE],
+    "video_generate": [Capability.NETWORK_FETCH, Capability.FILE_WRITE],
     "kg_add_entity": [Capability.MEMORY_WRITE],
     "kg_add_relation": [Capability.MEMORY_WRITE],
     "kg_neighbors": [Capability.MEMORY_READ],

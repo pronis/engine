@@ -250,7 +250,12 @@ WEATHER_TOOLS = {"get_weather"}
 MARKET_DATA_TOOLS = {"fx_macro_data"}
 CHANNEL_OUTBOUND_TOOLS = {"channel_send"}
 CONNECTOR_NETWORK_TOOLS = {"digest_collect", "execute_pending_actions"}
-CLOUD_MEDIA_TOOLS = {"audio_transcribe", "image_generate", "text_to_speech"}
+CLOUD_MEDIA_TOOLS = {
+    "audio_transcribe",
+    "image_generate",
+    "text_to_speech",
+    "video_generate",
+}
 CLOUD_TTS_BACKENDS = {"cartesia", "elevenlabs", "openai", "openai_tts"}
 # Local knowledge chunks scanned by an inference engine (Deep Research path).
 KNOWLEDGE_ENGINE_TOOLS = {"scan_chunks"}
@@ -1113,6 +1118,8 @@ def _audit_tool_surfaces(config: Any, builder: _FindingBuilder) -> None:
         path_parts: list[str] = []
         if "image_generate" in cloud_media:
             path_parts.append("image prompt -> external media provider")
+        if "video_generate" in cloud_media:
+            path_parts.append("video prompt -> external media provider")
         if "audio_transcribe" in cloud_media:
             path_parts.append("local audio file -> external media provider")
         if "text_to_speech" in cloud_media:

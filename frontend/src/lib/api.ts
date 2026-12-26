@@ -3,6 +3,7 @@ import { doorTokenFor, engineUrl, forgetDesktopDoorToken, handleSignedOut } from
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabase';
 import { serializeToolCallArguments } from './tool-call';
 import { phoneBuild } from './guest';
+import { parseMedia, type Media } from './media';
 import { timeZoneHeaders } from './timezone';
 
 // ---------------------------------------------------------------------------
@@ -220,11 +221,12 @@ export async function resetInferenceSource(): Promise<void> {
 // API functions
 // ---------------------------------------------------------------------------
 
-export async function fetchModels(): Promise<ModelInfo[]> {
+/** The models listing with the door's media block (null from an older door). */
+export async function fetchModelListing(): Promise<{ models: ModelInfo[]; media: Media | null }> {
   if (isTauri()) {
     try {
       const result = await tauriInvoke<{ data?: unknown }>('fetch_models');
-      if (Array.isArray(result?.data)) return result.data as ModelInfo[];
+      if (Array.isArray(result?.data)) return { models: result.data as ModelInfo[], media: parseMedia(result) };
     } catch {
       // Fall through to fetch
     }
@@ -232,7 +234,11 @@ export async function fetchModels(): Promise<ModelInfo[]> {
   const res = await apiFetch(`/v1/models`);
   if (!res.ok) throw new Error(`Failed to fetch models: ${res.status}`);
   const data = await res.json();
-  return data.data || [];
+  return { models: data.data || [], media: parseMedia(data) };
+}
+
+export async function fetchModels(): Promise<ModelInfo[]> {
+  return (await fetchModelListing()).models;
 }
 
 export async function fetchRecommendedModel(): Promise<{ model: string; reason: string }> {

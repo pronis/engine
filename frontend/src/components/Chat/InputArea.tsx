@@ -1,6 +1,6 @@
 import { getGuestMode, phoneBuild, sourceNoticesReady, touchOnly } from '../../lib/guest';
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
-import { Send, Square, Paperclip, Search, Image as ImageIcon } from 'lucide-react';
+import { Send, Square, Paperclip, Search, Image as ImageIcon, Video as VideoIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAppStore, generateId } from '../../lib/store';
 import { answerAfter, streamChat, streamResearch, readNotice } from '../../lib/sse';
@@ -38,6 +38,7 @@ import { MicButton } from './MicButton';
 import { TranscriptPreview } from './TranscriptPreview';
 import { AttachmentChip, AttachStatus, PasteHint } from './AttachmentBar';
 import { useSpeech } from '../../hooks/useSpeech';
+import { videoAvailable } from '../../lib/media';
 import { useWake, wakeRecorder } from '../../hooks/useWake';
 import type {
   A2uiNode,
@@ -161,6 +162,9 @@ export function InputArea() {
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
   const imageMode = useAppStore((s) => s.imageMode);
   const setImageMode = useAppStore((s) => s.setImageMode);
+  const videoMode = useAppStore((s) => s.videoMode);
+  const setVideoMode = useAppStore((s) => s.setVideoMode);
+  const videoShown = videoAvailable(useAppStore((s) => s.media));
   const corpusSync = useResearchCorpusSync(deepResearch);
   // Only a first question goes to Deep Research (`deepResearchFits`); later the chat answers.
   const researchShown = deepResearch && messages.length === 0;
@@ -543,6 +547,7 @@ export function InputArea() {
         {
           model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens,
           ...(imageMode ? { use_tool: 'image_generate' } : {}),
+          ...(videoMode ? { use_tool: 'video_generate' } : {}),
         },
         controller.signal,
       )) {
@@ -612,6 +617,7 @@ export function InputArea() {
               tc.latency = data.latency;
               tc.result = data.result;
               if (typeof data.metadata?.image === 'string') tc.image = data.metadata.image;
+              if (typeof data.metadata?.video === 'string') tc.video = data.metadata.video;
               if (typeof data.metadata?.document === 'string') {
                 tc.document = data.metadata.document;
                 tc.title = typeof data.metadata.title === 'string' ? data.metadata.title : '';
@@ -785,6 +791,7 @@ export function InputArea() {
     resetStream,
     deepResearch,
     imageMode,
+    videoMode,
     temperature,
     maxTokens,
   ]);
@@ -877,6 +884,21 @@ export function InputArea() {
             <ImageIcon size={12} />
             Image
           </button>
+          {(videoShown || videoMode) && (
+            <button
+              type="button"
+              onClick={() => setVideoMode(!videoMode)}
+              disabled={streamState.isStreaming}
+              aria-pressed={videoMode}
+              data-video-mode
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs transition-colors cursor-pointer disabled:cursor-default disabled:opacity-50"
+              style={chipStyle(videoMode)}
+              title={videoMode ? 'Video: on, each message makes a short video' : 'Video: off'}
+            >
+              <VideoIcon size={12} />
+              Video
+            </button>
+          )}
         </div>
         {deepResearch && corpusSync.syncing && corpusSync.itemsSynced > 0 && (
           <div
