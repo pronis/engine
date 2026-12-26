@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { carryPictures, loadPictures } from './pictures';
-import type { Media } from './media';
+import { videoAvailable, type Media } from './media';
 import type {
   A2uiNode,
   Conversation,
@@ -650,7 +650,9 @@ export const useAppStore = create<AppState>((set, get) => {
     videoMode: false,
     setVideoMode: (on: boolean) => set(on ? { videoMode: true, imageMode: false, deepResearch: false } : { videoMode: false }),
     media: null,
-    setMedia: (media: Media | null) => set({ media }),
+    setMedia: (media: Media | null) =>
+      // A Video mode that outlives the model would send messages the door refuses.
+      set(videoAvailable(media) ? { media } : { media, videoMode: false }),
 
     // ── Composer draft ────────────────────────────────────────────
     composerDraft: '',

@@ -58,3 +58,17 @@ it('keeps the media block the door listed beside the models', async () => {
   store.getState().setMedia(media);
   expect(store.getState().media).toEqual(media);
 });
+
+it('Video mode turns off when the door says video is no longer available', async () => {
+  const store = (await import('./store')).useAppStore;
+  const video = (available: boolean) => ({ video: { model: 'Wan', running: true, available } });
+  store.getState().setMedia(video(true));
+  store.getState().setVideoMode(true);
+  store.getState().setMedia(video(true));
+  expect(store.getState().videoMode).toBe(true);
+  store.getState().setMedia(video(false));
+  expect(store.getState().videoMode).toBe(false);
+  store.getState().setVideoMode(true);
+  store.getState().setMedia(null);
+  expect(store.getState().videoMode).toBe(false);
+});
