@@ -24,6 +24,14 @@ describe('model picker lines for pictures and videos', () => {
     expect(only).not.toContain('Videos');
   });
 
+  it('says so when the box has no video model, and "not loaded" only for a named one', () => {
+    const html = renderToStaticMarkup(
+      <MediaLines media={{ video: { model: '', running: false, available: false } }} />,
+    );
+    expect(html).toContain('Videos: no video model on the box');
+    expect(html).not.toContain('not loaded');
+  });
+
   it('shows nothing without a media block', () => {
     expect(renderToStaticMarkup(<MediaLines media={null} />)).toBe('');
   });

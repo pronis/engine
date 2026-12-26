@@ -1,7 +1,10 @@
 import type { Media, MediaEntry } from '../lib/media';
 
-const line = (label: string, e?: MediaEntry) =>
-  e ? <span key={label}>{label}: {e.model} ({e.running ? 'running' : 'not loaded'})</span> : null;
+const line = (label: string, e?: MediaEntry) => {
+  if (!e) return null;
+  if (!e.model) return <span key={label}>{label}: no {label === 'Videos' ? 'video' : 'picture'} model on the box</span>;
+  return <span key={label}>{label}: {e.model} ({e.running ? 'running' : 'not loaded'})</span>;
+};
 
 /** The picker's footer: which models make pictures and videos, from the door's listing. */
 export function MediaLines({ media }: { media: Media | null }) {
