@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ANDROID_ACCENT, ANDROID_SMALL_ICON } from './answer-notify';
+import { ANDROID_ACCENT, ANDROID_LARGE_ICON, ANDROID_SMALL_ICON } from './answer-notify';
 
 const sources = Object.entries(
   import.meta.glob<string>('../../src-tauri-android/gen/android/app/src/main/java/com/openjarvis/staff/*.kt', {
@@ -15,6 +15,9 @@ const drawable = Object.values(
     eager: true,
   }),
 )[0];
+const face = Object.keys(
+  import.meta.glob('../../src-tauri-android/gen/android/app/src/main/res/drawable-nodpi/ic_face_large.png', { query: '?url', eager: true }),
+);
 const colors = Object.values(
   import.meta.glob<string>('../../src-tauri-android/gen/android/app/src/main/res/values/colors.xml', {
     query: '?raw',
@@ -37,6 +40,11 @@ describe('Android notification small icon', () => {
     // call sites only: the `private fun notice(` definition is not one
     expect(service.match(/(?<!fun )\bnotice\(/g)!.length).toBe(5);
     expect(sources.some(({ text }) => text.includes('applicationInfo.icon'))).toBe(false);
+  });
+
+  it('the full-colour face the notifications show beside the text ships as a drawable', () => {
+    expect(face).toHaveLength(1);
+    expect(ANDROID_LARGE_ICON).toBe('ic_face_large');
   });
 
   it('the glyph is white on transparent only', () => {

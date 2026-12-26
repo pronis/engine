@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -337,9 +338,11 @@ class KeepAliveService : Service() {
   }
 
   // Every notification starts here: the status bar shows only the white-on-transparent glyph
-  // (res/drawable/ic_stat_pronis.xml), never the launcher icon, which Android draws as a blob.
+  // (res/drawable/ic_stat_pronis.xml), never the launcher icon, which Android draws as a blob;
+  // the full-colour face (res/drawable-nodpi/ic_face_large.png) is the picture beside the text.
   private fun notice(channel: String) = NotificationCompat.Builder(this, channel)
     .setSmallIcon(R.drawable.ic_stat_pronis)
+    .setLargeIcon(BitmapFactory.decodeResource(resources, R.drawable.ic_face_large))
     .setColor(ContextCompat.getColor(this, R.color.pronis_accent))
 
   private fun shown(kind: Int): Set<String> =

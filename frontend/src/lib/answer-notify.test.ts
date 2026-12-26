@@ -54,6 +54,7 @@ describe('notifyAnswerReady', () => {
       body: 'bash · coder',
       icon: 'ic_stat_pronis',
       iconColor: '#00E5CC',
+      largeIcon: 'ic_face_large',
     });
     vi.unstubAllEnvs();
   });
