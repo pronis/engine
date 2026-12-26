@@ -1,0 +1,317 @@
+// The Events and news page's data, end to end through the real Talk socket code: talkLive and
+// connectTalk run as shipped, and a fake box behind a fake WebSocket answers each frame the way
+// surface does with the prospects addon's handlers (prospects/surface_tests/test_handlers.py).
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('./answer-notify', () => ({ notifyWhenAway: async () => {}, ANSWER_READY_TITLE: 'Answer ready' }));
+vi.mock('./api', () => ({ getBase: () => 'https://door.example/agent', getApiKey: () => 'token-one' }));
+vi.mock('./ownerGate', () => ({ approvalsOverTalk: () => true }));
+vi.mock('./sources', () => ({ registry: { refresh: async () => {} } }));
+vi.mock('./store', () => ({ useAppStore: { getState: () => ({ pushNotification: () => {} }) } }));
+
+type Frame = Record<string, unknown>;
+
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  static OPEN = 1;
+  readyState = 0;
+  sent: Frame[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((m: { data: string }) => void) | null = null;
+  onclose: ((e: { code: number; reason: string }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) { FakeSocket.all.push(this); }
+  send(s: string) {
+    const frame = JSON.parse(s) as Frame;
+    this.sent.push(frame);
+    box.answer?.(this, frame);
+  }
+  close() { this.readyState = 3; }
+  open() { this.readyState = 1; this.onopen?.(); }
+  say(frame: Frame) { this.onmessage?.({ data: JSON.stringify(frame) }); }
+}
+
+// What store.read hands back for the handler test's SUGGESTED store: ids folded in, a null start
+// kept, the calendar clash added by core.apply_calendar.
+const E1 = {
+  id: 'e1', title: 'BruSec Meetup', url: 'https://b.example/brusec', date: '2999-01-01', start: '19:00', end: '21:00',
+  where: 'Brussels', cost: 'free', category: 'security', score: 8, why: 'A local security meetup you go to.',
+  status: 'pending', found: '2026-12-20T08:00:00+00:00', clash: 'Dentist',
+};
+const E2 = {
+  id: 'e2', title: 'Jazz night', url: 'https://j.example/', date: '2999-01-02', start: null, end: null,
+  where: 'Flagey', score: 6, why: 'Small live music.', status: 'accepted',
+};
+const NEWS = {
+  items: [], total: 3, feeds: [],
+  drawer: { day: '2026-12-26', today: true, items: [
+    { url: 'https://n.example/a', title: 'A patch for the bug', feed: 'https://feeds.example/rss', published: '2026-12-26T07:00:00Z',
+      graded: '2026-12-26', score: 8, why: 'It touches your stack.', kept: true, same_as: '' },
+  ] },
+};
+const custom = (name: string, value: unknown) => ({ type: 'CUSTOM', threadId: 's', timestamp: 1, name, value });
+
+// The box: null leaves a frame unanswered (an older door drops it).
+const box: { answer: ((ws: FakeSocket, f: Frame) => void) | null } = { answer: null };
+let store: Record<string, typeof E1 | typeof E2>;
+const read = () => ({
+  pending: Object.values(store).filter((e) => e.status === 'pending'),
+  accepted: Object.values(store).filter((e) => e.status === 'accepted'),
+});
+const surface = (ws: FakeSocket, f: Frame) => {
+  if (f.type === 'prospects.suggestions') ws.say(custom('prospects.read', read()));
+  else if (f.type === 'prospects.news') ws.say(custom('prospects.news', NEWS));
+  else if (f.type === 'prospects.answer') {
+    const e = store[String(f.id)];
+    if (!e) return ws.say(custom('prospects.read', { error: 'no such suggestion' }));
+    store[String(f.id)] = { ...e, status: String(f.status) } as typeof E1;
+    ws.say(custom('prospects.read', read()));
+  }
+};
+
+async function boot() {
+  const live = await import('./talkLive');
+  const prospects = await import('./prospects');
+  live.startTalk();
+  const ws = FakeSocket.all[0];
+  ws.open();
+  ws.say({ type: 'STATE_SNAPSHOT', snapshot: {} });
+  return { live, prospects, ws };
+}
+
+describe('the Events and news page over the Talk socket', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('window', { location: { pathname: '/events' } });
+    store = { e1: { ...E1 }, e2: { ...E2 } };
+    box.answer = surface;
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it('lists the suggestions and the news, accepts one, and the card moves to the accepted list', async () => {
+    const { live, prospects, ws } = await boot();
+    prospects.loadProspects();
+    let s = prospects.currentProspects();
+    expect(s.events).toBe('ready');
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.pending[0]).toMatchObject({ where: 'Brussels', clash: 'Dentist', why: 'A local security meetup you go to.' });
+    expect(s.accepted.map((e) => e.id)).toEqual(['e2']);
+    expect(s.news).toBe('ready');
+    expect(s.clippings.map((c) => c.title)).toEqual(['A patch for the bug']);
+
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    expect(ws.sent.filter((f) => f.type === 'prospects.answer')).toEqual([{ type: 'prospects.answer', id: 'e1', status: 'accepted' }]);
+    s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.failed).toBeNull();
+    expect(s.pending).toEqual([]);
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+    // None of it reached the Talk thread, where a stray frame reads as an error.
+    expect(live.currentTalk().talk.error).toBeFalsy();
+  });
+
+  it('takes one answer at a time: a second press while the first is out sends nothing', async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    expect(prospects.currentProspects().answering).toBe('e1');
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
+    expect(prospects.answerSuggestion('e1', 'refused')).toBe(false);
+    expect(ws.sent.filter((f) => f.type === 'prospects.answer')).toHaveLength(1);
+  });
+
+  it('shows a refused answer on its card and keeps the list', async () => {
+    const { prospects } = await boot();
+    prospects.loadProspects();
+    delete store.e1; // answered elsewhere and gone from the store meanwhile
+    prospects.answerSuggestion('e1', 'refused');
+    const s = prospects.currentProspects();
+    expect(s.failed).toEqual({ id: 'e1', message: 'no such suggestion' });
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.answering).toBeNull();
+  });
+
+  it('says the addon is off when the box refuses its kinds', async () => {
+    // A box without the addon: no handler, so the default owner rule refuses the phone.
+    box.answer = (ws, f) => {
+      if (String(f.type).startsWith('prospects.')) ws.say(custom('refused', { type: f.type, error: `principal 'phone' may not send '${String(f.type)}'` }));
+    };
+    const { live, prospects } = await boot();
+    prospects.loadProspects();
+    const s = prospects.currentProspects();
+    expect(s.events).toBe('off');
+    expect(s.news).toBe('off');
+    expect(live.currentTalk().talk.error).toBeFalsy();
+  });
+
+  it('a Talk refusal still reaches the Talk page', async () => {
+    const { live, ws } = await boot();
+    await import('./prospects');
+    ws.say(custom('refused', { type: 'talk.delete', error: 'no' }));
+    expect(live.currentTalk().talk.error).toBe('no');
+  });
+
+  it('says the box did not answer when an older door drops the frames, and an answer gives up too', async () => {
+    const { prospects } = await boot();
+    box.answer = null;
+    prospects.loadProspects();
+    expect(prospects.currentProspects().events).toBe('loading');
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    let s = prospects.currentProspects();
+    expect(s.events).toBe('unreachable');
+    expect(s.news).toBe('unreachable');
+    expect(s.note).toMatch(/did not answer/);
+
+    box.answer = surface;
+    prospects.loadProspects();
+    box.answer = null;
+    prospects.answerSuggestion('e1', 'accepted');
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.failed?.id).toBe('e1');
+  });
+
+  it("a list read still out when an answer goes is answered first, and only the answer's reply ends the save", async () => {
+    const { prospects, ws } = await boot();
+    const queue: Frame[] = [];
+    box.answer = (_, f) => { queue.push(f); };
+    prospects.loadProspects();
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS); // the read gave up, so the buttons are back
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    const reply = () => surface(ws, queue.shift() as Frame);
+    reply(); // the old list, read before the answer
+    expect(prospects.currentProspects().answering).toBe('e1');
+    reply(); // the news
+    reply(); // the answer
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+  });
+
+  it("a read after an answer gave up clears the card's warning", async () => {
+    const { prospects } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    prospects.answerSuggestion('e1', 'accepted');
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    expect(prospects.currentProspects().failed?.id).toBe('e1');
+    box.answer = surface;
+    prospects.loadProspects();
+    expect(prospects.currentProspects().failed).toBeNull();
+  });
+
+  it("keeps the socket's own reason when it drops with a read out", async () => {
+    const { prospects, ws } = await boot();
+    box.answer = null;
+    prospects.loadProspects();
+    ws.readyState = 3;
+    ws.onclose?.({ code: 1006, reason: '' });
+    prospects.loadProspects();
+    const note = prospects.currentProspects().note;
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    expect(prospects.currentProspects().note).toBe(note);
+    expect(note).not.toMatch(/older release/);
+  });
+
+  it('a read lost before the next load is not counted against a later answer', async () => {
+    const { prospects } = await boot();
+    box.answer = null;
+    prospects.loadProspects(); // dropped: an old door, or a socket that lost it
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    box.answer = surface;
+    prospects.loadProspects();
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+  });
+
+  it("a lost read's late reply, after the next load sent its own read, is not taken for an answer's reply", async () => {
+    const { prospects, ws } = await boot();
+    const queue: Frame[] = [];
+    box.answer = (_, f) => { queue.push(f); };
+    prospects.loadProspects();
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS); // the read gave up, its reply is still on the way
+    prospects.loadProspects();
+    const sentReads = ws.sent.filter((f) => f.type === 'prospects.suggestions');
+    expect(sentReads).toHaveLength(2);
+    ws.say(custom('prospects.read', read())); // the first read's late reply
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    ws.say(custom('prospects.read', read())); // the second read's reply: the old list, not the answer's
+    expect(prospects.currentProspects().answering).toBe('e1');
+    store.e1 = { ...E1, status: 'accepted' } as typeof E1;
+    ws.say(custom('prospects.read', read())); // the answer's reply
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+  });
+
+  it('takes an undone accept back even when the calendar already holds that event and hides it', async () => {
+    const { prospects } = await boot();
+    prospects.loadProspects();
+    box.answer = (ws, f) => {
+      if (f.type !== 'prospects.answer') return surface(ws, f);
+      store.e2 = { ...E2, status: 'pending' } as typeof E2;
+      // core.apply_calendar drops a pending card whose title the calendar holds that day
+      ws.say(custom('prospects.read', { pending: [], accepted: [] }));
+    };
+    expect(prospects.answerSuggestion('e2', 'pending')).toBe(true);
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.failed).toBeNull();
+  });
+
+  it('while an undo is out, a read still showing the card accepted, or an error with empty lists, is not its reply', async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = (_, f) => { if (f.type !== 'prospects.answer') surface(ws, f); };
+    expect(prospects.answerSuggestion('e2', 'pending')).toBe(true);
+    ws.say(custom('prospects.read', read())); // an older read: e2 still accepted
+    expect(prospects.currentProspects().answering).toBe('e2');
+    ws.say(custom('prospects.read', { error: 'store unreadable', pending: [], accepted: [] }));
+    expect(prospects.currentProspects().answering).toBe('e2');
+  });
+
+  it('while a refuse is out, an error reply with empty lists is not its reply', async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = (_, f) => { if (f.type !== 'prospects.answer') surface(ws, f); };
+    expect(prospects.answerSuggestion('e1', 'refused')).toBe(true);
+    ws.say(custom('prospects.read', { error: 'store unreadable', pending: [], accepted: [] }));
+    expect(prospects.currentProspects().answering).toBe('e1');
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    expect(prospects.currentProspects().failed?.id).toBe('e1');
+  });
+
+  it("forgets the last box's lists when the Talk session ends", async () => {
+    const { live, prospects } = await boot();
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toHaveLength(1);
+    live.stopTalk();
+    const s = prospects.currentProspects();
+    expect(s.pending).toEqual([]);
+    expect(s.clippings).toEqual([]);
+    expect(s.events).toBe('loading');
+  });
+
+  it('is unreachable at once with the socket down, and an answer is not sent', async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    ws.readyState = 3;
+    ws.onclose?.({ code: 1006, reason: '' });
+    prospects.loadProspects();
+    expect(prospects.currentProspects().events).toBe('unreachable');
+    // What was read before stays on screen while the box is away.
+    expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
+    expect(prospects.currentProspects().failed?.id).toBe('e1');
+  });
+});

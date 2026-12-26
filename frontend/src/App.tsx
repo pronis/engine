@@ -30,6 +30,7 @@ import { followOwner, useOwner, useOwnerBase, watchOwner, yesWasFirstAnswer } fr
 
 // The Talk code ships in every build but loads only for the box's owner (the route below is mounted only then).
 const TalkPage = lazy(() => import('./pages/TalkPage'));
+const ProspectsPage = lazy(() => import('./pages/ProspectsPage'));
 
 export default function App() {
   // The owner's Talk socket opens once the door says this person owns the box (or at once in the
@@ -44,7 +45,7 @@ export default function App() {
   const navigate = useNavigate();
   const wasOwner = useRef(owner);
   useEffect(() => {
-    // The Talk route goes with the owner view: leave it rather than show a blank page.
+    // The owner routes go with the owner view: leave them rather than show a blank page.
     if (leavesTalk(wasOwner.current, owner, window.location.pathname)) navigate('/', { replace: true });
     wasOwner.current = owner;
   }, [owner, navigate]);
@@ -318,6 +319,7 @@ export default function App() {
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="agents" element={<AgentsPage />} />
           {owner && <Route path="talk" element={<Suspense fallback={null}><TalkPage /></Suspense>} />}
+          {owner && <Route path="events" element={<Suspense fallback={null}><ProspectsPage /></Suspense>} />}
         </Route>
       </Routes>
       <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} closeButton />
