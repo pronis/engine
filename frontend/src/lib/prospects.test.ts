@@ -221,6 +221,19 @@ describe('the Events and news page over the Talk socket', () => {
     expect(note).not.toMatch(/older release/);
   });
 
+  it('a read lost before the next load is not counted against a later answer', async () => {
+    const { prospects } = await boot();
+    box.answer = null;
+    prospects.loadProspects(); // dropped: an old door, or a socket that lost it
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    box.answer = surface;
+    prospects.loadProspects();
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+  });
+
   it("forgets the last box's lists when the Talk session ends", async () => {
     const { live, prospects } = await boot();
     prospects.loadProspects();

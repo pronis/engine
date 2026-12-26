@@ -65,8 +65,8 @@ let state = initial;
 const listeners = new Set<() => void>();
 const timers: Partial<Record<'events' | 'news' | 'answer', ReturnType<typeof setTimeout>>> = {};
 /** List reads sent and not yet answered (one may outlive its wait): the box replies in order. */
-// shortcut: a read the box never answers on a live socket stays counted, so the next answer's reply is
-// taken for it and that answer reports "may not be saved" once; a dropped socket resets the count.
+// shortcut: a read that gave up and is never answered stays counted until the next load, so an answer
+// pressed before then has its reply taken for that read and reports "may not be saved" once.
 let reads = 0;
 
 function set(next: Partial<Prospects>): void {
@@ -89,7 +89,6 @@ function take(frame: Frame): boolean {
     // A list read sent before the answer replies first, and its list is older than the answer.
     if (reads > 0) {
       reads -= 1;
-      if (reads === 0) clearTimeout(timers.events);
       if (state.answering) return true;
     } else if (state.answering) {
       clearTimeout(timers.answer);
@@ -104,6 +103,7 @@ function take(frame: Frame): boolean {
       events: 'ready', pending: list(value.pending), accepted: list(value.accepted), eventsNote: String(value.error ?? ''),
       answering: null, note: '', failed: null,
     });
+    clearTimeout(timers.events);
     return true;
   }
   if (frame.name === 'prospects.news') {
@@ -151,6 +151,9 @@ export function loadProspects(): void {
   // A list read while an answer is out would be taken for the answer's reply.
   // A second Refresh while a read is out asks nothing more.
   const readOut = state.events === 'loading' && reads > 0;
+  // A read past its wait by the next load is taken as lost (a dropped socket, an old door), so the
+  // count cannot drift across visits and swallow a later answer's reply.
+  if (!readOut && !state.answering) reads = 0;
   if (!state.answering && !readOut && !ask('events', 'prospects.suggestions')) return away('The box is not connected.');
   ask('news', 'prospects.news');
 }
