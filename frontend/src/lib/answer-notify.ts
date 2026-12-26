@@ -2,6 +2,9 @@ import { stripThinkTags } from './message-text';
 
 export const ANSWER_READY_TITLE = 'Answer ready';
 const BODY_MAX = 100;
+/** The drawable and accent the Android shell tints its small notification icon with. */
+export const ANDROID_SMALL_ICON = 'ic_stat_pronis';
+export const ANDROID_ACCENT = '#00E5CC';
 
 /** Rough plain text of a markdown answer: enough for a one-line preview, not a parser. */
 export function previewText(markdown: string): string {
@@ -116,7 +119,8 @@ export async function notifyWhenAway(
       '@tauri-apps/plugin-notification'
     );
     if (!(await isPermissionGranted()) && (await requestPermission()) !== 'granted') return;
-    sendNotification({ title, body });
+    // Android draws a default icon unless it names its own (res/drawable/ic_stat_pronis.xml).
+    sendNotification({ title, body, icon: ANDROID_SMALL_ICON, iconColor: ANDROID_ACCENT });
   } catch {
     // a notification is a courtesy; never break the caller over it
   }

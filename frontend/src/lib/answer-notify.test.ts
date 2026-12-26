@@ -41,7 +41,12 @@ describe('notifyAnswerReady', () => {
     setTauri(true);
     setFocus(false, 'hidden');
     await notifyWhenAway('Approval waiting', 'bash · coder');
-    expect(send).toHaveBeenCalledWith({ title: 'Approval waiting', body: 'bash · coder' });
+    expect(send).toHaveBeenCalledWith({
+      title: 'Approval waiting',
+      body: 'bash · coder',
+      icon: 'ic_stat_pronis',
+      iconColor: '#00E5CC',
+    });
   });
 
   it('stays silent while focused', async () => {

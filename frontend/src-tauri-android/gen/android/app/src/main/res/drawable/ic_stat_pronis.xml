@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Pronis face (the launcher icon's ring, eyes and mouth) as a status-bar glyph: Android keeps
+     only this shape's alpha and tints it, so every colour here is white on transparent. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:pathData="M2.5,12a9.5,9.5 0 1,0 19,0a9.5,9.5 0 1,0 -19,0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M7.1,11.9a1.7,1.15 0 1,0 3.4,0a1.7,1.15 0 1,0 -3.4,0zM13.5,11.9a1.7,1.15 0 1,0 3.4,0a1.7,1.15 0 1,0 -3.4,0z" />
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.1"
+        android:strokeLineCap="round"
+        android:pathData="M10,16h4" />
+</vector>

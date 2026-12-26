@@ -15,6 +15,7 @@ import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -72,8 +73,7 @@ class KeepAliveService : Service() {
           description = "An answer to what you asked in Talk arrived while the app was in the background."
         })
     }
-    val notification: Notification = NotificationCompat.Builder(this, CHANNEL)
-      .setSmallIcon(applicationInfo.icon)
+    val notification: Notification = notice(CHANNEL)
       .setContentTitle("${getString(R.string.app_name)} connected")
       .setContentText("Approvals reach you while the app is in the background.")
       .setContentIntent(openApp())
@@ -284,8 +284,7 @@ class KeepAliveService : Service() {
   private fun answered() {
     naming = false
     if (inFront) return
-    val notification = NotificationCompat.Builder(this, ANSWERS)
-      .setSmallIcon(applicationInfo.icon)
+    val notification = notice(ANSWERS)
       .setContentTitle("Answer ready")
       .setContentText(current?.let { titles[it] } ?: "Talk")
       .setContentIntent(openTalk())
@@ -322,8 +321,7 @@ class KeepAliveService : Service() {
   private fun asked(id: String, label: String?, again: Boolean) {
     questions[id] = label ?: ""
     if (!again && id in shown(QUESTION_ID)) return
-    val notification = NotificationCompat.Builder(this, APPROVALS)
-      .setSmallIcon(applicationInfo.icon)
+    val notification = notice(APPROVALS)
       .setContentTitle("Question waiting")
       .setContentText(label ?: "Claude Code asks you a question")
       .setContentIntent(openApp())
@@ -337,6 +335,12 @@ class KeepAliveService : Service() {
       // notifications not allowed; the question waits in the terminal
     }
   }
+
+  // Every notification starts here: the status bar shows only the white-on-transparent glyph
+  // (res/drawable/ic_stat_pronis.xml), never the launcher icon, which Android draws as a blob.
+  private fun notice(channel: String) = NotificationCompat.Builder(this, channel)
+    .setSmallIcon(R.drawable.ic_stat_pronis)
+    .setColor(ContextCompat.getColor(this, R.color.pronis_accent))
 
   private fun shown(kind: Int): Set<String> =
     try {
@@ -364,12 +368,10 @@ class KeepAliveService : Service() {
   private fun card(row: JSONObject, id: String, note: String?): NotificationCompat.Builder {
     val text = ApprovalCard.of(row)
     val body = (listOfNotNull(note) + text.lines).joinToString("\n")
-    val hidden = NotificationCompat.Builder(this, APPROVALS)
-      .setSmallIcon(applicationInfo.icon)
+    val hidden = notice(APPROVALS)
       .setContentTitle("${getString(R.string.app_name)} needs your approval")
       .build()
-    return NotificationCompat.Builder(this, APPROVALS)
-      .setSmallIcon(applicationInfo.icon)
+    return notice(APPROVALS)
       .setContentTitle(text.title)
       .setContentText(note ?: text.summary)
       .setStyle(NotificationCompat.BigTextStyle().bigText(body))

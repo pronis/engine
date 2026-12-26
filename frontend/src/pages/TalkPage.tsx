@@ -207,6 +207,8 @@ export default function TalkPage() {
         <textarea
           value={draft}
           rows={1}
+          // Opening the app lands in the live talk with the cursor in the box, as a message app does.
+          autoFocus
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
