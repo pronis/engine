@@ -234,6 +234,26 @@ describe('the Events and news page over the Talk socket', () => {
     expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
   });
 
+  it("a lost read's late reply, after the next load sent its own read, is not taken for an answer's reply", async () => {
+    const { prospects, ws } = await boot();
+    const queue: Frame[] = [];
+    box.answer = (_, f) => { queue.push(f); };
+    prospects.loadProspects();
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS); // the read gave up, its reply is still on the way
+    prospects.loadProspects();
+    const sentReads = ws.sent.filter((f) => f.type === 'prospects.suggestions');
+    expect(sentReads).toHaveLength(2);
+    ws.say(custom('prospects.read', read())); // the first read's late reply
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+    ws.say(custom('prospects.read', read())); // the second read's reply: the old list, not the answer's
+    expect(prospects.currentProspects().answering).toBe('e1');
+    store.e1 = { ...E1, status: 'accepted' } as typeof E1;
+    ws.say(custom('prospects.read', read())); // the answer's reply
+    const s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+  });
+
   it("forgets the last box's lists when the Talk session ends", async () => {
     const { live, prospects } = await boot();
     prospects.loadProspects();

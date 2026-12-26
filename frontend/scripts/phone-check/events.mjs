@@ -3,7 +3,7 @@
 // "Coming up", the keyboard order, and any element wider than the screen.
 // Usage: node events.mjs <chrome> <url> <outdir> <chatlog> [width] [label]   (url is the app root, e.g. http://127.0.0.1:5191/)
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -12,6 +12,7 @@ const width = Number(w);
 const port = 9341;
 const profile = mkdtempSync(join(tmpdir(), 'events-check-'));
 const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+const cleanup = () => { proc.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true }); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   let target;
@@ -46,7 +47,7 @@ try {
   await shot(`${label}-menu`);
   const entry = await ev(`${navButtons}.some((b) => b.textContent.trim() === 'Events and news')`);
   console.log('menu entry', entry);
-  if (!entry) { proc.kill('SIGKILL'); process.exit(0); } // process.exit skips finally // the build before this change: the menu is the whole "before"
+  if (!entry) { cleanup(); process.exit(0); } // process.exit skips finally; the build before this change has only the menu, which is the whole "before"
   await ev(`${navButtons}.find((b) => b.textContent.trim() === 'Events and news').click()`);
   // Up to 20 s: an unanswered read gives up after 15 (prospects.ts ANSWER_WAIT_MS).
   for (let i = 0; i < 80 && !(await ev(`!!document.querySelector('[data-prospects]') && !document.querySelector('[data-prospects] [aria-busy="true"]')`)); i++) await sleep(250);
@@ -68,7 +69,7 @@ try {
   }
   console.log('tab order', JSON.stringify(order));
   console.log('focus ring', await ev(`getComputedStyle(document.activeElement).outlineStyle + ' ' + getComputedStyle(document.activeElement).outlineWidth`));
-  if (!(await ev(`document.querySelectorAll('[data-suggestion]').length`))) { proc.kill('SIGKILL'); process.exit(0); } // process.exit skips finally
+  if (!(await ev(`document.querySelectorAll('[data-suggestion]').length`))) { cleanup(); process.exit(0); } // process.exit skips finally
   // Accept the first card, pressed twice at once: one answer frame, the buttons held meanwhile.
   const first = await ev(`document.querySelector('[data-suggestion]').dataset.suggestion`);
   await ev(`(() => { const b = document.querySelector('[data-suggestion="${first}"] button[aria-label^="Accept"]'); b.click(); b.click(); })()`);
@@ -82,5 +83,5 @@ try {
   await shot(`${label}-accepted`, true);
   ws.close();
 } finally {
-  proc.kill('SIGKILL');
+  cleanup();
 }

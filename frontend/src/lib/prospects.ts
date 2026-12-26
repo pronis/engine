@@ -64,10 +64,8 @@ const initial: Prospects = {
 let state = initial;
 const listeners = new Set<() => void>();
 const timers: Partial<Record<'events' | 'news' | 'answer', ReturnType<typeof setTimeout>>> = {};
-/** List reads sent and not yet answered (one may outlive its wait): the box replies in order. */
-// shortcut: a read that gave up and is never answered stays counted until the next load, so an answer
-// pressed before then has its reply taken for that read and reports "may not be saved" once.
-let reads = 0;
+/** The answer on its way: replies carry no id, so its reply is the one whose lists show the new status. */
+let asked: { id: string; status: 'accepted' | 'refused' | 'pending' } | null = null;
 
 function set(next: Partial<Prospects>): void {
   state = { ...state, ...next };
@@ -86,18 +84,23 @@ function take(frame: Frame): boolean {
   if (frame?.type !== 'CUSTOM') return false;
   const value = frame.value ?? {};
   if (frame.name === 'prospects.read') {
-    // A list read sent before the answer replies first, and its list is older than the answer.
-    if (reads > 0) {
-      reads -= 1;
-      if (state.answering) return true;
-    } else if (state.answering) {
-      clearTimeout(timers.answer);
-      const id = state.answering;
+    if (state.answering && asked) {
+      const pending = list<Suggestion>(value.pending);
+      const accepted = list<Suggestion>(value.accepted);
       // A refused answer (the id is gone, a bad status) comes back as an error alone: the list stays.
       if (value.error && !Array.isArray(value.pending)) {
-        set({ answering: null, failed: { id, message: String(value.error) } });
+        clearTimeout(timers.answer);
+        set({ answering: null, failed: { id: asked.id, message: String(value.error) } });
         return true;
       }
+      const now = pending.some((e) => e.id === asked!.id) ? 'pending' : accepted.some((e) => e.id === asked!.id) ? 'accepted' : 'refused';
+      // A list read before the answer (even one that outlived its wait) shows the old status: not the answer's reply.
+      if (now !== asked.status) {
+        clearTimeout(timers.events);
+        if (state.events === 'loading') set({ events: 'ready', pending, accepted, eventsNote: String(value.error ?? ''), note: '' });
+        return true;
+      }
+      clearTimeout(timers.answer);
     }
     set({
       events: 'ready', pending: list(value.pending), accepted: list(value.accepted), eventsNote: String(value.error ?? ''),
@@ -119,7 +122,6 @@ function take(frame: Frame): boolean {
   const kind = String(value.type ?? '');
   if (!kind.startsWith('prospects.')) return false;
   if (kind === 'prospects.suggestions') {
-    reads = Math.max(0, reads - 1);
     clearTimeout(timers.events);
     set({ events: 'off' });
   } else if (kind === 'prospects.news') {
@@ -142,19 +144,13 @@ export function loadProspects(): void {
     // The socket is gone: nothing sent on it will be answered.
     clearTimeout(timers.events);
     clearTimeout(timers.news);
-    reads = 0;
     set({ events: 'unreachable', news: 'unreachable', note });
   };
   // The page asks again once the socket is live (ProspectsPage follows the status).
   if (status === 'connecting') return set({ events: 'loading', news: 'loading' });
   if (status !== 'live') return away(reason || 'The box is not connected.');
   // A list read while an answer is out would be taken for the answer's reply.
-  // A second Refresh while a read is out asks nothing more.
-  const readOut = state.events === 'loading' && reads > 0;
-  // A read past its wait by the next load is taken as lost (a dropped socket, an old door), so the
-  // count cannot drift across visits and swallow a later answer's reply.
-  if (!readOut && !state.answering) reads = 0;
-  if (!state.answering && !readOut && !ask('events', 'prospects.suggestions')) return away('The box is not connected.');
+  if (!state.answering && !ask('events', 'prospects.suggestions')) return away('The box is not connected.');
   ask('news', 'prospects.news');
 }
 
@@ -162,9 +158,7 @@ export function loadProspects(): void {
 function ask(key: 'events' | 'news', type: string): boolean {
   set({ [key]: 'loading' });
   wait(key, () => set({ [key]: 'unreachable', note: NO_ANSWER }));
-  if (key === 'events') reads += 1;
   if (sendTalk({ type })) return true;
-  if (key === 'events') reads -= 1;
   clearTimeout(timers[key]);
   return false;
 }
@@ -172,6 +166,7 @@ function ask(key: 'events' | 'news', type: string): boolean {
 /** Accept, refuse or take back one suggestion, as the cockpit's buttons do; false when nothing was sent. */
 export function answerSuggestion(id: string, status: 'accepted' | 'refused' | 'pending'): boolean {
   if (state.answering || state.events === 'loading') return false;
+  asked = { id, status };
   set({ answering: id, failed: null });
   wait('answer', () => set({ answering: null, failed: { id, message: 'The box did not answer, so this may not be saved. Refresh to see.' } }));
   if (sendTalk({ type: 'prospects.answer', id, status })) return true;
@@ -190,7 +185,7 @@ export const currentProspects = (): Prospects => state;
 /** Forget the last box's lists: the Talk session ended or moved to another door. */
 export function resetProspects(): void {
   for (const t of Object.values(timers)) clearTimeout(t);
-  reads = 0;
+  asked = null;
   set(initial);
 }
 
