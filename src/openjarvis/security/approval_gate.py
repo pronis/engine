@@ -157,7 +157,12 @@ class ApprovalGate:
 
         # A call naming a secret path asks whatever the bar; of what was
         # remembered, only a deny answers it.
-        secret = names_secret(arguments)
+        # The target a taint ask appends stops the arguments parsing, so they are
+        # also read without it.
+        secret = names_secret(arguments) or any(
+            names_secret(arguments[: at.start()])
+            for at in re.finditer(r" \[target: ", arguments)
+        )
         # A private agent answers someone else: only the owner decides its calls,
         # each time (the bar and remembered rules skip a secret row, and only
         # ``always_ask_approvers`` may approve one); the card names who asks (D.131).

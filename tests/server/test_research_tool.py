@@ -64,7 +64,8 @@ def _events(response) -> list[dict]:
 
 
 @pytest.fixture(autouse=True)
-def _clean_taints():
+def _clean_taints(monkeypatch, tmp_path):
+    monkeypatch.setattr(chat_taint, "_path", lambda: tmp_path / "talk_taint.db")
     chat_taint._taints.clear()
     research_router._RUNS.clear()
     yield

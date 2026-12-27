@@ -284,6 +284,29 @@ def test_one_call_raises_one_card_naming_its_target(answer: bool) -> None:
     assert len(doc.calls) == (1 if answer else 0)
 
 
+def test_a_target_on_the_card_never_hides_a_secret_path(tmp_path, monkeypatch) -> None:
+    # The gate reads the arguments back from the card's text; the target after them
+    # must not stop it from finding a path written after a line break.
+    from openjarvis.security import approval_gate
+    from openjarvis.tools.approval_store import ApprovalStore
+
+    root = tmp_path / "keys"
+    monkeypatch.setattr(
+        "openjarvis.security.approval_policy.secret_roots", lambda: (str(root),)
+    )
+    store = ApprovalStore(db_path=str(tmp_path / "a.db"))
+    gate = approval_gate.ApprovalGate(store=store, timeout=0.0, poll_interval=0.01)
+    args = {"text": f"a\n{root}/token"}
+    for where in ("", " [target: a shared document]", " [target: x [target: y]"):
+        gate.confirm(
+            f"Allow execution of tool 'gdocs_append' with args {args}{where}?"
+            " [taint: chat]"
+        )
+    rows = store._conn.execute("SELECT payload FROM pending_actions").fetchall()
+    store.close()
+    assert [json.loads(r[0]).get("secret") for r in rows] == [True, True, True]
+
+
 @pytest.fixture
 def people(tmp_path):
     path = tmp_path / "people.txt"
