@@ -93,6 +93,8 @@ class ImageGenerateTool(BaseTool):
                 "required": ["prompt"],
             },
             category="media",
+            # Past the HTTP timeout, so the door's answer is what ends the call.
+            timeout_seconds=_TIMEOUT_S + 30,
             required_capabilities=["network:fetch"],
         )
 

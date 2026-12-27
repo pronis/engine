@@ -114,6 +114,15 @@ def _listing(count: int) -> str:
     ) + " (1 is the oldest)"
 
 
+def _door_timeout() -> float:
+    try:
+        return float(
+            os.environ.get("OPENJARVIS_VIDEO_TIMEOUT_S") or DEFAULT_TIMEOUT_S
+        )
+    except ValueError:
+        return DEFAULT_TIMEOUT_S
+
+
 def videos_dir() -> Path:
     from openjarvis.core.paths import get_config_dir
 
@@ -233,6 +242,8 @@ class VideoGenerateTool(BaseTool):
                 "required": ["prompt"],
             },
             category="media",
+            # Past the HTTP timeout, so the door's answer is what ends the call.
+            timeout_seconds=_door_timeout() + 30,
             required_capabilities=["network:fetch"],
         )
 
@@ -266,17 +277,11 @@ class VideoGenerateTool(BaseTool):
         import httpx
 
         try:
-            timeout = float(
-                os.environ.get("OPENJARVIS_VIDEO_TIMEOUT_S") or DEFAULT_TIMEOUT_S
-            )
-        except ValueError:
-            timeout = DEFAULT_TIMEOUT_S
-        try:
             resp = httpx.post(
                 f"{base}/videos/generations",
                 json=body,
                 headers=headers,
-                timeout=timeout,
+                timeout=_door_timeout(),
             )
         except httpx.TimeoutException:
             return fail(CODE_SENTENCES["video_timeout"])

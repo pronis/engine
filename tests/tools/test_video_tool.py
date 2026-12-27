@@ -418,3 +418,11 @@ class TestPictures:
         props = VideoGenerateTool().spec.parameters["properties"]
         # Always declared: the door's 400 says when the box's model takes none.
         assert "box may refuse" in props["last_frame"]["description"]
+
+
+def test_the_executor_waits_as_long_as_the_door_call(monkeypatch):
+    # The executor's 30 s default gave up on every video while the box kept rendering.
+    monkeypatch.delenv("OPENJARVIS_VIDEO_TIMEOUT_S", raising=False)
+    assert VideoGenerateTool().spec.timeout_seconds > 900
+    monkeypatch.setenv("OPENJARVIS_VIDEO_TIMEOUT_S", "2000")
+    assert VideoGenerateTool().spec.timeout_seconds > 2000

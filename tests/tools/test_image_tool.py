@@ -161,3 +161,8 @@ class TestImageGenerateTool:
     def test_to_openai_function(self):
         fn = ImageGenerateTool().to_openai_function()
         assert fn["function"]["name"] == "image_generate"
+
+
+def test_the_executor_waits_as_long_as_the_door_call():
+    # A large or queued picture passes the executor's 30 s default.
+    assert ImageGenerateTool().spec.timeout_seconds > 240
