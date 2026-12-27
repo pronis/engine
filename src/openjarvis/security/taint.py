@@ -88,8 +88,13 @@ for _sink in (
     "http_request", "channel_send", "channel_tools", "code_interpreter",
     "file_write", "document_write", "remember", "shell_exec", "git_tool",
     "browser_navigate", "browser_click", "browser_type",
+    # The calendar and Google documents are seen by other people, so a chat
+    # message must not steer them unasked (owner, 2026-12-27).
+    "calendar_add_event", "gdocs_append", "gdocs_replace", "gdrive_save", "gdrive_bin",
 ):
     SINK_POLICY.setdefault(_sink, set()).add(TaintLabel.CHAT)
+# An address carries text out as a search query does.
+SINK_POLICY["browser_navigate"].add(TaintLabel.SECRET)
 
 # Tools whose output is the owner's private material whatever it says: notes,
 # messages, mail, calendar, contacts and documents. It rides the turn as

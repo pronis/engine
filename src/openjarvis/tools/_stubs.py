@@ -659,9 +659,15 @@ class ToolExecutor:
                     labels = ", ".join(
                         sorted(label.value for label in effective.labels)
                     )
+                    # The risky target the next check looks for is named here, so
+                    # one card answers both.
+                    where = ""
+                    if self.taint_tracking and effective.has(TaintLabel.EXTERNAL):
+                        target = self._risky_target(tool, params)
+                        where = f" [target: {target}]" if target else ""
                     prompt = (
                         f"Allow execution of tool '{tool_call.name}' with args"
-                        f" {params}? [taint: {labels}]"
+                        f" {params}{where}? [taint: {labels}]"
                     )
                     approved = self._ask(prompt)
                     if approved is None:
@@ -680,16 +686,17 @@ class ToolExecutor:
             gated = EXTERNAL_SINKS
             if self.lane_trust == TrustTier.UNKNOWN.value:
                 gated = gated | UNTRUSTED_SINKS
-            # A tool outside the sink lists may still name a risky target per
-            # call (a foreign Doc, an unknown recipient, a URL from outside).
-            target = None
-            if self.taint_tracking and effective.has(TaintLabel.EXTERNAL):
-                target = self._risky_target(tool, params)
-            if (
+            # The owner just approved this very call, its target named on the card.
+            answered = asked and self._interactive
+            external = (
                 self.taint_tracking
                 and effective.has(TaintLabel.EXTERNAL)
-                and (tool_call.name in gated or target)
-            ):
+                and not answered
+            )
+            # A tool outside the sink lists may still name a risky target per
+            # call (a foreign Doc, an unknown recipient, a URL from outside).
+            target = self._risky_target(tool, params) if external else None
+            if external and (tool_call.name in gated or target):
                 # The sink-policy ask's shape, labels last, so the ApprovalGate
                 # parses the tool name and treats it as a taint ask: no bar and
                 # no ordinary "always approve" answers it.
