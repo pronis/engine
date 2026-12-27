@@ -17,6 +17,7 @@ import {
   Loader2,
   Database,
   MessagesSquare,
+  CalendarCheck,
 } from 'lucide-react';
 import { ConversationList } from './ConversationList';
 import { useAppStore } from '../../lib/store';
@@ -63,7 +64,7 @@ export function Sidebar() {
       label: 'Work',
       items: [
         { path: '/', icon: MessageSquare, label: 'Chat' },
-        ...(owner ? [{ path: '/talk', icon: MessagesSquare, label: 'Talk' }] : []),
+        ...(owner ? [{ path: '/talk', icon: MessagesSquare, label: 'Talk' }, { path: '/events', icon: CalendarCheck, label: 'Events and news' }] : []),
         { path: '/agents', icon: Bot, label: 'Agents' },
         { path: '/data-sources', icon: Database, label: 'Data Sources' },
       ],
