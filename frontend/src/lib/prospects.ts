@@ -4,7 +4,8 @@
 // Reached only from ProspectsPage, which is mounted for the box's owner alone.
 import { useSyncExternalStore } from 'react';
 import type { Frame } from './talk';
-import { currentTalk, sendTalk, takeFrames } from './talkLive';
+import { dropOtherCopies } from './talkCopy';
+import { copyKeyFor, currentTalk, sendTalk, takeFrames } from './talkLive';
 
 export interface Suggestion {
   id: string;
@@ -50,6 +51,8 @@ export interface Prospects {
   failed: { id: string; message: string } | null;
   /** Why the box is unreachable, shown above both sections. */
   note: string;
+  /** When the phone kept the lists shown, while one still comes from its copy rather than the box. */
+  keptAt: number | null;
 }
 
 /** How long a read or an answer waits before the page says the box did not answer. */
@@ -59,8 +62,86 @@ const NO_ANSWER = 'The box did not answer. Its door may be on an older release t
 const initial: Prospects = {
   events: 'loading', pending: [], accepted: [], eventsNote: '',
   news: 'loading', clippings: [], newsDay: '', newsToday: false, newsNote: '',
-  answering: null, failed: null, note: '',
+  answering: null, failed: null, note: '', keptAt: null,
 };
+
+// The phone's copy of the last lists read, one per box (talkCopy.ts keys it as Talk's own copy), so the
+// page shows them at once and offline. The box stays the truth: each list it sends replaces the copy's.
+/** Bumped when the stored shape changes: an older copy is dropped, never read. */
+export const KEPT_PREFIX = 'oj-prospects-copy-v1:';
+interface Kept {
+  events?: { at: number; pending: Suggestion[]; accepted: Suggestion[] };
+  news?: { at: number; clippings: Clipping[]; day: string };
+}
+const storage = (): Storage | null => (typeof localStorage === 'undefined' ? null : localStorage);
+/** The copy this session reads and writes; null until a session's first load. */
+let keptKey: string | null = null;
+/** The lists on screen that came from the copy, not yet replaced by the box's. */
+const fromCopy = { events: false, news: false };
+const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const items = (x: unknown, field: string): boolean => Array.isArray(x) && x.every((i) => isObj(i) && typeof i[field] === 'string');
+
+/** The stored copy, or null; one this version cannot read is deleted. */
+function readKept(store: Storage, key: string): Kept | null {
+  try {
+    const raw = store.getItem(key);
+    if (raw === null) return null;
+    const k: unknown = JSON.parse(raw);
+    const ev = isObj(k) ? k.events : undefined;
+    const nw = isObj(k) ? k.news : undefined;
+    const okEv = ev === undefined || (isObj(ev) && typeof ev.at === 'number' && items(ev.pending, 'id') && items(ev.accepted, 'id'));
+    const okNw = nw === undefined || (isObj(nw) && typeof nw.at === 'number' && items(nw.clippings, 'url') && typeof nw.day === 'string');
+    if (isObj(k) && okEv && okNw) return k as Kept;
+    store.removeItem(key);
+  } catch { /* unreadable: shown as nothing kept */ }
+  return null;
+}
+
+/** Best effort, like Talk's copy: a full or blocked storage leaves the page as it was without one. */
+function keep(part: Kept): void {
+  const store = storage();
+  if (!store || !keptKey) return;
+  try {
+    store.setItem(keptKey, JSON.stringify({ ...readKept(store, keptKey), ...part }));
+  } catch {
+    try { store.removeItem(keptKey); } catch { /* nothing more to do */ }
+  }
+}
+
+const localDay = (d = new Date()): string =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** At a session's first load: the lists this phone kept for its box, until the box sends its own. */
+function seed(): void {
+  const store = storage();
+  const key = copyKeyFor(KEPT_PREFIX);
+  if (!store || !key || key === keptKey) return;
+  keptKey = key;
+  dropOtherCopies(store, key, KEPT_PREFIX);
+  const k = readKept(store, key);
+  const next: Partial<Prospects> = {};
+  const at: number[] = [];
+  if (k?.events && !state.pending.length && !state.accepted.length) {
+    Object.assign(next, { pending: k.events.pending, accepted: k.events.accepted });
+    fromCopy.events = true;
+    at.push(k.events.at);
+  }
+  if (k?.news && !state.clippings.length) {
+    Object.assign(next, { clippings: k.news.clippings, newsDay: k.news.day, newsToday: k.news.day === localDay() });
+    fromCopy.news = true;
+    at.push(k.news.at);
+  }
+  if (at.length) set({ ...next, keptAt: Math.min(...at) });
+}
+
+/** The box sent this list: it replaces the copy's on screen, and in storage unless the box could not
+ * read its own store or has the addon off (`failed`): that must not wipe what the phone kept. */
+function fresh(part: 'events' | 'news', failed: boolean): void {
+  fromCopy[part] = false;
+  if (!failed && part === 'events') keep({ events: { at: Date.now(), pending: state.pending, accepted: state.accepted } });
+  if (!failed && part === 'news') keep({ news: { at: Date.now(), clippings: state.clippings, day: state.newsDay } });
+  if (!fromCopy.events && !fromCopy.news && state.keptAt !== null) set({ keptAt: null });
+}
 let state = initial;
 const listeners = new Set<() => void>();
 const timers: Partial<Record<'events' | 'news' | 'answer', ReturnType<typeof setTimeout>>> = {};
@@ -110,6 +191,7 @@ function take(frame: Frame): boolean {
       answering: null, note: '', failed: null,
     });
     clearTimeout(timers.events);
+    fresh('events', !!value.error);
     return true;
   }
   if (frame.name === 'prospects.news') {
@@ -119,6 +201,7 @@ function take(frame: Frame): boolean {
       news: 'ready', clippings: list(drawer.items), newsDay: String(drawer.day ?? ''), newsToday: !!drawer.today,
       newsNote: String(value.error ?? ''), note: '',
     });
+    fresh('news', !!value.error);
     return true;
   }
   if (frame.name !== 'refused' && frame.name !== 'error') return false;
@@ -127,9 +210,11 @@ function take(frame: Frame): boolean {
   if (kind === 'prospects.suggestions') {
     clearTimeout(timers.events);
     set({ events: 'off' });
+    fresh('events', true);
   } else if (kind === 'prospects.news') {
     clearTimeout(timers.news);
     set({ news: 'off' });
+    fresh('news', true);
   } else if (kind === 'prospects.answer' && state.answering) {
     clearTimeout(timers.answer);
     set({ answering: null, failed: { id: state.answering, message: String(value.error ?? 'The box refused the answer.') } });
@@ -142,6 +227,7 @@ let release: (() => void) | null = null;
 /** Ask the box for both lists again; with the socket down, say so at once. */
 export function loadProspects(): void {
   release ??= takeFrames(take, resetProspects);
+  seed();
   const { status, reason } = currentTalk();
   const away = (note: string) => {
     // The socket is gone: nothing sent on it will be answered.
@@ -189,6 +275,8 @@ export const currentProspects = (): Prospects => state;
 export function resetProspects(): void {
   for (const t of Object.values(timers)) clearTimeout(t);
   asked = null;
+  keptKey = null;
+  fromCopy.events = fromCopy.news = false;
   set(initial);
 }
 

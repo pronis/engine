@@ -226,6 +226,9 @@ function subscribe(listener: () => void): () => void {
 
 export const currentTalk = (): TalkLive => live;
 
+/** The key of another page's copy for this session's box (`prefix` names the page); null with no session. */
+export const copyKeyFor = (prefix: string): string | null => (linkBase ? copyKey(linkBase, getApiKey(), prefix) : null);
+
 export function useTalkLive(): TalkLive {
   return useSyncExternalStore(subscribe, currentTalk);
 }

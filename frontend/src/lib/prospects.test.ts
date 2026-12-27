@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./answer-notify', () => ({ notifyWhenAway: async () => {}, ANSWER_READY_TITLE: 'Answer ready' }));
-vi.mock('./api', () => ({ getBase: () => 'https://door.example/agent', getApiKey: () => 'token-one' }));
+const auth = vi.hoisted(() => ({ token: 'token-one' }));
+vi.mock('./api', () => ({ getBase: () => 'https://door.example/agent', getApiKey: () => auth.token }));
 vi.mock('./ownerGate', () => ({ approvalsOverTalk: () => true }));
 vi.mock('./sources', () => ({ registry: { refresh: async () => {} } }));
 vi.mock('./store', () => ({ useAppStore: { getState: () => ({ pushNotification: () => {} }) } }));
@@ -313,5 +314,114 @@ describe('the Events and news page over the Talk socket', () => {
     expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
     expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
     expect(prospects.currentProspects().failed?.id).toBe('e1');
+  });
+});
+
+class MemoryStorage {
+  data = new Map<string, string>();
+  get length() { return this.data.size; }
+  key(i: number) { return [...this.data.keys()][i] ?? null; }
+  getItem(k: string) { return this.data.get(k) ?? null; }
+  setItem(k: string, v: string) { this.data.set(k, String(v)); }
+  removeItem(k: string) { this.data.delete(k); }
+}
+
+describe("the page's copy for offline", () => {
+  let saved: MemoryStorage;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    saved = new MemoryStorage();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('window', { location: { pathname: '/events' } });
+    vi.stubGlobal('localStorage', saved);
+    store = { e1: { ...E1 }, e2: { ...E2 } };
+    box.answer = surface;
+    auth.token = 'token-one';
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  // A later start of the app: a new session on the same door, its modules fresh, the storage kept.
+  async function restart() {
+    vi.resetModules();
+    FakeSocket.all = [];
+    return boot();
+  }
+
+  it('shows the last lists at once on a later start, keeps them while the box is away, and the box replaces them', async () => {
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    expect([...saved.data.keys()].filter((k) => k.startsWith('oj-prospects-copy-v1:'))).toHaveLength(1);
+
+    box.answer = null; // the box does not answer this time
+    let ws: FakeSocket;
+    ({ prospects, ws } = await restart());
+    prospects.loadProspects();
+    let s = prospects.currentProspects();
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.accepted.map((e) => e.id)).toEqual(['e2']);
+    expect(s.clippings.map((c) => c.title)).toEqual(['A patch for the bug']);
+    expect(s.newsDay).toBe('2026-12-26');
+    expect(s.keptAt).toEqual(expect.any(Number));
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    s = prospects.currentProspects();
+    expect(s.events).toBe('unreachable');
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    // Offline: the socket drops, the kept lists stay, and an answer is not sent.
+    ws.readyState = 3;
+    ws.onclose?.({ code: 1006, reason: '' });
+    prospects.loadProspects();
+    s = prospects.currentProspects();
+    expect(s.events).toBe('unreachable');
+    expect(s.clippings.map((c) => c.title)).toEqual(['A patch for the bug']);
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
+
+    ({ prospects } = await restart());
+    box.answer = surface;
+    store.e1 = { ...E1, status: 'accepted' };
+    prospects.loadProspects();
+    s = prospects.currentProspects();
+    expect(s.events).toBe('ready');
+    expect(s.pending).toEqual([]);
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+    expect(s.keptAt).toBeNull();
+  });
+
+  it("never shows another token's copy, and drops it", async () => {
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    auth.token = 'token-two';
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toEqual([]);
+    expect(prospects.currentProspects().keptAt).toBeNull();
+    expect([...saved.data.keys()].filter((k) => k.startsWith('oj-prospects-copy-v1:'))).toHaveLength(0);
+  });
+
+  it('a box that cannot read its store, or a copy that cannot be read, does not wipe or break the page', async () => {
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    box.answer = (ws, f) => {
+      if (f.type === 'prospects.suggestions') ws.say(custom('prospects.read', { error: 'store unreadable' }));
+    };
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().eventsNote).toBe('store unreadable');
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
+
+    const key = [...saved.data.keys()].find((k) => k.startsWith('oj-prospects-copy-v1:'))!;
+    saved.setItem(key, '{"events": {"at": "x"}}');
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toEqual([]);
+    expect(saved.getItem(key)).toBeNull();
   });
 });
