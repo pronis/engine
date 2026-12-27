@@ -14,6 +14,13 @@ function shortDay(iso: string): string {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 }
 
+/** "14:05" today, "Sat 2 Jan 14:05" another day: when the phone kept the lists shown. */
+function keptWhen(at: number): string {
+  const d = new Date(at);
+  const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`;
+}
+
 const hostOf = (url: string): string => {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; }
 };
@@ -45,9 +52,10 @@ function Note({ children, alert }: { children: ReactNode; alert?: boolean }) {
 
 /** The state a section shows instead of its list, or null when the list itself is to be drawn. */
 function Waiting({ phase, empty, children }: { phase: Phase; empty: string; children: ReactNode }) {
-  if (phase === 'loading') return <div aria-busy="true" aria-live="polite"><Note>Loading…</Note></div>;
   if (phase === 'off') return <Note>{OFF}</Note>;
+  // A list the phone kept stays on screen while the box is asked again.
   if (children) return <>{children}</>;
+  if (phase === 'loading') return <div aria-busy="true" aria-live="polite"><Note>Loading…</Note></div>;
   return <Note>{phase === 'ready' ? empty : 'Not read: the box did not answer. Refresh to ask again.'}</Note>;
 }
 
@@ -126,14 +134,32 @@ export type Tab = (typeof TABS)[number]['id'];
 /** The tab an arrow, Home or End key moves to (WAI-ARIA tabs), or null for any other key. */
 export function tabForKey(current: Tab, key: string): Tab | null {
   const i = TABS.findIndex((t) => t.id === current);
-  const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[key];
-  return to === undefined ? null : TABS[(to + TABS.length) % TABS.length].id;
+  let to: number;
+  switch (key) {
+    case 'ArrowRight': to = i + 1; break;
+    case 'ArrowLeft': to = i - 1; break;
+    case 'Home': to = 0; break;
+    case 'End': to = TABS.length - 1; break;
+    default: return null;
+  }
+  return TABS[(to + TABS.length) % TABS.length].id;
 }
 
 export default function ProspectsPage() {
   const p = useProspects();
   const [tab, setTab] = useState<Tab>('events');
   const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
+  // The panels share one scroller: each tab keeps its own place in it.
+  const scroller = useRef<HTMLDivElement>(null);
+  const scrolled = useRef<Partial<Record<Tab, number>>>({});
+  const show = (to: Tab) => {
+    if (to === tab) return;
+    if (scroller.current) scrolled.current[tab] = scroller.current.scrollTop;
+    setTab(to);
+  };
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = scrolled.current[tab] ?? 0;
+  }, [tab]);
   const { status } = useTalkLive();
   // The socket opens at start for the owner (App.tsx); this covers a page reached before that ran.
   useEffect(() => startTalk(), []);
@@ -146,12 +172,13 @@ export default function ProspectsPage() {
   const away = p.events === 'unreachable' || p.news === 'unreachable';
   // With the box away and nothing read yet, the note above is the whole page.
   const nothingShown = away && !p.pending.length && !p.accepted.length && !p.clippings.length;
-  const newsAside = p.newsDay && p.news === 'ready' ? (p.newsToday ? "Today's news" : `News from ${shortDay(p.newsDay)}`) : undefined;
+  const newsAside = p.newsDay && p.news === 'ready' && p.clippings.length ? (p.newsToday ? "Today's news" : `News from ${shortDay(p.newsDay)}`) : undefined;
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    const to = tabForKey(tab, e.key);
+    // A modified arrow is the system's (Alt+Left goes back), never a tab switch.
+    const to = e.altKey || e.ctrlKey || e.metaKey ? null : tabForKey(tab, e.key);
     if (!to) return;
     e.preventDefault();
-    setTab(to);
+    show(to);
     tabRefs.current[to]?.focus();
   };
   const tabsShown = !bothOff && !nothingShown;
@@ -173,7 +200,7 @@ export default function ProspectsPage() {
             className="max-w-2xl mx-auto flex gap-1 p-1 rounded-xl" style={{ background: 'var(--color-bg-secondary)' }}>
             {TABS.map(({ id, label }) => (
               <button key={id} type="button" role="tab" id={`prospects-tab-${id}`} aria-controls={`prospects-${id}`}
-                aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}
+                aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => show(id)}
                 ref={(el) => { tabRefs.current[id] = el; }}
                 className="flex-1 inline-flex items-center justify-center min-h-11 rounded-lg text-sm font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
                 style={{
@@ -183,18 +210,22 @@ export default function ProspectsPage() {
                   outlineColor: 'var(--color-accent)',
                 }}>
                 {label}
+                {id === 'events' && p.pending.length > 0 && (
+                  <><span className="ml-1.5 text-xs tabular-nums" style={muted} aria-hidden>{p.pending.length}</span><span className="sr-only">, {p.pending.length} waiting</span></>
+                )}
               </button>
             ))}
           </div>
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto">
+      <div ref={scroller} className="flex-1 overflow-y-auto">
         <div className="max-w-2xl mx-auto px-4 py-4">
           {away && (
             <div className="mb-6 p-3 rounded-lg text-sm flex flex-col items-start gap-3" role="status"
               style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)', color: 'var(--color-text)' }}>
               <p>{p.note || 'The box is not connected.'}</p>
+              {p.keptAt !== null && <p style={muted}>Showing what this phone kept at {keptWhen(p.keptAt)}.</p>}
               <button type="button" onClick={() => loadProspects()} className="shrink-0 px-3 min-h-11 rounded-lg cursor-pointer focus-visible:outline-2"
                 style={{ border: '1px solid var(--color-border)', color: 'var(--color-text)', outlineColor: 'var(--color-accent)' }}>
                 Try again
@@ -202,8 +233,11 @@ export default function ProspectsPage() {
             </div>
           )}
 
+          {!away && p.keptAt !== null && (
+            <p className="text-xs mb-3" role="status" style={faint}>Kept at {keptWhen(p.keptAt)}, asking the box for the latest…</p>
+          )}
           {bothOff ? <Note>{OFF}</Note> : !nothingShown && <>
-          <div role="tabpanel" id="prospects-events" aria-labelledby="prospects-tab-events" hidden={tab !== 'events'}>
+          <div role="tabpanel" id="prospects-events" aria-labelledby="prospects-tab-events" tabIndex={0} hidden={tab !== 'events'}>
             {p.eventsNote && <Note alert>{p.eventsNote}</Note>}
             <Waiting phase={p.events} empty="No suggestions waiting. The events job adds new ones on its next run.">
               {p.pending.length > 0 && (
@@ -224,7 +258,7 @@ export default function ProspectsPage() {
             )}
           </div>
 
-          <div role="tabpanel" id="prospects-news" aria-labelledby="prospects-tab-news" hidden={tab !== 'news'}>
+          <div role="tabpanel" id="prospects-news" aria-labelledby="prospects-tab-news" tabIndex={0} hidden={tab !== 'news'}>
             {newsAside && <p className="text-xs mb-1" style={faint}>{newsAside}</p>}
             {p.newsNote && <Note alert>{p.newsNote}</Note>}
             <Waiting phase={p.news} empty="No news graded yet. The news job grades new items on its next run.">

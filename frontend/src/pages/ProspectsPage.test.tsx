@@ -26,7 +26,7 @@ const CLIP = { url: 'https://n.example/a', title: 'A patch for the bug', feed: '
 const base: Prospects = {
   events: 'ready', pending: [], accepted: [], eventsNote: '',
   news: 'ready', clippings: [], newsDay: '2026-12-26', newsToday: true, newsNote: '',
-  answering: null, failed: null, note: '',
+  answering: null, failed: null, note: '', keptAt: null,
 };
 const page = (over: Partial<Prospects>, status = 'live') => {
   state.value = { ...base, ...over };
@@ -96,6 +96,17 @@ describe('the Events and news page', () => {
     expect(html).not.toMatch(/id="prospects-events"[^>]*hidden/);
     expect(html).toMatch(/id="prospects-news"[^>]*hidden=""/);
     expect(html).toMatch(/Today(&#x27;|')s news/);
+    expect(html).toMatch(/id="prospects-tab-events"[^>]*aria-controls="prospects-events"[^>]*tabindex="0"/);
+    expect(html).toMatch(/id="prospects-tab-news"[^>]*aria-controls="prospects-news"[^>]*tabindex="-1"/);
+    expect(html).toMatch(/id="prospects-events"[^>]*aria-labelledby="prospects-tab-events"/);
+    expect(html).toMatch(/id="prospects-news"[^>]*aria-labelledby="prospects-tab-news"/);
+    expect(html).toContain('1 waiting');
+    expect(page({ clippings: [CLIP as never] })).not.toMatch(/\d+ waiting/);
+    // A news day with nothing graded shows the empty note, not a "Today's news" heading above it.
+    expect(page({})).not.toMatch(/Today(&#x27;|')s news/);
+    // One half off, or the box away with lists already read: the tabs stay.
+    expect(page({ events: 'off', clippings: [CLIP as never] })).toContain('role="tablist"');
+    expect(page({ events: 'unreachable', news: 'unreachable', pending: [E1 as never] }, 'offline')).toContain('role="tablist"');
     expect(page({ events: 'off', news: 'off' })).not.toContain('role="tablist"');
     expect(page({ events: 'unreachable', news: 'unreachable' }, 'offline')).not.toContain('role="tablist"');
   });
@@ -107,5 +118,19 @@ describe('the Events and news page', () => {
     expect(tabForKey('news', 'Home')).toBe('events');
     expect(tabForKey('events', 'End')).toBe('news');
     expect(tabForKey('events', 'Enter')).toBeNull();
+    expect(tabForKey('events', 'constructor')).toBeNull();
+  });
+
+  it('shows the lists this phone kept, saying when, while the box is asked and while it is away', () => {
+    const at = new Date(2026, 11, 27, 9, 5).getTime();
+    const asking = page({ events: 'loading', news: 'loading', pending: [E1 as never], clippings: [CLIP as never], keptAt: at }, 'connecting');
+    expect(asking).toContain('BruSec Meetup');
+    expect(asking).not.toContain('Loading…');
+    expect(asking).toMatch(/Kept at [^<]*, asking the box for the latest/);
+    const away = page({ events: 'unreachable', news: 'unreachable', pending: [E1 as never], keptAt: at, note: 'The box is not connected.' }, 'offline');
+    expect(away).toContain('BruSec Meetup');
+    expect(away).toMatch(/Showing what this phone kept at /);
+    expect(away).not.toContain('asking the box');
+    expect(page({ pending: [E1 as never] })).not.toContain('Kept at');
   });
 });
