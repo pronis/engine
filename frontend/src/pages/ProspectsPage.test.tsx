@@ -14,7 +14,7 @@ vi.mock('../lib/talkLive', () => ({
   startTalk: () => {},
 }));
 
-import ProspectsPage from './ProspectsPage';
+import ProspectsPage, { tabForKey } from './ProspectsPage';
 
 const E1 = {
   id: 'e1', title: 'BruSec Meetup', url: 'https://b.example/brusec', date: '2999-01-01', start: '19:00',
@@ -85,5 +85,27 @@ describe('the Events and news page', () => {
     const away = page({ events: 'unreachable', news: 'unreachable', note: 'The box did not answer.' }, 'offline');
     expect(away).toContain('The box did not answer.');
     expect(away).toContain('Try again');
+  });
+
+  it('opens on Events, with News behind its own tab, and hides the tabs when there is nothing to switch', () => {
+    const html = page({ pending: [E1 as never], clippings: [CLIP as never] });
+    expect(html).toMatch(/role="tablist"/);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="true"[^>]*>Events</);
+    expect(html).toMatch(/role="tab"[^>]*aria-selected="false"[^>]*>News</);
+    expect(html).toMatch(/id="prospects-events"[^>]*>/);
+    expect(html).not.toMatch(/id="prospects-events"[^>]*hidden/);
+    expect(html).toMatch(/id="prospects-news"[^>]*hidden=""/);
+    expect(html).toMatch(/Today(&#x27;|')s news/);
+    expect(page({ events: 'off', news: 'off' })).not.toContain('role="tablist"');
+    expect(page({ events: 'unreachable', news: 'unreachable' }, 'offline')).not.toContain('role="tablist"');
+  });
+
+  it('moves between the tabs with the arrow, Home and End keys, wrapping round', () => {
+    expect(tabForKey('events', 'ArrowRight')).toBe('news');
+    expect(tabForKey('news', 'ArrowRight')).toBe('events');
+    expect(tabForKey('events', 'ArrowLeft')).toBe('news');
+    expect(tabForKey('news', 'Home')).toBe('events');
+    expect(tabForKey('events', 'End')).toBe('news');
+    expect(tabForKey('events', 'Enter')).toBeNull();
   });
 });

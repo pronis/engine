@@ -1,4 +1,4 @@
-import { useEffect, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { Check, RotateCw, Undo2, X } from 'lucide-react';
 import { answerSuggestion, loadProspects, useProspects, type Clipping, type Phase, type Suggestion } from '../lib/prospects';
 import { startTalk, useTalkLive } from '../lib/talkLive';
@@ -120,19 +120,20 @@ function ClippingRow({ c }: { c: Clipping }) {
   );
 }
 
-function Section({ id, title, aside, children }: { id: string; title: string; aside?: string; children: ReactNode }) {
-  return (
-    <section className="mb-8" aria-labelledby={id}>
-      <h2 id={id} className="flex items-baseline gap-2 text-base font-semibold mb-3" style={{ color: 'var(--color-text)' }}>
-        {title}{aside && <span className="text-xs font-normal" style={faint}>{aside}</span>}
-      </h2>
-      {children}
-    </section>
-  );
+const TABS = [{ id: 'events', label: 'Events' }, { id: 'news', label: 'News' }] as const;
+export type Tab = (typeof TABS)[number]['id'];
+
+/** The tab an arrow, Home or End key moves to (WAI-ARIA tabs), or null for any other key. */
+export function tabForKey(current: Tab, key: string): Tab | null {
+  const i = TABS.findIndex((t) => t.id === current);
+  const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: TABS.length - 1 }[key];
+  return to === undefined ? null : TABS[(to + TABS.length) % TABS.length].id;
 }
 
 export default function ProspectsPage() {
   const p = useProspects();
+  const [tab, setTab] = useState<Tab>('events');
+  const tabRefs = useRef<Partial<Record<Tab, HTMLButtonElement | null>>>({});
   const { status } = useTalkLive();
   // The socket opens at start for the owner (App.tsx); this covers a page reached before that ran.
   useEffect(() => startTalk(), []);
@@ -145,7 +146,15 @@ export default function ProspectsPage() {
   const away = p.events === 'unreachable' || p.news === 'unreachable';
   // With the box away and nothing read yet, the note above is the whole page.
   const nothingShown = away && !p.pending.length && !p.accepted.length && !p.clippings.length;
-  const newsAside = p.newsDay && p.news === 'ready' ? (p.newsToday ? 'Today' : shortDay(p.newsDay)) : undefined;
+  const newsAside = p.newsDay && p.news === 'ready' ? (p.newsToday ? "Today's news" : `News from ${shortDay(p.newsDay)}`) : undefined;
+  const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
+    const to = tabForKey(tab, e.key);
+    if (!to) return;
+    e.preventDefault();
+    setTab(to);
+    tabRefs.current[to]?.focus();
+  };
+  const tabsShown = !bothOff && !nothingShown;
 
   return (
     <div className="flex flex-col h-full min-w-0 overflow-hidden" data-prospects>
@@ -157,6 +166,28 @@ export default function ProspectsPage() {
           <RotateCw size={18} aria-hidden />
         </button>
       </header>
+
+      {tabsShown && (
+        <div className="shrink-0 px-4 pt-3 pb-1">
+          <div role="tablist" aria-label="Events and news" onKeyDown={onTabKey}
+            className="max-w-2xl mx-auto flex gap-1 p-1 rounded-xl" style={{ background: 'var(--color-bg-secondary)' }}>
+            {TABS.map(({ id, label }) => (
+              <button key={id} type="button" role="tab" id={`prospects-tab-${id}`} aria-controls={`prospects-${id}`}
+                aria-selected={tab === id} tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}
+                ref={(el) => { tabRefs.current[id] = el; }}
+                className="flex-1 inline-flex items-center justify-center min-h-11 rounded-lg text-sm font-medium cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
+                style={{
+                  background: tab === id ? 'var(--color-surface)' : 'transparent',
+                  color: tab === id ? 'var(--color-text)' : 'var(--color-text-secondary)',
+                  boxShadow: tab === id ? '0 1px 2px rgba(0,0,0,0.08)' : 'none',
+                  outlineColor: 'var(--color-accent)',
+                }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="flex-1 overflow-y-auto">
         <div className="max-w-2xl mx-auto px-4 py-4">
@@ -172,7 +203,7 @@ export default function ProspectsPage() {
           )}
 
           {bothOff ? <Note>{OFF}</Note> : !nothingShown && <>
-          <Section id="prospects-events" title="Suggested events">
+          <div role="tabpanel" id="prospects-events" aria-labelledby="prospects-tab-events" hidden={tab !== 'events'}>
             {p.eventsNote && <Note alert>{p.eventsNote}</Note>}
             <Waiting phase={p.events} empty="No suggestions waiting. The events job adds new ones on its next run.">
               {p.pending.length > 0 && (
@@ -185,20 +216,21 @@ export default function ProspectsPage() {
             </Waiting>
             {p.accepted.length > 0 && p.events !== 'off' && (
               <>
-                <h3 className="text-sm font-semibold mt-6 mb-1" style={{ color: 'var(--color-text)' }}>Coming up</h3>
+                <h2 className="text-sm font-semibold mt-6 mb-1" style={{ color: 'var(--color-text)' }}>Coming up</h2>
                 <ul>
                   {p.accepted.map((e) => <AcceptedRow key={e.id} e={e} busy={busy} failed={failedFor(e.id)} />)}
                 </ul>
               </>
             )}
-          </Section>
+          </div>
 
-          <Section id="prospects-news" title="News" aside={newsAside}>
+          <div role="tabpanel" id="prospects-news" aria-labelledby="prospects-tab-news" hidden={tab !== 'news'}>
+            {newsAside && <p className="text-xs mb-1" style={faint}>{newsAside}</p>}
             {p.newsNote && <Note alert>{p.newsNote}</Note>}
             <Waiting phase={p.news} empty="No news graded yet. The news job grades new items on its next run.">
               {p.clippings.length > 0 && <ul>{p.clippings.map((c, i) => <ClippingRow key={`${i}:${c.url}`} c={c} />)}</ul>}
             </Waiting>
-          </Section>
+          </div>
           </>}
         </div>
       </div>
