@@ -139,4 +139,10 @@ describe('the Events and news page', () => {
     expect(html).toMatch(/<button type="button" disabled="" aria-label="Accept BruSec Meetup"/);
     expect(html).toContain('News from');
   });
+
+  it("holds the copy's cards after the box replied without its list, and says why", () => {
+    const html = page({ events: 'ready', pending: [E1 as never], keptAt: Date.now(), eventsKept: true, eventsNote: 'store unreadable' });
+    expect(html).toMatch(/<button type="button" disabled="" aria-label="Accept BruSec Meetup"/);
+    expect(html).toContain('Answers wait until the box sends its list.');
+  });
 });

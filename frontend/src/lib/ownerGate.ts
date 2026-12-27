@@ -82,7 +82,8 @@ export async function askDoor(door: string, get: typeof fetch = fetch): Promise<
   } catch {
     return null;
   }
-  if (res.status >= 500) return null;
+  // A busy or timed-out door says nothing about the owner; a "not owner" would close Talk and delete its copies.
+  if (res.status >= 500 || res.status === 408 || res.status === 429) return null;
   if (!res.ok) return false;
   try {
     return (await res.json())?.owner === true;

@@ -505,6 +505,14 @@ describe("the page's copy for offline", () => {
     expect(saved.getItem(key)).toBeNull();
   });
 
+  it('moving to another door deletes the copy too', async () => {
+    const { live, prospects } = await boot();
+    prospects.loadProspects();
+    expect([...saved.data.keys()].some((k) => k.startsWith('oj-prospects-copy-'))).toBe(true);
+    live.startTalk('https://other.example/agent');
+    expect([...saved.data.keys()].some((k) => k.startsWith('oj-prospects-copy-'))).toBe(false);
+  });
+
   it("holds an answer on the copy's cards until the box confirms them, even when it replies with an error alone", async () => {
     let { prospects, ws } = await boot();
     prospects.loadProspects();

@@ -235,7 +235,7 @@ export default function ProspectsPage() {
           )}
 
           {!away && p.keptAt !== null && (
-            <p className="text-xs mb-3" role="status" style={faint}>Kept at {keptWhen(p.keptAt)}{p.events === 'loading' || p.news === 'loading' ? ', asking the box for the latest…' : '.'}</p>
+            <p className="text-xs mb-3" role="status" style={faint}>Kept at {keptWhen(p.keptAt)}{p.events === 'loading' || p.news === 'loading' ? ', asking the box for the latest…' : p.eventsKept ? '. Answers wait until the box sends its list.' : '.'}</p>
           )}
           {bothOff ? <Note>{OFF}</Note> : !nothingShown && <>
           <div role="tabpanel" id="prospects-events" aria-labelledby="prospects-tab-events" tabIndex={0} hidden={tab !== 'events'}>
