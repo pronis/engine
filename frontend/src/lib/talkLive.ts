@@ -14,7 +14,7 @@ import {
   approvalFrame, closeView, connectTalk, initialTalk, reduce, reopen, talkSocketUrl, untold, untoldQuestions,
   type Frame, type LinkStatus, type TalkLink, type TalkState,
 } from './talk';
-import { copyKey, dropOtherCopies, loadCopy, nextCopy, openSaved, saveCopy, seedTalk, type Copy } from './talkCopy';
+import { copyKey, dropOtherCopies, loadCopy, nextCopy, openSaved, PAGE_COPY_FAMILY, saveCopy, seedTalk, type Copy } from './talkCopy';
 
 export interface TalkLive {
   talk: TalkState;
@@ -168,6 +168,8 @@ function clearSession(): void {
   toldQuestions.clear();
   asked = false;
   viewedSteps = null;
+  const store = storage();
+  if (store) dropOtherCopies(store, '', PAGE_COPY_FAMILY);
   for (const end of enders) end();
 }
 
@@ -225,6 +227,9 @@ function subscribe(listener: () => void): () => void {
 }
 
 export const currentTalk = (): TalkLive => live;
+
+/** The key of another page's copy for this session's box (`prefix` names the page); null with no session. */
+export const copyKeyFor = (prefix: string): string | null => (linkBase ? copyKey(linkBase, getApiKey(), prefix) : null);
 
 export function useTalkLive(): TalkLive {
   return useSyncExternalStore(subscribe, currentTalk);

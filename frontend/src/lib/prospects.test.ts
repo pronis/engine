@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./answer-notify', () => ({ notifyWhenAway: async () => {}, ANSWER_READY_TITLE: 'Answer ready' }));
-vi.mock('./api', () => ({ getBase: () => 'https://door.example/agent', getApiKey: () => 'token-one' }));
+const auth = vi.hoisted(() => ({ token: 'token-one' }));
+vi.mock('./api', () => ({ getBase: () => 'https://door.example/agent', getApiKey: () => auth.token }));
 vi.mock('./ownerGate', () => ({ approvalsOverTalk: () => true }));
 vi.mock('./sources', () => ({ registry: { refresh: async () => {} } }));
 vi.mock('./store', () => ({ useAppStore: { getState: () => ({ pushNotification: () => {} }) } }));
@@ -313,5 +314,230 @@ describe('the Events and news page over the Talk socket', () => {
     expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
     expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
     expect(prospects.currentProspects().failed?.id).toBe('e1');
+  });
+});
+
+class MemoryStorage {
+  data = new Map<string, string>();
+  get length() { return this.data.size; }
+  key(i: number) { return [...this.data.keys()][i] ?? null; }
+  getItem(k: string) { return this.data.get(k) ?? null; }
+  setItem(k: string, v: string) { this.data.set(k, String(v)); }
+  removeItem(k: string) { this.data.delete(k); }
+}
+
+describe("the page's copy for offline", () => {
+  let saved: MemoryStorage;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    saved = new MemoryStorage();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('window', { location: { pathname: '/events' } });
+    vi.stubGlobal('localStorage', saved);
+    store = { e1: { ...E1 }, e2: { ...E2 } };
+    box.answer = surface;
+    auth.token = 'token-one';
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  // A later start of the app: a new session on the same door, its modules fresh, the storage kept.
+  async function restart() {
+    vi.resetModules();
+    FakeSocket.all = [];
+    return boot();
+  }
+
+  it('shows the last lists at once on a later start, keeps them while the box is away, and the box replaces them', async () => {
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    expect([...saved.data.keys()].filter((k) => k.startsWith('oj-prospects-copy-v1:'))).toHaveLength(1);
+
+    box.answer = null; // the box does not answer this time
+    let ws: FakeSocket;
+    ({ prospects, ws } = await restart());
+    prospects.loadProspects();
+    let s = prospects.currentProspects();
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.accepted.map((e) => e.id)).toEqual(['e2']);
+    expect(s.clippings.map((c) => c.title)).toEqual(['A patch for the bug']);
+    expect(s.newsDay).toBe('2026-12-26');
+    expect(s.keptAt).toEqual(expect.any(Number));
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    s = prospects.currentProspects();
+    expect(s.events).toBe('unreachable');
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    // Offline: the socket drops, the kept lists stay, and an answer is not sent.
+    ws.readyState = 3;
+    ws.onclose?.({ code: 1006, reason: '' });
+    prospects.loadProspects();
+    s = prospects.currentProspects();
+    expect(s.events).toBe('unreachable');
+    expect(s.clippings.map((c) => c.title)).toEqual(['A patch for the bug']);
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
+
+    ({ prospects } = await restart());
+    box.answer = surface;
+    store.e1 = { ...E1, status: 'accepted' };
+    prospects.loadProspects();
+    s = prospects.currentProspects();
+    expect(s.events).toBe('ready');
+    expect(s.pending).toEqual([]);
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+    expect(s.keptAt).toBeNull();
+  });
+
+  it("never shows another token's copy, and drops it", async () => {
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    auth.token = 'token-two';
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toEqual([]);
+    expect(prospects.currentProspects().keptAt).toBeNull();
+    expect([...saved.data.keys()].filter((k) => k.startsWith('oj-prospects-copy-v1:'))).toHaveLength(0);
+  });
+
+  it('a box that cannot read its store, or a copy that cannot be read, does not wipe or break the page', async () => {
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    box.answer = (ws, f) => {
+      if (f.type === 'prospects.suggestions') ws.say(custom('prospects.read', { error: 'store unreadable' }));
+    };
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().eventsNote).toBe('store unreadable');
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
+
+    const key = [...saved.data.keys()].find((k) => k.startsWith('oj-prospects-copy-v1:'))!;
+    saved.setItem(key, '{"events": {"at": "x"}}');
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toEqual([]);
+    expect(saved.getItem(key)).toBeNull();
+  });
+
+  it("an error alone keeps the lists on screen and the copy; the addon off empties the screen but not the copy", async () => {
+    let { prospects, ws } = await boot();
+    prospects.loadProspects();
+    ws.say(custom('prospects.read', { error: 'store unreadable' }));
+    ws.say(custom('prospects.news', { error: 'news unreadable' }));
+    let s = prospects.currentProspects();
+    expect(s.eventsNote).toBe('store unreadable');
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.clippings).toHaveLength(1);
+
+    box.answer = (w, f) => w.say({ type: 'CUSTOM', name: 'refused', value: { type: f.type } });
+    ({ prospects, ws } = await restart());
+    prospects.loadProspects();
+    s = prospects.currentProspects();
+    expect(s.events).toBe('off');
+    expect(s.pending).toEqual([]);
+    expect(s.clippings).toEqual([]);
+    expect(s.keptAt).toBeNull();
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
+  });
+
+  it("deletes an older version's copy, never seeds an empty one, and refuses one missing a field the page reads", async () => {
+    saved.setItem('oj-prospects-copy-v0:abc', '{}');
+    saved.setItem('oj-prospects-settings', '{}');
+    store = {};
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    expect(saved.getItem('oj-prospects-copy-v0:abc')).toBeNull();
+    expect(saved.getItem('oj-prospects-settings')).toBe('{}');
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().clippings).toHaveLength(1);
+    expect(prospects.currentProspects().pending).toEqual([]);
+
+    const key = [...saved.data.keys()].find((k) => k.startsWith('oj-prospects-copy-v1:'))!;
+    saved.setItem(key, JSON.stringify({ events: { at: 1, pending: [{ id: 'x', date: '2999-01-01' }], accepted: [] } }));
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toEqual([]);
+    expect(saved.getItem(key)).toBeNull();
+  });
+
+  it('the session ending deletes the copy, and keptAt follows the half still from the copy', async () => {
+    let { live, prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    ({ live, prospects, ws } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().keptAt).toEqual(expect.any(Number));
+    ws.say(custom('prospects.read', read()));
+    expect(prospects.currentProspects().keptAt).toEqual(expect.any(Number)); // the news is still the copy's
+    ws.say(custom('prospects.news', NEWS));
+    expect(prospects.currentProspects().keptAt).toBeNull();
+    live.stopTalk();
+    expect([...saved.data.keys()].filter((k) => k.startsWith('oj-prospects-copy-'))).toEqual([]);
+  });
+
+  it('a session ending deletes the copy even when the page was never opened, and a reconnect keeps it', async () => {
+    let { prospects, ws } = await boot();
+    prospects.loadProspects();
+    const key = [...saved.data.keys()].find((k) => k.startsWith('oj-prospects-copy-v1:'))!;
+    ws.readyState = 3;
+    ws.onclose?.({ code: 1006, reason: '' });
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all.length).toBeGreaterThan(1); // it reconnected
+    expect(saved.getItem(key)).not.toBeNull();
+
+    vi.resetModules();
+    FakeSocket.all = [];
+    const live = await import('./talkLive');
+    live.startTalk();
+    FakeSocket.all[0].open();
+    live.stopTalk(); // the page was not opened in this session
+    expect(saved.getItem(key)).toBeNull();
+  });
+
+  it('moving to another door deletes the copy too', async () => {
+    const { live, prospects } = await boot();
+    prospects.loadProspects();
+    expect([...saved.data.keys()].some((k) => k.startsWith('oj-prospects-copy-'))).toBe(true);
+    live.startTalk('https://other.example/agent');
+    expect([...saved.data.keys()].some((k) => k.startsWith('oj-prospects-copy-'))).toBe(false);
+  });
+
+  it("holds an answer on the copy's cards until the box confirms them, even when it replies with an error alone", async () => {
+    let { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    ({ prospects, ws } = await restart());
+    prospects.loadProspects();
+    ws.say(custom('prospects.read', { error: 'store unreadable' }));
+    expect(prospects.currentProspects().eventsKept).toBe(true);
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
+    expect(ws.sent.filter((f) => f.type === 'prospects.answer')).toEqual([]);
+    ws.say(custom('prospects.read', read()));
+    expect(prospects.currentProspects().eventsKept).toBe(false);
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+  });
+
+  it("a handler failing on the box once is an error, not the addon off: the lists stay", async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    ws.say(custom('error', { type: 'prospects.suggestions', error: 'OSError: disk' }));
+    ws.say(custom('error', { type: 'prospects.news', error: 'OSError: disk' }));
+    const s = prospects.currentProspects();
+    expect(s.events).toBe('ready');
+    expect(s.eventsNote).toBe('OSError: disk');
+    expect(s.newsNote).toBe('OSError: disk');
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.clippings).toHaveLength(1);
   });
 });

@@ -18,6 +18,9 @@ export const MAX_MESSAGE_CHARS = 20_000;
 export const MAX_COPY_BYTES = 1_000_000;
 /** Every copy's key starts here; the rest is the hash of one door address and token. */
 export const COPY_PREFIX = `oj-talk-copy-v${COPY_VERSION}:`;
+/** Copies other pages keep for one session's box (Events and news): every version's prefix starts with
+ * this, and a session's end deletes them all, whether or not the page was opened in that session. */
+export const PAGE_COPY_FAMILY = 'oj-prospects-copy-';
 
 export interface SavedThread {
   at: number;
@@ -35,11 +38,12 @@ export interface Copy {
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 type KeyedStore = Store & Pick<Storage, 'length' | 'key'>;
 
-/** One copy per box: the door's address and the token, hashed so the token is never in a key. */
-export function copyKey(base: string, token: string): string {
+/** One copy per box: the door's address and the token, hashed so the token is never in a key. Another
+ * page's copy of the same box passes its own prefix. */
+export function copyKey(base: string, token: string, prefix = COPY_PREFIX): string {
   let h = 0x811c9dc5;
   for (const ch of `${base}\n${token}`) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
-  return `${COPY_PREFIX}${h.toString(16)}`;
+  return `${prefix}${h.toString(16)}`;
 }
 
 const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
@@ -84,12 +88,12 @@ export function saveCopy(store: Store, key: string, copy: Copy): void {
 }
 
 /** The copies an old token or address left behind: only keys with our own prefix, never the live one. */
-export function dropOtherCopies(store: KeyedStore, keep: string): void {
+export function dropOtherCopies(store: KeyedStore, keep: string, prefix = COPY_PREFIX): void {
   try {
     const stale: string[] = [];
     for (let i = 0; i < store.length; i++) {
       const k = store.key(i);
-      if (k && k !== keep && k.startsWith(COPY_PREFIX)) stale.push(k);
+      if (k && k !== keep && k.startsWith(prefix)) stale.push(k);
     }
     for (const k of stale) store.removeItem(k);
   } catch { /* best effort, like the copy itself */ }
