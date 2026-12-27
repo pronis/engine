@@ -95,6 +95,14 @@ def _fetch_media(url: str, headers: dict[str, str]) -> None:
         _media_fetching.pop(url, None)
 
 
+def door_media_known() -> dict[str, Any] | None:
+    """The ``media`` block the last listing read, with no network call: a tool's
+    description is built on every turn. The app's model list is what reads it."""
+    with _media_lock:
+        hits = [hit for hit in _media_cache.values() if hit[1]]
+    return max(hits, key=lambda hit: hit[0])[1] if hits else None
+
+
 def door_media() -> dict[str, Any] | None:
     """The ``media`` block of the door's model listing, or None for any failure.
 

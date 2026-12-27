@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from openjarvis.core.door import door_target
+from openjarvis.core.door import door_media_known, door_target
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.server import chat_pictures
@@ -123,6 +123,37 @@ def _door_timeout() -> float:
         return DEFAULT_TIMEOUT_S
 
 
+def _limits() -> tuple[str, str]:
+    """What the box's video model can do, as the door last said it: a sentence for the
+    description, and the seconds parameter's bound."""
+    video = (door_media_known() or {}).get("video") or {}
+    limits = video.get("limits")
+    if not limits:  # not said yet: promise nothing, the door refuses in words
+        return (
+            "What sizes, lengths and pictures the box takes depends on its video model:"
+            " use the defaults, and a refusal names the limit.",
+            "Length in seconds. Leave it out for the default of 5.",
+        )
+    inputs = video.get("inputs") or {}
+    facts = []
+    if sizes := limits.get("sizes"):
+        facts.append(f"it makes these sizes only: {', '.join(sizes)}")
+    if "seconds" in limits:
+        facts.append(f"a video lasts at most {limits['seconds']:g} seconds")
+    if limits.get("audio") is False:
+        facts.append("videos have no sound")
+    if not inputs.get("first_frame"):
+        facts.append("it cannot start from a picture")
+    if not inputs.get("last_frame"):
+        facts.append("it cannot end on a given picture")
+    most = f" At most {limits['seconds']:g}." if "seconds" in limits else ""
+    return (
+        f"On this box: {'; '.join(facts)}. When the user asks for something it cannot"
+        " do, say so.",
+        f"Length in seconds, above 0.{most} Default 5.",
+    )
+
+
 def videos_dir() -> Path:
     from openjarvis.core.paths import get_config_dir
 
@@ -177,6 +208,7 @@ class VideoGenerateTool(BaseTool):
 
     @property
     def spec(self) -> ToolSpec:
+        facts, seconds = _limits()
         pictures = {
             "image": {
                 "type": "string",
@@ -191,8 +223,8 @@ class VideoGenerateTool(BaseTool):
                 "type": "string",
                 "description": (
                     "A picture the video ends on, named like `image`. Only when the"
-                    " user wants a given ending. The box may refuse it, as not every"
-                    " video model takes one: the refusal says so, then go on without."
+                    " user wants a given ending. The box may refuse it: not every video"
+                    " model takes one."
                 ),
             },
         }
@@ -210,9 +242,8 @@ class VideoGenerateTool(BaseTool):
                 " `image`, or leave `image` out when the conversation has exactly"
                 " one picture and the video should start from it. With several"
                 " pictures, pick the one to start from and describe what the"
-                " others show in the prompt. An end picture (`last_frame`) is for"
-                " a box whose model takes one. A refusal names"
-                " the limit it hit: fix that and call again once."
+                " others show in the prompt. A refusal names the limit it hit: fix"
+                " that and call again once. " + facts
             ),
             parameters={
                 "type": "object",
@@ -227,15 +258,13 @@ class VideoGenerateTool(BaseTool):
                     "size": {
                         "type": "string",
                         "description": (
-                            "WIDTHxHEIGHT, both multiples of 16 and at least 64, at"
-                            " most 1280x704 in area. Default '1280x704'."
+                            "WIDTHxHEIGHT, one the box makes. Leave it out for the"
+                            " default, '1280x704'."
                         ),
                     },
                     "seconds": {
                         "type": "number",
-                        "description": (
-                            "Length in seconds, above 0 and at most 10. Default 5."
-                        ),
+                        "description": seconds,
                     },
                     **pictures,
                 },

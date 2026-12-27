@@ -94,6 +94,31 @@ def _refuse(door, status, code, message="door words"):
     door.body = json.dumps({"error": {"code": code, "message": message}}).encode()
 
 
+@pytest.fixture(autouse=True)
+def media(monkeypatch):
+    """What the door's listing says; never this machine's own door."""
+    said: dict = {}
+    monkeypatch.setattr("openjarvis.tools.video_tool.door_media_known", lambda: said)
+    return said
+
+
+def test_the_model_is_told_what_the_box_can_and_cannot_make(media):
+    media["video"] = {
+        "inputs": {"first_frame": True, "last_frame": False},
+        "limits": {"sizes": ["1280x704", "704x1280"], "seconds": 5.04, "audio": False},
+    }
+    spec = VideoGenerateTool().spec
+    for fact in (
+        "1280x704, 704x1280",
+        "at most 5.04 seconds",
+        "no sound",
+        "cannot end on a given picture",
+    ):
+        assert fact in spec.description
+    assert "cannot start from a picture" not in spec.description
+    assert "At most 5.04." in spec.parameters["properties"]["seconds"]["description"]
+
+
 class TestVideoGenerateTool:
     def test_spec(self):
         spec = VideoGenerateTool().spec
