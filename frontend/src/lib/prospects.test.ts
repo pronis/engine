@@ -424,4 +424,65 @@ describe("the page's copy for offline", () => {
     expect(prospects.currentProspects().pending).toEqual([]);
     expect(saved.getItem(key)).toBeNull();
   });
+
+  it("an error alone keeps the lists on screen and the copy; the addon off empties the screen but not the copy", async () => {
+    let { prospects, ws } = await boot();
+    prospects.loadProspects();
+    ws.say(custom('prospects.read', { error: 'store unreadable' }));
+    ws.say(custom('prospects.news', { error: 'news unreadable' }));
+    let s = prospects.currentProspects();
+    expect(s.eventsNote).toBe('store unreadable');
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.clippings).toHaveLength(1);
+
+    box.answer = (w, f) => w.say({ type: 'CUSTOM', name: 'refused', value: { type: f.type } });
+    ({ prospects, ws } = await restart());
+    prospects.loadProspects();
+    s = prospects.currentProspects();
+    expect(s.events).toBe('off');
+    expect(s.pending).toEqual([]);
+    expect(s.clippings).toEqual([]);
+    expect(s.keptAt).toBeNull();
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
+  });
+
+  it("deletes an older version's copy, never seeds an empty one, and refuses one missing a field the page reads", async () => {
+    saved.setItem('oj-prospects-copy-v0:abc', '{}');
+    saved.setItem('oj-prospects-settings', '{}');
+    store = {};
+    let { prospects } = await boot();
+    prospects.loadProspects();
+    expect(saved.getItem('oj-prospects-copy-v0:abc')).toBeNull();
+    expect(saved.getItem('oj-prospects-settings')).toBe('{}');
+    box.answer = null;
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().clippings).toHaveLength(1);
+    expect(prospects.currentProspects().pending).toEqual([]);
+
+    const key = [...saved.data.keys()].find((k) => k.startsWith('oj-prospects-copy-v1:'))!;
+    saved.setItem(key, JSON.stringify({ events: { at: 1, pending: [{ id: 'x', date: '2999-01-01' }], accepted: [] } }));
+    ({ prospects } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().pending).toEqual([]);
+    expect(saved.getItem(key)).toBeNull();
+  });
+
+  it('the session ending deletes the copy, and keptAt follows the half still from the copy', async () => {
+    let { live, prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    ({ live, prospects, ws } = await restart());
+    prospects.loadProspects();
+    expect(prospects.currentProspects().keptAt).toEqual(expect.any(Number));
+    ws.say(custom('prospects.read', read()));
+    expect(prospects.currentProspects().keptAt).toEqual(expect.any(Number)); // the news is still the copy's
+    ws.say(custom('prospects.news', NEWS));
+    expect(prospects.currentProspects().keptAt).toBeNull();
+    live.stopTalk();
+    expect([...saved.data.keys()].filter((k) => k.startsWith('oj-prospects-copy-'))).toEqual([]);
+  });
 });

@@ -69,6 +69,8 @@ const initial: Prospects = {
 // page shows them at once and offline. The box stays the truth: each list it sends replaces the copy's.
 /** Bumped when the stored shape changes: an older copy is dropped, never read. */
 export const KEPT_PREFIX = 'oj-prospects-copy-v1:';
+/** Every version's prefix starts with this, so a load also deletes copies an older version wrote. */
+const KEPT_FAMILY = 'oj-prospects-copy-';
 interface Kept {
   events?: { at: number; pending: Suggestion[]; accepted: Suggestion[] };
   news?: { at: number; clippings: Clipping[]; day: string };
@@ -77,9 +79,18 @@ const storage = (): Storage | null => (typeof localStorage === 'undefined' ? nul
 /** The copy this session reads and writes; null until a session's first load. */
 let keptKey: string | null = null;
 /** The lists on screen that came from the copy, not yet replaced by the box's. */
-const fromCopy = { events: false, news: false };
+const fromCopy: Record<'events' | 'news', number | null> = { events: null, news: null };
+/** The older kept time of the halves still shown from the copy, or null when the box replaced both. */
+const keptTime = (): number | null => {
+  const at = [fromCopy.events, fromCopy.news].filter((t): t is number => t !== null);
+  return at.length ? Math.min(...at) : null;
+};
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
-const items = (x: unknown, field: string): boolean => Array.isArray(x) && x.every((i) => isObj(i) && typeof i[field] === 'string');
+const items = (x: unknown, fields: string[]): boolean => Array.isArray(x) && x.every((i) => isObj(i) && fields.every((f) => typeof i[f] === 'string'));
+
+/** The fields the page reads as text: a copy missing one would break the render, so it is not read. */
+const EVENT_FIELDS = ['id', 'title', 'date'];
+const CLIP_FIELDS = ['url', 'title'];
 
 /** The stored copy, or null; one this version cannot read is deleted. */
 function readKept(store: Storage, key: string): Kept | null {
@@ -89,8 +100,8 @@ function readKept(store: Storage, key: string): Kept | null {
     const k: unknown = JSON.parse(raw);
     const ev = isObj(k) ? k.events : undefined;
     const nw = isObj(k) ? k.news : undefined;
-    const okEv = ev === undefined || (isObj(ev) && typeof ev.at === 'number' && items(ev.pending, 'id') && items(ev.accepted, 'id'));
-    const okNw = nw === undefined || (isObj(nw) && typeof nw.at === 'number' && items(nw.clippings, 'url') && typeof nw.day === 'string');
+    const okEv = ev === undefined || (isObj(ev) && typeof ev.at === 'number' && items(ev.pending, EVENT_FIELDS) && items(ev.accepted, EVENT_FIELDS));
+    const okNw = nw === undefined || (isObj(nw) && typeof nw.at === 'number' && items(nw.clippings, CLIP_FIELDS) && typeof nw.day === 'string');
     if (isObj(k) && okEv && okNw) return k as Kept;
     store.removeItem(key);
   } catch { /* unreadable: shown as nothing kept */ }
@@ -117,30 +128,29 @@ function seed(): void {
   const key = copyKeyFor(KEPT_PREFIX);
   if (!store || !key || key === keptKey) return;
   keptKey = key;
-  dropOtherCopies(store, key, KEPT_PREFIX);
+  dropOtherCopies(store, key, KEPT_FAMILY);
   const k = readKept(store, key);
   const next: Partial<Prospects> = {};
-  const at: number[] = [];
-  if (k?.events && !state.pending.length && !state.accepted.length) {
-    Object.assign(next, { pending: k.events.pending, accepted: k.events.accepted });
-    fromCopy.events = true;
-    at.push(k.events.at);
+  const ev = k?.events;
+  if (ev && (ev.pending.length || ev.accepted.length) && !state.pending.length && !state.accepted.length) {
+    Object.assign(next, { pending: ev.pending, accepted: ev.accepted });
+    fromCopy.events = ev.at;
   }
-  if (k?.news && !state.clippings.length) {
-    Object.assign(next, { clippings: k.news.clippings, newsDay: k.news.day, newsToday: k.news.day === localDay() });
-    fromCopy.news = true;
-    at.push(k.news.at);
+  const nw = k?.news;
+  if (nw?.clippings.length && !state.clippings.length) {
+    Object.assign(next, { clippings: nw.clippings, newsDay: nw.day, newsToday: nw.day === localDay() });
+    fromCopy.news = nw.at;
   }
-  if (at.length) set({ ...next, keptAt: Math.min(...at) });
+  if (keptTime() !== null) set({ ...next, keptAt: keptTime() });
 }
 
 /** The box sent this list: it replaces the copy's on screen, and in storage unless the box could not
  * read its own store or has the addon off (`failed`): that must not wipe what the phone kept. */
 function fresh(part: 'events' | 'news', failed: boolean): void {
-  fromCopy[part] = false;
+  fromCopy[part] = null;
   if (!failed && part === 'events') keep({ events: { at: Date.now(), pending: state.pending, accepted: state.accepted } });
   if (!failed && part === 'news') keep({ news: { at: Date.now(), clippings: state.clippings, day: state.newsDay } });
-  if (!fromCopy.events && !fromCopy.news && state.keptAt !== null) set({ keptAt: null });
+  if (state.keptAt !== keptTime()) set({ keptAt: keptTime() });
 }
 let state = initial;
 const listeners = new Set<() => void>();
@@ -181,27 +191,29 @@ function take(frame: Frame): boolean {
       // A box that could not read its store says nothing about the answer: wait for the real reply or the timeout.
       if ((now !== asked.status && !hidden) || value.error) {
         clearTimeout(timers.events);
-        if (state.events === 'loading') set({ events: 'ready', pending, accepted, eventsNote: String(value.error ?? ''), note: '' });
+        if (state.events === 'loading') {
+          set({ events: 'ready', pending, accepted, eventsNote: String(value.error ?? ''), note: '' });
+          fresh('events', !!value.error);
+        }
         return true;
       }
       clearTimeout(timers.answer);
     }
-    set({
-      events: 'ready', pending: list(value.pending), accepted: list(value.accepted), eventsNote: String(value.error ?? ''),
-      answering: null, note: '', failed: null,
-    });
+    // A box that could not read its store sends the error alone: what is on screen stays.
+    const sent = !value.error || Array.isArray(value.pending);
+    const lists = sent ? { pending: list<Suggestion>(value.pending), accepted: list<Suggestion>(value.accepted) } : {};
+    set({ events: 'ready', ...lists, eventsNote: String(value.error ?? ''), answering: null, note: '', failed: null });
     clearTimeout(timers.events);
-    fresh('events', !!value.error);
+    if (sent) fresh('events', !!value.error);
     return true;
   }
   if (frame.name === 'prospects.news') {
     clearTimeout(timers.news);
     const drawer = value.drawer ?? {};
-    set({
-      news: 'ready', clippings: list(drawer.items), newsDay: String(drawer.day ?? ''), newsToday: !!drawer.today,
-      newsNote: String(value.error ?? ''), note: '',
-    });
-    fresh('news', !!value.error);
+    const sent = !value.error || Array.isArray(drawer.items);
+    const lists = sent ? { clippings: list<Clipping>(drawer.items), newsDay: String(drawer.day ?? ''), newsToday: !!drawer.today } : {};
+    set({ news: 'ready', ...lists, newsNote: String(value.error ?? ''), note: '' });
+    if (sent) fresh('news', !!value.error);
     return true;
   }
   if (frame.name !== 'refused' && frame.name !== 'error') return false;
@@ -209,11 +221,11 @@ function take(frame: Frame): boolean {
   if (!kind.startsWith('prospects.')) return false;
   if (kind === 'prospects.suggestions') {
     clearTimeout(timers.events);
-    set({ events: 'off' });
+    set({ events: 'off', pending: [], accepted: [] });
     fresh('events', true);
   } else if (kind === 'prospects.news') {
     clearTimeout(timers.news);
-    set({ news: 'off' });
+    set({ news: 'off', clippings: [] });
     fresh('news', true);
   } else if (kind === 'prospects.answer' && state.answering) {
     clearTimeout(timers.answer);
@@ -275,8 +287,10 @@ export const currentProspects = (): Prospects => state;
 export function resetProspects(): void {
   for (const t of Object.values(timers)) clearTimeout(t);
   asked = null;
+  // The session ended (the owner view went away, or another door): this door's copy goes with it.
+  try { if (keptKey) storage()?.removeItem(keptKey); } catch { /* blocked storage: nothing kept to remove */ }
   keptKey = null;
-  fromCopy.events = fromCopy.news = false;
+  fromCopy.events = fromCopy.news = null;
   set(initial);
 }
 

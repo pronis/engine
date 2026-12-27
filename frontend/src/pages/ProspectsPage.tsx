@@ -166,13 +166,14 @@ export default function ProspectsPage() {
   // Read again whenever the link comes back, so a page opened offline fills in by itself.
   useEffect(() => loadProspects(), [status]);
 
-  const busy = !!p.answering || p.events === 'loading' || status !== 'live';
+  // An unreachable box (a socket up but a door that never answers) holds the buttons too: the cards may be old.
+  const busy = !!p.answering || p.events === 'loading' || p.events === 'unreachable' || status !== 'live';
   const failedFor = (id: string) => (p.failed?.id === id ? p.failed.message : '');
   const bothOff = p.events === 'off' && p.news === 'off';
   const away = p.events === 'unreachable' || p.news === 'unreachable';
   // With the box away and nothing read yet, the note above is the whole page.
   const nothingShown = away && !p.pending.length && !p.accepted.length && !p.clippings.length;
-  const newsAside = p.newsDay && p.news === 'ready' && p.clippings.length ? (p.newsToday ? "Today's news" : `News from ${shortDay(p.newsDay)}`) : undefined;
+  const newsAside = p.newsDay && p.news !== 'off' && p.clippings.length ? (p.newsToday ? "Today's news" : `News from ${shortDay(p.newsDay)}`) : undefined;
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     // A modified arrow is the system's (Alt+Left goes back), never a tab switch.
     const to = e.altKey || e.ctrlKey || e.metaKey ? null : tabForKey(tab, e.key);
@@ -234,7 +235,7 @@ export default function ProspectsPage() {
           )}
 
           {!away && p.keptAt !== null && (
-            <p className="text-xs mb-3" role="status" style={faint}>Kept at {keptWhen(p.keptAt)}, asking the box for the latest…</p>
+            <p className="text-xs mb-3" role="status" style={faint}>Kept at {keptWhen(p.keptAt)}{p.events === 'loading' || p.news === 'loading' ? ', asking the box for the latest…' : '.'}</p>
           )}
           {bothOff ? <Note>{OFF}</Note> : !nothingShown && <>
           <div role="tabpanel" id="prospects-events" aria-labelledby="prospects-tab-events" tabIndex={0} hidden={tab !== 'events'}>

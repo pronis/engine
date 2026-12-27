@@ -133,4 +133,10 @@ describe('the Events and news page', () => {
     expect(away).not.toContain('asking the box');
     expect(page({ pending: [E1 as never] })).not.toContain('Kept at');
   });
+
+  it('holds the buttons when the box never answered even with the socket up, and labels a kept news day', () => {
+    const html = page({ events: 'unreachable', news: 'unreachable', pending: [E1 as never], clippings: [CLIP as never], newsDay: '2026-12-20', newsToday: false, note: 'The box did not answer.' }, 'live');
+    expect(html).toMatch(/<button type="button" disabled="" aria-label="Accept BruSec Meetup"/);
+    expect(html).toContain('News from');
+  });
 });
