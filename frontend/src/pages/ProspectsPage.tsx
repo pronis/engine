@@ -166,8 +166,8 @@ export default function ProspectsPage() {
   // Read again whenever the link comes back, so a page opened offline fills in by itself.
   useEffect(() => loadProspects(), [status]);
 
-  // An unreachable box (a socket up but a door that never answers) holds the buttons too: the cards may be old.
-  const busy = !!p.answering || p.events === 'loading' || p.events === 'unreachable' || status !== 'live';
+  // Cards the box has not confirmed (its copy, an unreachable box, a door that never answers) may be old: held.
+  const busy = !!p.answering || p.events === 'loading' || p.events === 'unreachable' || p.eventsKept || status !== 'live';
   const failedFor = (id: string) => (p.failed?.id === id ? p.failed.message : '');
   const bothOff = p.events === 'off' && p.news === 'off';
   const away = p.events === 'unreachable' || p.news === 'unreachable';

@@ -4,7 +4,7 @@
 // Reached only from ProspectsPage, which is mounted for the box's owner alone.
 import { useSyncExternalStore } from 'react';
 import type { Frame } from './talk';
-import { dropOtherCopies } from './talkCopy';
+import { dropOtherCopies, PAGE_COPY_FAMILY } from './talkCopy';
 import { copyKeyFor, currentTalk, sendTalk, takeFrames } from './talkLive';
 
 export interface Suggestion {
@@ -53,6 +53,8 @@ export interface Prospects {
   note: string;
   /** When the phone kept the lists shown, while one still comes from its copy rather than the box. */
   keptAt: number | null;
+  /** The cards are the phone's copy, not yet confirmed by the box: they may be days old, so not answered. */
+  eventsKept: boolean;
 }
 
 /** How long a read or an answer waits before the page says the box did not answer. */
@@ -62,15 +64,13 @@ const NO_ANSWER = 'The box did not answer. Its door may be on an older release t
 const initial: Prospects = {
   events: 'loading', pending: [], accepted: [], eventsNote: '',
   news: 'loading', clippings: [], newsDay: '', newsToday: false, newsNote: '',
-  answering: null, failed: null, note: '', keptAt: null,
+  answering: null, failed: null, note: '', keptAt: null, eventsKept: false,
 };
 
 // The phone's copy of the last lists read, one per box (talkCopy.ts keys it as Talk's own copy), so the
 // page shows them at once and offline. The box stays the truth: each list it sends replaces the copy's.
 /** Bumped when the stored shape changes: an older copy is dropped, never read. */
-export const KEPT_PREFIX = 'oj-prospects-copy-v1:';
-/** Every version's prefix starts with this, so a load also deletes copies an older version wrote. */
-const KEPT_FAMILY = 'oj-prospects-copy-';
+export const KEPT_PREFIX = `${PAGE_COPY_FAMILY}v1:`;
 interface Kept {
   events?: { at: number; pending: Suggestion[]; accepted: Suggestion[] };
   news?: { at: number; clippings: Clipping[]; day: string };
@@ -128,7 +128,7 @@ function seed(): void {
   const key = copyKeyFor(KEPT_PREFIX);
   if (!store || !key || key === keptKey) return;
   keptKey = key;
-  dropOtherCopies(store, key, KEPT_FAMILY);
+  dropOtherCopies(store, key, PAGE_COPY_FAMILY);
   const k = readKept(store, key);
   const next: Partial<Prospects> = {};
   const ev = k?.events;
@@ -141,7 +141,7 @@ function seed(): void {
     Object.assign(next, { clippings: nw.clippings, newsDay: nw.day, newsToday: nw.day === localDay() });
     fromCopy.news = nw.at;
   }
-  if (keptTime() !== null) set({ ...next, keptAt: keptTime() });
+  if (keptTime() !== null) set({ ...next, keptAt: keptTime(), eventsKept: fromCopy.events !== null });
 }
 
 /** The box sent this list: it replaces the copy's on screen, and in storage unless the box could not
@@ -150,7 +150,7 @@ function fresh(part: 'events' | 'news', failed: boolean): void {
   fromCopy[part] = null;
   if (!failed && part === 'events') keep({ events: { at: Date.now(), pending: state.pending, accepted: state.accepted } });
   if (!failed && part === 'news') keep({ news: { at: Date.now(), clippings: state.clippings, day: state.newsDay } });
-  if (state.keptAt !== keptTime()) set({ keptAt: keptTime() });
+  if (state.keptAt !== keptTime() || state.eventsKept !== (fromCopy.events !== null)) set({ keptAt: keptTime(), eventsKept: fromCopy.events !== null });
 }
 let state = initial;
 const listeners = new Set<() => void>();
@@ -219,7 +219,12 @@ function take(frame: Frame): boolean {
   if (frame.name !== 'refused' && frame.name !== 'error') return false;
   const kind = String(value.type ?? '');
   if (!kind.startsWith('prospects.')) return false;
-  if (kind === 'prospects.suggestions') {
+  if (frame.name === 'error' && (kind === 'prospects.suggestions' || kind === 'prospects.news')) {
+    // The box's handler failed this once: say so and keep what is shown; Refresh asks again.
+    const key = kind === 'prospects.news' ? 'news' : 'events';
+    clearTimeout(timers[key]);
+    set(key === 'news' ? { news: 'ready', newsNote: String(value.error ?? '') } : { events: 'ready', eventsNote: String(value.error ?? '') });
+  } else if (kind === 'prospects.suggestions') {
     clearTimeout(timers.events);
     set({ events: 'off', pending: [], accepted: [] });
     fresh('events', true);
@@ -266,7 +271,7 @@ function ask(key: 'events' | 'news', type: string): boolean {
 
 /** Accept, refuse or take back one suggestion, as the cockpit's buttons do; false when nothing was sent. */
 export function answerSuggestion(id: string, status: 'accepted' | 'refused' | 'pending'): boolean {
-  if (state.answering || state.events === 'loading') return false;
+  if (state.answering || state.events === 'loading' || state.eventsKept) return false;
   asked = { id, status, was: state.accepted.some((e) => e.id === id) ? 'accepted' : state.pending.some((e) => e.id === id) ? 'pending' : 'refused' };
   set({ answering: id, failed: null });
   wait('answer', () => set({ answering: null, failed: { id, message: 'The box did not answer, so this may not be saved. Refresh to see.' } }));
@@ -287,8 +292,7 @@ export const currentProspects = (): Prospects => state;
 export function resetProspects(): void {
   for (const t of Object.values(timers)) clearTimeout(t);
   asked = null;
-  // The session ended (the owner view went away, or another door): this door's copy goes with it.
-  try { if (keptKey) storage()?.removeItem(keptKey); } catch { /* blocked storage: nothing kept to remove */ }
+  // talkLive's session end deletes the stored copy itself, even when this page was never opened.
   keptKey = null;
   fromCopy.events = fromCopy.news = null;
   set(initial);

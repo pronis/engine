@@ -26,7 +26,7 @@ const CLIP = { url: 'https://n.example/a', title: 'A patch for the bug', feed: '
 const base: Prospects = {
   events: 'ready', pending: [], accepted: [], eventsNote: '',
   news: 'ready', clippings: [], newsDay: '2026-12-26', newsToday: true, newsNote: '',
-  answering: null, failed: null, note: '', keptAt: null,
+  answering: null, failed: null, note: '', keptAt: null, eventsKept: false,
 };
 const page = (over: Partial<Prospects>, status = 'live') => {
   state.value = { ...base, ...over };

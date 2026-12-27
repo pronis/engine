@@ -485,4 +485,51 @@ describe("the page's copy for offline", () => {
     live.stopTalk();
     expect([...saved.data.keys()].filter((k) => k.startsWith('oj-prospects-copy-'))).toEqual([]);
   });
+
+  it('a session ending deletes the copy even when the page was never opened, and a reconnect keeps it', async () => {
+    let { prospects, ws } = await boot();
+    prospects.loadProspects();
+    const key = [...saved.data.keys()].find((k) => k.startsWith('oj-prospects-copy-v1:'))!;
+    ws.readyState = 3;
+    ws.onclose?.({ code: 1006, reason: '' });
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all.length).toBeGreaterThan(1); // it reconnected
+    expect(saved.getItem(key)).not.toBeNull();
+
+    vi.resetModules();
+    FakeSocket.all = [];
+    const live = await import('./talkLive');
+    live.startTalk();
+    FakeSocket.all[0].open();
+    live.stopTalk(); // the page was not opened in this session
+    expect(saved.getItem(key)).toBeNull();
+  });
+
+  it("holds an answer on the copy's cards until the box confirms them, even when it replies with an error alone", async () => {
+    let { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    ({ prospects, ws } = await restart());
+    prospects.loadProspects();
+    ws.say(custom('prospects.read', { error: 'store unreadable' }));
+    expect(prospects.currentProspects().eventsKept).toBe(true);
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
+    expect(ws.sent.filter((f) => f.type === 'prospects.answer')).toEqual([]);
+    ws.say(custom('prospects.read', read()));
+    expect(prospects.currentProspects().eventsKept).toBe(false);
+    expect(prospects.answerSuggestion('e1', 'accepted')).toBe(true);
+  });
+
+  it("a handler failing on the box once is an error, not the addon off: the lists stay", async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    ws.say(custom('error', { type: 'prospects.suggestions', error: 'OSError: disk' }));
+    ws.say(custom('error', { type: 'prospects.news', error: 'OSError: disk' }));
+    const s = prospects.currentProspects();
+    expect(s.events).toBe('ready');
+    expect(s.eventsNote).toBe('OSError: disk');
+    expect(s.newsNote).toBe('OSError: disk');
+    expect(s.pending.map((e) => e.id)).toEqual(['e1']);
+    expect(s.clippings).toHaveLength(1);
+  });
 });

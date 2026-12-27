@@ -18,6 +18,9 @@ export const MAX_MESSAGE_CHARS = 20_000;
 export const MAX_COPY_BYTES = 1_000_000;
 /** Every copy's key starts here; the rest is the hash of one door address and token. */
 export const COPY_PREFIX = `oj-talk-copy-v${COPY_VERSION}:`;
+/** Copies other pages keep for one session's box (Events and news): every version's prefix starts with
+ * this, and a session's end deletes them all, whether or not the page was opened in that session. */
+export const PAGE_COPY_FAMILY = 'oj-prospects-copy-';
 
 export interface SavedThread {
   at: number;
