@@ -8,6 +8,8 @@ import {
   type LinkStatus, type TalkApproval, type TalkMessage, type TalkPart,
 } from '../lib/talk';
 import { askWebNotifyPermission } from '../lib/answer-notify';
+import { isAndroidApp } from '../lib/androidUpdate';
+import { claimOpenFocus } from '../lib/start-route';
 import { answerApproval, leaveView, sendTalk, startTalk, useTalkLive } from '../lib/talkLive';
 
 const STATUS_WORDS: Record<LinkStatus, string> = {
@@ -68,6 +70,7 @@ export default function TalkPage() {
   // Cards answered here and not yet resolved: their buttons wait, as the cockpit's do.
   const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
   const list = useRef<HTMLDivElement>(null);
+  const [focusOnOpen] = useState(() => claimOpenFocus(import.meta.env.VITE_OWNER_TALK === '1' && isAndroidApp()));
 
   // The app opens the socket at start (App.tsx); this covers a page reached before that ran.
   useEffect(() => startTalk(), []);
@@ -207,6 +210,8 @@ export default function TalkPage() {
         <textarea
           value={draft}
           rows={1}
+          // Opening the owner phone app lands in the live talk with the cursor in the box, as a message app does.
+          autoFocus={focusOnOpen}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;

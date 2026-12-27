@@ -9,3 +9,12 @@ export function startPath(ownerTalk: boolean, path: string): string | null {
 export function leavesTalk(wasOwner: boolean, owner: boolean, path: string): boolean {
   return wasOwner && !owner && path === '/talk';
 }
+
+let openFocusClaimed = false;
+/** The owner phone build puts the cursor in the Talk box once per app session (opening the app), never on a return to Talk. */
+export function claimOpenFocus(ownerPhone: boolean): boolean {
+  if (!ownerPhone || openFocusClaimed) return false;
+  openFocusClaimed = true;
+  return true;
+}
+export const resetOpenFocus = (): void => { openFocusClaimed = false; };
