@@ -99,6 +99,9 @@ class Cdp {
     '--disable-gpu', '--hide-scrollbars',
     '--window-size=1280,900', `--user-data-dir=${profile}`, `--remote-debugging-port=${cdpPort}`, 'about:blank',
   ], { stdio: 'ignore' });
+  // a run stopped from outside takes its browser along (one left behind held 11 cores for 79 minutes, 2026-12-29)
+  process.on('exit', () => chrome.kill('SIGKILL'));
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(130));
   const fail = (msg) => { console.log(`FAIL: ${msg}`); process.exitCode = 1; };
   try {
     let targets = [];
@@ -253,6 +256,14 @@ class Cdp {
     await cdp.goto(`http://127.0.0.1:${port}/cockpit`);
     const authored = await cdp.eval(`[...document.querySelectorAll('[data-cockpit-tab]')].slice(5).map((e) => e.getAttribute('data-authored-tab') + ':' + e.textContent.trim())`);
     if (authored.join(',') !== 'system:System,broken:Broken') return fail(`authored pages did not become tabs after the built-in five: ${JSON.stringify(authored)}`);
+    // Nothing may move forever on a page nobody touches, nor blur what is behind a bar that is always
+    // there: each repaints the whole screen every frame (1.7 cores on a phone at rest, 2026-12-29).
+    for (const at of ['/', '/cockpit']) {
+      await cdp.goto(`http://127.0.0.1:${port}${at}`);
+      const restless = await cdp.eval(`(() => { const all = [...document.querySelectorAll('body *')]; return { seen: all.length, moving: document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations === Infinity).map((a) => a.animationName), blurred: all.filter((e) => getComputedStyle(e).backdropFilter !== 'none' && !e.closest('[role=dialog]')).map((e) => e.tagName + '.' + String(e.className).slice(0, 60)) }; })()`);
+      if (restless.seen < 50) return fail(`${at} drew nothing to check for motion: ${JSON.stringify(restless)}`);
+      if (restless.moving.length || restless.blurred.length) return fail(`${at} keeps repainting at rest: ${JSON.stringify(restless)}`);
+    }
     await cdp.goto(`http://127.0.0.1:${port}/cockpit?tab=page-system`);
     const pageDom = () => cdp.eval(`(() => { const p = document.querySelector('[data-authored-page="system"]'); if (!p) return null; const f = p.querySelector('[data-surface="page-system"]'); return { state: f?.getAttribute('data-state'), title: f?.querySelector('h2')?.textContent, page: !!p.querySelector('.a2ui-page'), stats: p.querySelectorAll('.a2ui-stat').length, dashes: p.querySelectorAll('[data-unresolved]').length, unknown: p.querySelectorAll('.a2ui-unknown').length, text: p.textContent.includes('no feed has seeded') }; })()`);
     const system = await pageDom();

@@ -15,7 +15,7 @@ vi.mock('../../lib/store', () => ({
   useAppStore: (selector: (s: Record<string, unknown>) => unknown) => selector(storeState),
 }));
 
-import { AvatarOrb } from './AvatarOrb';
+import { AvatarOrb, nextFrameIn } from './AvatarOrb';
 import { avatarStateFrom, reportListening, reportSpeaking } from './useAvatarState';
 import type { AvatarInputs, AvatarState } from './useAvatarState';
 
@@ -43,6 +43,22 @@ describe('avatarStateFrom', () => {
       inputs = { ...inputs, [key]: false };
     });
     expect(avatarStateFrom(inputs)).toBe('idle');
+  });
+});
+
+describe('nextFrameIn', () => {
+  it.each(['idle', 'warning'] as const)('%s lasts for hours, so it draws only while the eyes blink', (state) => {
+    let draws = 0;
+    for (let t = 0; t < 55000; t += nextFrameIn(state, t)!) draws++;
+    expect(draws).toBeGreaterThan(100); // ten blinks, each drawn smoothly
+    expect(draws).toBeLessThan(260); // 1100 if it drew all the time
+  });
+  it('never waits zero, which would spin', () => {
+    for (let t = 0; t < 11000; t += 1) expect(nextFrameIn('idle', t)).toBeGreaterThan(0);
+  });
+  it('moves while something happens and stops when offline', () => {
+    for (const s of ['listening', 'thinking', 'speaking'] as const) expect(nextFrameIn(s, 0)).toBe(50);
+    expect(nextFrameIn('offline', 0)).toBeNull();
   });
 });
 

@@ -42,8 +42,6 @@ export function Dock() {
         width: open ? DOCK_WIDTH : RAIL_WIDTH,
         background: 'var(--color-sidebar)',
         borderLeft: '1px solid var(--color-border)',
-        backdropFilter: 'blur(20px)',
-        WebkitBackdropFilter: 'blur(20px)',
       }}
     >
       <div className="flex items-center gap-2 px-2 py-2 shrink-0" style={{ borderBottom: '1px solid var(--color-border)' }}>

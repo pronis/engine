@@ -125,7 +125,7 @@ export default function App() {
   // Sync overlay conversations into the main app
   const importOverlay = useAppStore((s) => s.importOverlayConversation);
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isTauri() || phoneBuild()) return;
     importOverlay();
     const interval = setInterval(importOverlay, 5000);
     return () => clearInterval(interval);

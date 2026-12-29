@@ -14,7 +14,7 @@
     --color-bg-secondary: #f4f4f5;
     --color-bg-tertiary: #e4e4e7;
     --color-surface: #ffffff;
-    --color-sidebar: rgba(250, 250, 250, 0.85);
+    --color-sidebar: #fafafa;
     --color-border: rgba(0, 0, 0, 0.08);
     --color-border-subtle: rgba(0, 0, 0, 0.04);
 
@@ -73,7 +73,7 @@
     --color-bg-secondary: #121214;
     --color-bg-tertiary: #18181b;
     --color-surface: #121214;
-    --color-sidebar: rgba(12, 12, 14, 0.72);
+    --color-sidebar: #0b0b0d;
     --color-border: rgba(255, 255, 255, 0.09);
     --color-border-subtle: rgba(255, 255, 255, 0.05);
 
@@ -121,7 +121,7 @@
       --color-bg-secondary: #121214;
       --color-bg-tertiary: #18181b;
       --color-surface: #121214;
-      --color-sidebar: rgba(12, 12, 14, 0.72);
+      --color-sidebar: #0b0b0d;
       --color-border: rgba(255, 255, 255, 0.09);
       --color-border-subtle: rgba(255, 255, 255, 0.05);
 
@@ -469,6 +469,7 @@
     animation: hud-sweep 2.4s linear infinite;
   }
 
+  /* Never animated, and nothing over it blurs it: either one repaints the whole screen every frame. */
   .hud-backdrop {
     position: fixed;
     inset: 0;
@@ -533,11 +534,6 @@
   }
 
   /* Additional motion */
-  @keyframes hud-grid-drift {
-    0%   { background-position: 0 0, 0 0; }
-    100% { background-position: 48px 48px, 48px 48px; }
-  }
-
   @keyframes hud-blink {
     0%, 49%   { opacity: 1; }
     50%, 100% { opacity: 0; }
@@ -548,11 +544,6 @@
     40%      { transform: scale(1.3); box-shadow: 0 0 0 6px color-mix(in srgb, var(--color-accent) 0%, transparent); }
   }
 
-
-  /* Activate slow grid drift on backdrop */
-  .hud-backdrop::before {
-    animation: hud-grid-drift 60s linear infinite;
-  }
 
   /* Live heartbeat dot — use next to hud-label for alive indicator */
   .hud-heartbeat {
@@ -595,7 +586,6 @@
     .hud-shimmer,
     .hud-reticle::before,
     .hud-reticle::after,
-    .hud-backdrop::before,
     .hud-scan-beam::before,
     .hud-heartbeat,
     .hud-caret,

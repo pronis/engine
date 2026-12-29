@@ -9,6 +9,9 @@
 // message, and streams the reply after a silent wait like research's. CPU is slowed
 // 4x to stand in for a phone. It prints the page's script and task time per second
 // for the silent wait and for the streaming part; run it on two builds to compare.
+// Before that it leaves the page alone for IDLE_MS (11000) and prints what doing nothing costs:
+// wholeBrowser counts painting too, idleRequests what the page asked the engine meanwhile;
+// typing is the page's time for one key.
 // Headless only, throwaway profile, killed in the same process.
 // THROTTLE (default 4) sets the CPU slowdown; START_MS and FINISH_MS bound the waits
 // for the first and last streamed word. lagMs is how long after the stream ended the
@@ -18,6 +21,9 @@
 // spent 998 ms of every second scripting during the silent wait and took about twelve
 // minutes to show a ten-second stream, its main thread too busy to answer DevTools;
 // after it, 2 ms during the wait, 94 ms while streaming, the last word 75 ms late.
+// 2026-12-29: at rest the page scripted 1 ms a second while the browser spent 7900 on painting:
+// a background grid drifting unseen, and a blurred bar over it that every frame blurred again.
+// Script and task time alone called that page idle.
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
@@ -30,6 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const json = (resp, body, code = 200) => { resp.writeHead(code, { 'content-type': 'application/json' }); resp.end(JSON.stringify(body)); };
 
 const WAIT_MS = 6000;
+const IDLE_MS = Number(process.env.IDLE_MS || 11000);
 const CHUNKS = 400;
 const CHUNK_MS = 25;
 
@@ -44,10 +51,13 @@ function seed() {
   return JSON.stringify({ version: 1, conversations: { c1: conv }, activeId: 'c1' });
 }
 
+const asked = new Map();
+
 function stubEngine(dist, port) {
   const srv = http.createServer((req, resp) => {
     const url = new URL(req.url, 'http://x');
     const key = `${req.method} ${url.pathname}`;
+    if (/^\/(v1|health|api)(\/|$)/.test(url.pathname)) asked.set(key, (asked.get(key) || 0) + 1);
     if (key === 'GET /health') return json(resp, { status: 'ok' });
     if (key === 'GET /v1/models') return json(resp, { object: 'list', data: [{ id: 'stub-model', object: 'model', created: 0, owned_by: 'check' }] });
     if (key === 'POST /v1/chat/completions') {
@@ -84,6 +94,16 @@ class Cdp {
   async cpu() { const { metrics } = await this.send('Performance.getMetrics'); const m = Object.fromEntries(metrics.map((x) => [x.name, x.value])); return { script: m.ScriptDuration, task: m.TaskDuration, at: Date.now() }; }
 }
 
+// CPU of the whole browser (painting included), in ms: the page's own metrics miss what painting costs.
+function browserCpu(root) {
+  const rows = fs.readdirSync('/proc').filter((x) => /^\d+$/.test(x)).map((pid) => {
+    try { const f = fs.readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ').pop().split(' '); return { pid: +pid, parent: +f[1], ticks: +f[11] + +f[12] }; } catch { return null; }
+  }).filter(Boolean);
+  const tree = new Set([root]);
+  for (let grew = true; grew;) { grew = false; for (const r of rows) if (tree.has(r.parent) && !tree.has(r.pid)) { tree.add(r.pid); grew = true; } }
+  return rows.filter((r) => tree.has(r.pid)).reduce((sum, r) => sum + r.ticks * 10, 0);
+}
+
 const perSecond = (a, b) => ({ script: Math.round(((b.script - a.script) * 1000) / ((b.at - a.at) / 1000)), task: Math.round(((b.task - a.task) * 1000) / ((b.at - a.at) / 1000)) });
 
 (async () => {
@@ -95,6 +115,9 @@ const perSecond = (a, b) => ({ script: Math.round(((b.script - a.script) * 1000)
     '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--in-process-gpu', '--hide-scrollbars',
     '--window-size=412,915', `--user-data-dir=${profile}`, `--remote-debugging-port=${cdpPort}`, 'about:blank',
   ], { stdio: 'ignore' });
+  // a run stopped from outside takes its browser along (one left behind held 11 cores for 79 minutes, 2026-12-29)
+  process.on('exit', () => chrome.kill('SIGKILL'));
+  for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(sig, () => process.exit(130));
   let code = 1;
   try {
     let targets = [];
@@ -115,9 +138,21 @@ const perSecond = (a, b) => ({ script: Math.round(((b.script - a.script) * 1000)
     if (!(await cdp.until(`document.body.textContent.includes('Answer 39')`, 10000))) throw new Error('the seeded conversation never showed');
     await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.THROTTLE || 4) });
     await sleep(1000);
+    asked.clear();
     const idle0 = await cdp.cpu();
-    await sleep(3000);
+    const paint0 = browserCpu(chrome.pid);
+    await sleep(IDLE_MS);
     const idle1 = await cdp.cpu();
+    const wholeBrowser = Math.round((browserCpu(chrome.pid) - paint0) / ((idle1.at - idle0.at) / 1000));
+    const idleRequests = Object.fromEntries(asked);
+
+    // typing in a long chat: every key must cost the box it lands in, never the whole conversation
+    await cdp.eval(`document.querySelector('textarea').focus()`);
+    const type0 = await cdp.cpu();
+    for (let i = 0; i < 40; i++) { await cdp.send('Input.insertText', { text: 'a' }); await sleep(25); }
+    const type1 = await cdp.cpu();
+    const typing = { taskMsPerKey: Math.round(((type1.task - type0.task) * 1000) / 40) };
+    await cdp.eval(`document.querySelector('textarea').select()`);
 
     await cdp.eval(`document.querySelector('textarea').focus()`);
     await cdp.send('Input.insertText', { text: 'Tell me more' });
@@ -135,7 +170,7 @@ const perSecond = (a, b) => ({ script: Math.round(((b.script - a.script) * 1000)
     if (!(await cdp.until(`document.body.textContent.includes('word${CHUNKS - 1}')`, Number(process.env.FINISH_MS || 900000)))) throw new Error('the reply never finished: ' + JSON.stringify(await cdp.eval(`(() => { const t = document.body.textContent; const m = t.match(/word(\\d+)/g) || []; return { lastWord: m[m.length - 1], words: m.length }; })()`)));
     const lag = Date.now() - streamEnd;
 
-    const report = { idle: perSecond(idle0, idle1), silentWait: perSecond(wait0, wait1), streaming: perSecond(stream0, stream1), lagMs: Math.max(0, lag) };
+    const report = { idle: { ...perSecond(idle0, idle1), wholeBrowser }, idleRequests, typing, silentWait: perSecond(wait0, wait1), streaming: perSecond(stream0, stream1), lagMs: Math.max(0, lag) };
     console.log(`stream cost (ms of CPU per second, CPU slowed ${process.env.THROTTLE || 4}x): ${JSON.stringify(report)}`);
     code = 0;
   } catch (err) {

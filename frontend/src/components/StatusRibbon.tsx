@@ -88,8 +88,6 @@ export function StatusRibbon() {
       style={{
         background: 'var(--color-sidebar)',
         borderBottom: '1px solid var(--color-border)',
-        backdropFilter: 'blur(20px)',
-        WebkitBackdropFilter: 'blur(20px)',
       }}
     >
       <div

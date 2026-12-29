@@ -20,13 +20,13 @@ const LABEL: Record<AvatarState, string> = {
   warning: 'Warning',
   offline: 'Offline',
 };
-/** breathing period in ms; 0 is a still ring */
+/** breathing period in ms; 0 is a still ring. A state that can last for hours (at rest, a source down) only blinks: a breathing ring redraws the screen all day. */
 const PERIOD: Record<AvatarState, number> = {
-  idle: 3200,
+  idle: 0,
   listening: 1400,
   thinking: 900,
   speaking: 450,
-  warning: 1600,
+  warning: 0,
   offline: 0,
 };
 const SIZE = { small: 24, medium: 36, large: 64 };
@@ -36,12 +36,23 @@ const FRAME_MS = 50;
 /** below this orb radius (device px) the faint inner circles and eye halos are noise */
 const DETAIL_MIN_R = 16;
 const BLINK_PERIOD = 5500;
+const BLINK_START = 0.72;
+const BLINK_END = 0.92;
 
 /** 1 open, down to ~0.06 at the pinch of a blink, the reference body's own cycle */
 function blinkScale(t: number): number {
   const p = (t % BLINK_PERIOD) / BLINK_PERIOD;
-  if (p < 0.72 || p > 0.92) return 1;
+  if (p < BLINK_START || p > BLINK_END) return 1;
   return 1 - 0.94 * (1 - Math.abs(p - 0.82) / 0.1);
+}
+
+/** ms until the face next looks different; null when it never does */
+export function nextFrameIn(state: AvatarState, t: number): number | null {
+  if (state === 'offline') return null;
+  if (PERIOD[state]) return FRAME_MS;
+  const p = (t % BLINK_PERIOD) / BLINK_PERIOD;
+  if (p >= BLINK_START && p <= BLINK_END) return FRAME_MS;
+  return ((p < BLINK_START ? BLINK_START : 1 + BLINK_START) - p) * BLINK_PERIOD;
 }
 
 function ellipse(ctx: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, fill: string) {
@@ -99,7 +110,7 @@ function drawOrb(canvas: HTMLCanvasElement, state: AvatarState, t: number) {
   const px = canvas.width;
   const r = px / 2;
   const period = PERIOD[state];
-  const breathe = period ? 0.5 + 0.5 * Math.sin((t / period) * Math.PI * 2) : 0;
+  const breathe = period ? 0.5 + 0.5 * Math.sin((t / period) * Math.PI * 2) : state === 'offline' ? 0 : 0.5;
   const color = COLOR[state];
   ctx.clearRect(0, 0, px, px);
   ctx.save();
@@ -174,17 +185,21 @@ export function AvatarOrb({ size }: AvatarOrbProps) {
     canvas.width = px * dpr;
     canvas.height = px * dpr;
     let frame = 0;
-    let last = -Infinity;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const start = performance.now();
+    // A timer between draws, not a frame request on every refresh: the screen can rest in between.
+    // The frame request after it holds the draw while the page is hidden.
     const tick = (now: number) => {
-      if (now - last >= FRAME_MS) {
-        last = now;
-        drawOrb(canvas, state, now - start);
-      }
-      if (PERIOD[state]) frame = requestAnimationFrame(tick);
+      const t = Math.max(0, now - start);
+      drawOrb(canvas, state, t);
+      const wait = nextFrameIn(state, t);
+      if (wait !== null) timer = setTimeout(() => { frame = requestAnimationFrame(tick); }, wait);
     };
     tick(start);
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+    };
   }, [state, px]);
 
   return (

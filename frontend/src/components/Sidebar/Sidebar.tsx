@@ -102,8 +102,6 @@ export function Sidebar() {
         `}
         style={{
           background: 'var(--color-sidebar)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
           borderRight: sidebarOpen ? '1px solid var(--color-border)' : 'none',
         }}
       >
