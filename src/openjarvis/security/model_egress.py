@@ -41,13 +41,21 @@ _CREDENTIAL = re.compile(
 )
 
 
-# Show only recognizable shared IDs: a box label (not a hostname or path)
-# and a model label with optional numeric versions and one Ollama tag. The
-# existing 64-character limit covers the entire final component, tag included.
-_MODEL_LABEL = r"[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+|\.[0-9]+)*"
-_SHARED_ID = re.compile(
-    r"shared/(?=[a-z0-9-]{1,32}/)[a-z][a-z0-9]*(?:-[a-z0-9]+)*/"
-    rf"(?=[a-zA-Z0-9._:-]{{1,64}}$)({_MODEL_LABEL})(?::{_MODEL_LABEL})?",
+# Show only recognizable model IDs, never a hostname or a file path. A label takes
+# numeric versions with one size letter (0.8B), and 64 characters cover the whole
+# model part, tag included. Surface's avatar/state.js holds the same rules.
+_MODEL_LABEL = r"[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+|\.[0-9]+[a-zA-Z]?)*"
+_NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+_MODEL_PART = r"(?=[a-zA-Z0-9._:/-]{1,64}$)" + _MODEL_LABEL
+_TAG = rf"(?::{_MODEL_LABEL})?"
+_MODEL_ID = re.compile(
+    # A friend's: shared/<box>/<model>, where the model may itself be a path.
+    rf"shared/(?=[a-z][a-z0-9-]{{0,31}}/){_NAME}/"
+    rf"{_MODEL_PART}(?:/{_MODEL_LABEL}){{0,3}}(?:\.gguf)?{_TAG}"
+    # A cloud's: <vendor>/<model>, which context sends to that exact model.
+    # openrouter/ is left out: its rows (auto) pick the model themselves.
+    rf"|(?!(?:shared|box|openrouter)/)(?=[a-z0-9-]{{1,32}}/){_NAME}/"
+    rf"{_MODEL_PART}{_TAG}"
 )
 _SHIFTING_MODELS = frozenset({"any-shared", "shared", "any", "shared/any"})
 # Reviewed names for the card only, not a change to which tools mark taint.
@@ -191,8 +199,10 @@ def bind(executor: Any) -> None:
 def _safe_destination(model: Any) -> str | None:
     if (
         isinstance(model, str)
-        and (match := _SHARED_ID.fullmatch(model))
-        and match.group(1).lower() not in _SHIFTING_MODELS
+        and _MODEL_ID.fullmatch(model)
+        and _SHIFTING_MODELS.isdisjoint(
+            model.lower().partition(":")[0].split("/")[1:]
+        )
         and not _CREDENTIAL.search(model)
         # Turning off generic turn detection must not reveal a credential here.
         and not review_matches(model, force_generic=True)

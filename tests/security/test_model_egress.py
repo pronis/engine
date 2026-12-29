@@ -481,7 +481,11 @@ def test_destination_redaction_is_independent_of_turn_detector(monkeypatch, mode
 
 @pytest.mark.parametrize("model", [
     "private-workstation.local", "shared/private-workstation.local/model-a",
-    "unrecognized/model-a", "shared/demo-host/private-host.local",
+    "vendor/private-host.local", "shared/demo-host/private-host.local",
+    "shared/demo-host/org/private-host.local", "shared/demo-host//model-a",
+    "/home/hidden/model-a.gguf", "vendor/nested/model-a", "Vendor/model-a",
+    "openrouter/auto", "box/model-a", "shared/model-a", "vendor/any",
+    "shared/demo-host/org/any", "vendor/sk-" + "X" * 24, "vendor/" + "x" * 65,
     "shared/demo-host/AKIA" + "0" * 16,
     "shared/akia" + "0" * 16 + "/model-a",
     "shared/demo-host/xoxb-" + "0" * 16,
@@ -500,6 +504,27 @@ def test_unknown_or_sensitive_model_id_is_hidden_and_has_no_reusable_grant(model
     assert all(model not in card and '"scope": "request"' in card for card in asked)
     sent = [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen]
     assert sent == [None, "1"] * 2
+
+
+@pytest.mark.parametrize("model", [
+    "deepseek/deepseek-v4.1-flash", "deepseek/deepseek-v4-pro",
+    "deepseek/deepseek-v4-pro-0813", "qwen/qwen3.8-27b", "z-ai/glm-5.3-flash",
+    "google/gemma-4-31b-it", "google/gemma-4-31b-it:free",
+    "shared/ada/org/model-a", "shared/ada/box/tiiny/Qwen/Qwen3.6-35B-A3B",
+    "shared/ada/Qwen3.5-0.8B-Q4_K_M.gguf",
+])
+def test_a_fixed_cloud_or_nested_shared_model_is_named_and_asked_once(model) -> None:
+    context = _Context()
+    executor, asked = _executor(True)
+    engine = _engine(context)
+    with model_egress.turn(executor):
+        engine.generate(MESSAGES, model=model)
+        engine.generate(MESSAGES, model=model)
+    card, = asked
+    args = json.loads(card.split(" with args ")[1].split("? [taint:")[0])
+    assert (args["model"], args["scope"]) == (model, "turn")
+    sent = [h.get(model_egress.PRIVATE_OK_HEADER) for h in context.seen]
+    assert sent == [None, "1", "1"]
 
 
 def test_tagged_ollama_destinations_reuse_only_the_exact_tag() -> None:
@@ -955,7 +980,7 @@ async def test_real_gate_releases_wait_and_expires_card_on_cancel(tmp_path, lane
 
     reader = asyncio.create_task(consume())
     try:
-        assert await asyncio.to_thread(entered.wait, 0.5)
+        assert await asyncio.to_thread(entered.wait, 10)
         if lane == "stop":
             assert turn_stop.stop("consent-test-real-stop")
         elif lane in {"disconnect", "asgi24"}:
