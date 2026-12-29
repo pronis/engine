@@ -16,8 +16,9 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 # The door's own default; sent only when the model or person asks for another.
 DEFAULT_SIZE = "1280x704"
-# The door holds the call while the box renders: 900 s in all, plus transfer.
-DEFAULT_TIMEOUT_S = 1000.0
+# The door holds the call while the box renders, up to 900 s, after the wait in line
+# behind other people's work.
+DEFAULT_TIMEOUT_S = 3600.0
 # The only names the video route serves: what ``save_video`` writes.
 VIDEO_NAME = re.compile(r"[0-9a-f]{32}\.mp4")
 

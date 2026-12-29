@@ -56,7 +56,32 @@ class FastTool(BaseTool):
         )
 
 
+class SteppingTool(SlowTool):
+    """Runs past its 1 s timeout, saying a step often enough to be known alive."""
+
+    streams_progress = True
+
+    def execute(self, **params) -> ToolResult:
+        for _ in range(6):
+            time.sleep(0.25)
+            params["on_progress"]("Waiting in line")
+        time.sleep(self._delay)
+        return ToolResult(tool_name="slow_tool", content="Done", success=True)
+
+
 class TestToolTimeout:
+    def test_a_tool_that_reports_steps_is_not_given_up_on(self):
+        call = ToolCall(id="1", name="slow_tool", arguments="{}")
+        executor = ToolExecutor([SteppingTool(delay=0.0)], bus=EventBus())
+        assert executor.execute(call).content == "Done"
+
+    def test_a_tool_that_falls_silent_after_its_steps_times_out(self):
+        call = ToolCall(id="1", name="slow_tool", arguments="{}")
+        executor = ToolExecutor([SteppingTool(delay=3.0)], bus=EventBus())
+        started = time.monotonic()
+        assert "timed out" in executor.execute(call).content
+        assert time.monotonic() - started < 3.5
+
     def test_fast_tool_succeeds(self):
         executor = ToolExecutor([FastTool()])
         call = ToolCall(id="1", name="fast_tool", arguments='{"input": "hello"}')

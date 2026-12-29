@@ -799,12 +799,17 @@ class ToolExecutor:
         # The workers are shared threads; carry this turn's context variables
         # (e.g. whether it may write memory) into the one that runs the tool.
         run = functools.partial(contextvars.copy_context().run, tool.execute)
+        # A tool that says what it does is alive: its time runs from its last step,
+        # so a run waiting in line behind another person's is not given up on.
+        heard = time.monotonic()
         if self._bus and getattr(tool, "streams_progress", False):
             # A tool whose server streams its steps (a research run) reports each
             # one as it happens, so any chat shows the work, not only Deep Research.
             bus, name, agent = self._bus, tool_call.name, self._agent_id
 
             def on_progress(text: str) -> None:
+                nonlocal heard
+                heard = time.monotonic()
                 bus.publish(
                     EventType.TOOL_CALL_PROGRESS,
                     {"tool": name, "text": text, "agent": agent},
@@ -823,7 +828,15 @@ class ToolExecutor:
                     success=False,
                 )
             else:
-                result = future.result(timeout=timeout)
+                while True:
+                    try:
+                        left = max(0.0, heard + timeout - time.monotonic())
+                        result = future.result(timeout=left)
+                        break
+                    except concurrent.futures.TimeoutError:
+                        # Done: the tool's own TimeoutError, not this wait's.
+                        if future.done() or time.monotonic() >= heard + timeout:
+                            raise
         except concurrent.futures.TimeoutError:
             # This succeeds for queued work. Python cannot stop an already-running
             # function, but the bounded daemon runner prevents it from spawning an

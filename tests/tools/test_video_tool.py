@@ -265,7 +265,7 @@ class TestVideoGenerateTool:
 
         monkeypatch.setattr(httpx, "post", spy)
         VideoGenerateTool().execute(prompt="x")
-        assert seen["timeout"] == 1000  # the door gives up at 900 s, plus transfer
+        assert seen["timeout"] == 3600  # the door's 900 s, after the wait in line
         monkeypatch.setenv("OPENJARVIS_VIDEO_TIMEOUT_S", "1500")
         VideoGenerateTool().execute(prompt="x")
         assert seen["timeout"] == 1500

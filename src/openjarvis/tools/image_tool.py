@@ -16,8 +16,9 @@ from openjarvis.tools._stubs import BaseTool, ToolSpec
 
 # 1024x1024 takes ~50 s and holds up everyone else on the box: 512 is the default.
 DEFAULT_SIZE = "512x512"
-# A door answers 512x512 in ~10-20 s; the rest is queue time behind other people's work.
-_TIMEOUT_S = 240.0
+# A door answers 512x512 in ~10-20 s; the rest is the wait in line behind other
+# people's work, and one video there takes up to 15 minutes.
+_TIMEOUT_S = 3600.0
 # The only names the image route serves: what ``save_image`` writes.
 IMAGE_NAME = re.compile(r"[0-9a-f]{32}\.png")
 
