@@ -1,4 +1,3 @@
-import { LEADERBOARD_ENABLED } from './supabase';
 import { useSyncExternalStore } from 'react';
 import type { ToasterProps } from 'sonner';
 import type { NotificationInput } from './notifications';
@@ -66,11 +65,6 @@ const publicBuildEnv = (env: BuildEnv): boolean => env.VITE_UPDATES === 'github'
  */
 export function ownerGuestView(env: BuildEnv): boolean {
   return !env.VITE_REMOTE_AGENT && env.VITE_GUEST_MODE === '1';
-}
-
-/** Upstream's "Share your savings" pop-up: first visit only, never for a guest, and only in a build that carries the leaderboard key. */
-export function shouldOpenOptIn(guestMode: boolean | null, seen: boolean, leaderboard: boolean = LEADERBOARD_ENABLED): boolean {
-  return leaderboard && guestMode === false && !seen;
 }
 
 /** Sources whose "not configured" chips and offline notices a guest is not shown. */

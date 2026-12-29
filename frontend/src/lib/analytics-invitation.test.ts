@@ -19,12 +19,24 @@ afterEach(() => vi.unstubAllGlobals());
 
 const invitation = (sharingModalSeen: boolean) => ({
   ready: false,
+  leaderboard: true,
   sharingModalSeen,
   open: vi.fn(),
   markSharingModalSeen: vi.fn(),
 });
 
 describe('analytics invitation after setup', () => {
+  it('never offers the giveaway in a build without the leaderboard key', () => {
+    for (const seen of [false, true]) {
+      const request = invitation(seen);
+      offerAnalyticsChoice({ ...request, ready: true, leaderboard: undefined });
+      expect(request.open).not.toHaveBeenCalled();
+      expect(request.markSharingModalSeen).not.toHaveBeenCalled();
+    }
+    expect(mocks.fetchIdentity).not.toHaveBeenCalled();
+    expect(stored.has(seenKey)).toBe(false);
+  });
+
   it('does not consume a fresh user invitation while setup is incomplete', () => {
     const request = invitation(false);
     offerAnalyticsChoice(request);

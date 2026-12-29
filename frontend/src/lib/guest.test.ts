@@ -23,7 +23,6 @@ import {
   loadGuestMode,
   remoteGuestMode,
   setGuestMode,
-  shouldOpenOptIn,
   visiblePages,
   usesGoogleSignIn,
   ownerGuestView,
@@ -61,19 +60,6 @@ describe('guest mode', () => {
       throw new Error('no such command');
     });
     expect(getGuestMode()).toBe(false);
-  });
-
-  it('shows the Share-your-savings pop-up once to a non-guest and never to a guest', () => {
-    expect(shouldOpenOptIn(false, false, true)).toBe(true);
-    expect(shouldOpenOptIn(false, true, true)).toBe(false);
-    expect(shouldOpenOptIn(true, false, true)).toBe(false);
-    // Not asked yet: no guess either way.
-    expect(shouldOpenOptIn(null, false, true)).toBe(false);
-  });
-
-  it('never opens the savings pop-up in a build without the leaderboard key', () => {
-    expect(shouldOpenOptIn(false, false, false)).toBe(false);
-    expect(shouldOpenOptIn(false, false)).toBe(false);
   });
 
   it('hides the speech and gateway chips for a guest, and nothing else', () => {
@@ -220,10 +206,6 @@ describe('the phone app', () => {
   it('keeps the owner\'s own Google setup steps in his guest view: no embedded Google app there', () => {
     expect(usesGoogleSignIn('gmail', true, { VITE_GUEST_MODE: '1' })).toBe(false);
     expect(usesGoogleSignIn('gmail', true, {})).toBe(true);
-  });
-
-  it('never opens the savings pop-up in the staff app', () => {
-    expect(shouldOpenOptIn(remoteGuestMode({ VITE_REMOTE_AGENT: '1' }), false)).toBe(false);
   });
 });
 
