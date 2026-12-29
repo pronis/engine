@@ -14,6 +14,7 @@ import {
   guestNoticeHidden,
   speechControlsShown,
   updaterToggleShown,
+  modelPickerTabs,
   updateCheckReady,
   sourceNoticesReady,
   GUEST_HIDDEN_SOURCES,
@@ -264,5 +265,17 @@ describe('toasterPlacement', () => {
     expect(googleTestUserNote(false, {})).toBeNull();
     expect(googleTestUserNote(null, {})).toBeNull();
     expect(googleTestUserNote(true, {})).toMatch(/Send them your Google address first/);
+  });
+});
+
+describe('model picker tabs', () => {
+  it('shows a guest on the website or phone only the host\'s models: nothing there downloads or takes a key', () => {
+    expect(modelPickerTabs(true, false)).toEqual(['installed']);
+  });
+
+  it('keeps downloads and cloud keys for the desktop app, which runs its own engine, and for the owner', () => {
+    expect(modelPickerTabs(true, true)).toEqual(['installed', 'catalogue', 'cloud']);
+    expect(modelPickerTabs(false, false)).toEqual(['installed', 'catalogue', 'cloud']);
+    expect(modelPickerTabs(null, false)).toEqual(['installed', 'catalogue', 'cloud']);
   });
 });

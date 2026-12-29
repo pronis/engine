@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
-import os
 import re
 import uuid
 from pathlib import Path
 from typing import Any
 
-from openjarvis.core.door import door_headers
+from openjarvis.core.door import door_target
 from openjarvis.core.registry import ToolRegistry
 from openjarvis.core.types import ToolResult
 from openjarvis.tools._stubs import BaseTool, ToolSpec
@@ -94,6 +93,8 @@ class ImageGenerateTool(BaseTool):
                 "required": ["prompt"],
             },
             category="media",
+            # Past the HTTP timeout, so the door's answer is what ends the call.
+            timeout_seconds=_TIMEOUT_S + 30,
             required_capabilities=["network:fetch"],
         )
 
@@ -108,24 +109,13 @@ class ImageGenerateTool(BaseTool):
             return fail("No prompt provided.")
         size = params.get("size") or DEFAULT_SIZE
 
-        from openjarvis.core.config import load_config
-
-        cfg = load_config()
-        base = cfg.speech.api_base.rstrip("/")
-        headers: dict[str, str] = door_headers(base)
-        if not base:
-            # The desktop engine has no door: its proxy serves the same route, behind
-            # the bearer the engine already holds. Read now, never kept or echoed.
-            host = cfg.engine.llamacpp.host.rstrip("/")
-            if not host:
-                return fail(
-                    "Image generation is not set up: no door address in [speech]"
-                    " api_base and no proxy in [engine.llamacpp] host."
-                )
-            base = f"{host}/v1"
-            key = os.environ.get("LLAMACPP_API_KEY", "")
-            if key:
-                headers["Authorization"] = f"Bearer {key}"
+        target = door_target()
+        if target is None:
+            return fail(
+                "Image generation is not set up: no door address in [speech]"
+                " api_base and no proxy in [engine.llamacpp] host."
+            )
+        base, headers, _ = target
 
         import httpx
 

@@ -11,7 +11,7 @@ export interface ChatRequest {
   stream: true;
   temperature?: number;
   max_tokens?: number;
-  // A tool the turn must call: 'image_generate' while the Image chip is on.
+  // A tool the turn must call: 'image_generate' or 'video_generate' while that chip is on.
   use_tool?: string;
 }
 

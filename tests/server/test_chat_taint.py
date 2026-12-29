@@ -85,7 +85,8 @@ class _Engine:
 
 
 @pytest.fixture
-def rig(monkeypatch):
+def rig(monkeypatch, tmp_path):
+    monkeypatch.setattr(chat_taint, "_path", lambda: tmp_path / "talk_taint.db")
     cfg = JarvisConfig()
     cfg.security.taint_tracking = True
     monkeypatch.setattr("openjarvis.agents._stubs.load_config", lambda: cfg)
@@ -140,6 +141,44 @@ def test_d_next_turn_of_the_same_conversation_stays_external(rig) -> None:
     )
     assert rig.remember.calls == []
     assert _external(rig)
+
+
+def _restart() -> None:
+    chat_taint._taints.clear()
+
+
+def test_g_a_restart_keeps_what_the_conversation_read(rig) -> None:
+    _chat(rig, [("user", "read my mail")], ["web_fetch"])
+    _restart()
+    _chat(
+        rig,
+        [("user", "read my mail"), ("assistant", "done"), ("user", "remember it")],
+        ["remember"],
+    )
+    assert rig.remember.calls == []
+    assert _external(rig)
+
+
+def test_h_the_file_holds_labels_and_never_the_words(rig, tmp_path) -> None:
+    _chat(rig, [("user", "read my mail")], ["web_fetch"])
+    raw = (tmp_path / "talk_taint.db").read_bytes()
+    assert b"external" in raw and b"read my mail" not in raw
+    assert (tmp_path / "talk_taint.db").stat().st_mode & 0o077 == 0
+
+
+def test_i_a_conversation_opened_again_clean_is_clean_after_a_restart(rig) -> None:
+    _chat(rig, [("user", "read my mail")], ["web_fetch"])
+    _chat(rig, [("user", "read my mail")], [])
+    _restart()
+    _chat(rig, [("user", "read my mail"), ("user", "remember tea")], ["remember"])
+    assert rig.remember.calls == [{}]
+
+
+def test_j_an_unreadable_file_counts_as_every_label(rig, tmp_path) -> None:
+    (tmp_path / "talk_taint.db").write_bytes(b"not a database, long enough to be read")
+    _chat(rig, [("user", "a"), ("assistant", "b"), ("user", "remember")], ["remember"])
+    assert rig.remember.calls == []
+    assert rig.agent._executor.taint.labels >= chat_taint.UNKNOWN.labels
 
 
 def test_e_high_injection_is_fenced_with_tracking_on(rig) -> None:

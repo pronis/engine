@@ -29,6 +29,7 @@ from openjarvis.engine._stubs import (
     token_listener,
 )
 from openjarvis.security import talk_scope
+from openjarvis.server import chat_pictures
 from openjarvis.server.model_capabilities import is_embed_only_model
 from openjarvis.server.models import (
     ChatCompletionChunk,
@@ -265,6 +266,9 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
                 request.headers.get(talk_scope.OLD_SECRET_HEADER),
             ),
         )
+
+    # video_generate may start from a picture of any message in this chat.
+    chat_pictures.PICTURES.set(chat_pictures.of_messages(request_body.messages))
 
     # Inject memory context into messages before dispatching
     memory_backend = getattr(request.app.state, "memory_backend", None)
@@ -1875,6 +1879,11 @@ async def list_models(request: Request) -> ModelListResponse:
     if active_model and active_model in model_ids:
         model_ids = [active_model] + [m for m in model_ids if m != active_model]
 
+    # The door says which picture and video models it has and whether this caller may
+    # use them; any failure leaves the key out, which the app reads as "not available".
+    from openjarvis.core.door import door_media
+
+    media = await asyncio.get_running_loop().run_in_executor(None, door_media)
     return ModelListResponse(
         data=[
             ModelObject(
@@ -1888,6 +1897,7 @@ async def list_models(request: Request) -> ModelListResponse:
             )
             for mid in model_ids
         ],
+        media=media,
     )
 
 
@@ -2167,6 +2177,19 @@ async def get_image(name: str):
     if not IMAGE_NAME.fullmatch(name) or not path.is_file():
         raise HTTPException(status_code=404, detail="Image not found")
     return FileResponse(path, media_type="image/png")
+
+
+@router.get("/v1/videos/{name}")
+async def get_video(name: str):
+    """A video ``video_generate`` saved in this engine's own folder; only the name
+    shape the tool writes is served, so no path from the URL reaches the disk.
+    ``FileResponse`` answers Range requests, which the browser's player seeks with."""
+    from openjarvis.tools.video_tool import VIDEO_NAME, videos_dir
+
+    path = videos_dir() / name
+    if not VIDEO_NAME.fullmatch(name) or not path.is_file():
+        raise HTTPException(status_code=404, detail="Video not found")
+    return FileResponse(path, media_type="video/mp4")
 
 
 #: What each save format is sent as.

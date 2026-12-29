@@ -112,6 +112,14 @@ export function updateCheckReady(guestMode: boolean | null): boolean {
   return guestMode !== null;
 }
 
+export type PickerTab = 'installed' | 'catalogue' | 'cloud';
+
+/** A guest outside the desktop shell (the website, the phone app) answers on the host's models: it can
+ * neither download one nor store a cloud key, so the picker shows only the host's list. */
+export function modelPickerTabs(guestMode: boolean | null, tauri: boolean): PickerTab[] {
+  return guestMode === true && !tauri ? ['installed'] : ['installed', 'catalogue', 'cloud'];
+}
+
 /** A guest's updates are the owner's to publish, so a guest gets no switch to turn them off. */
 export function updaterToggleShown(guestMode: boolean | null): boolean {
   return guestMode !== true;

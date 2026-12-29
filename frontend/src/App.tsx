@@ -12,7 +12,8 @@ import { SetupScreen } from './components/SetupScreen';
 import { toast } from 'sonner';
 import { Toaster } from './components/ui/sonner';
 import { useAppStore } from './lib/store';
-import { fetchModels, fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
+import { loadModels } from './lib/loadModels';
+import { fetchServerInfo, fetchSavings, submitSavings, isTauri } from './lib/api';
 import { OptInModal } from './components/OptInModal';
 import { LEADERBOARD_ENABLED } from './lib/supabase';
 import { loadGuestMode, phoneBuild, remoteGuestMode, setGuestMode, toasterPlacement, useGuestMode } from './lib/guest';
@@ -30,6 +31,7 @@ import { followOwner, useOwner, useOwnerBase, watchOwner, yesWasFirstAnswer } fr
 
 // The Talk code ships in every build but loads only for the box's owner (the route below is mounted only then).
 const TalkPage = lazy(() => import('./pages/TalkPage'));
+const ProspectsPage = lazy(() => import('./pages/ProspectsPage'));
 
 export default function App() {
   // The owner's Talk socket opens once the door says this person owns the box (or at once in the
@@ -44,7 +46,7 @@ export default function App() {
   const navigate = useNavigate();
   const wasOwner = useRef(owner);
   useEffect(() => {
-    // The Talk route goes with the owner view: leave it rather than show a blank page.
+    // The owner routes go with the owner view: leave them rather than show a blank page.
     if (leavesTalk(wasOwner.current, owner, window.location.pathname)) navigate('/', { replace: true });
     wasOwner.current = owner;
   }, [owner, navigate]);
@@ -94,7 +96,6 @@ export default function App() {
     }
   }, []);
   const prevModelRef = useRef<string>('');
-  const setModels = useAppStore((s) => s.setModels);
   const setModelsLoading = useAppStore((s) => s.setModelsLoading);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setServerInfo = useAppStore((s) => s.setServerInfo);
@@ -137,10 +138,7 @@ export default function App() {
     let live = true;
     let stop = () => {};
     setModelsLoading(true);
-    fetchModels()
-      .then((m) => {
-        if (live) setModels(m);
-      })
+    loadModels()
       // Preserve models already loaded by setup if this refresh fails.
       .catch(() => {})
       .finally(() => {
@@ -148,9 +146,7 @@ export default function App() {
         // the model's computer was off at launch: list again once the engine reads ok, so waiting messages can go
         if (live && !useAppStore.getState().models.length) {
           stop = loadWhenOk(registry, 'api', async () => {
-            const m = await fetchModels();
-            if (!m.length) throw new Error('no model listed yet');
-            setModels(m);
+            if (!(await loadModels()).length) throw new Error('no model listed yet');
           });
         }
       });
@@ -158,7 +154,7 @@ export default function App() {
       live = false;
       stop();
     };
-  }, [setupDone, setModels, setModelsLoading]);
+  }, [setupDone, setModelsLoading]);
 
   // Fetch server info
   // Asked once the engine answers: at mount a fresh install's engine is still starting, and the
@@ -318,6 +314,7 @@ export default function App() {
           <Route path="data-sources" element={<DataSourcesPage />} />
           <Route path="agents" element={<AgentsPage />} />
           {owner && <Route path="talk" element={<Suspense fallback={null}><TalkPage /></Suspense>} />}
+          {owner && <Route path="events" element={<Suspense fallback={null}><ProspectsPage /></Suspense>} />}
         </Route>
       </Routes>
       <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} closeButton />

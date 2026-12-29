@@ -248,7 +248,7 @@ def _selfcheck() -> None:
         assert endpoint("https://door:1", "https://x/latest.json") == "https://x/latest.json"
         assert endpoint("") == "" and endpoint("", "https://x/l.json") == "https://x/l.json"
         for name in ("Pronis_1.0.8.apk", "Pronis_1.0.7.apk", "Pronis_1.0.10.apk", "Pronis_1.0.99.apk",
-                     "Pronis-owner_1.0.2.apk", "HAI-OS_1.0.1.apk", "App_1.0.4_x64-setup.exe",
+                     "Pronis-owner_1.0.2.apk", "Other_1.0.1.apk", "App_1.0.4_x64-setup.exe",
                      "App_1.0.5_x64-setup.exe"):
             with open(os.path.join(out, name), "wb") as f:
                 f.write(b"old")
@@ -257,7 +257,7 @@ def _selfcheck() -> None:
         left = set(os.listdir(out))
         assert {"Pronis_1.0.11.apk", "Pronis_1.0.10.apk", "Pronis_1.0.99.apk"} <= left, left
         assert not {"Pronis_1.0.8.apk", "Pronis_1.0.7.apk"} & left, "older copies must go"
-        assert {"Pronis-owner_1.0.2.apk", "HAI-OS_1.0.1.apk", "android-owner.json"} <= left, "other files stay"
+        assert {"Pronis-owner_1.0.2.apk", "Other_1.0.1.apk", "android-owner.json"} <= left, "other files stay"
         manifest("2.0.0", "", "windows-x86_64", exe, out)
         left = set(os.listdir(out))
         assert "App_1.0.5_x64-setup.exe" in left and "App_1.0.4_x64-setup.exe" not in left, left

@@ -30,10 +30,12 @@ from openjarvis.tools.approval_store import (
 
 
 @pytest.fixture(autouse=True)
-def _no_talk():
+def _no_talk(monkeypatch, tmp_path):
+    monkeypatch.setattr(chat_taint, "_path", lambda: tmp_path / "talk_taint.db")
     talk_scope.begin("")
     talk_scope._grants.clear()
     chat_taint._taints.clear()
+    chat_taint._unsaved.clear()
     yield
     talk_scope.begin("")
     talk_scope._grants.clear()
@@ -236,9 +238,59 @@ def test_the_talk_stays_secret_on_its_next_turn_and_no_other(rig) -> None:
 
 
 def test_a_talk_the_cockpit_marked_secret_starts_secret(rig) -> None:
-    # An engine restart forgets the taint; the cockpit's saved mark brings it back.
+    # The cockpit's saved mark holds for a talk this engine has no record of.
     talk_scope.begin("talk-a", secret=True)
     _chat(rig, ["look it up online"], ["research"])
+    assert rig.research.calls == []
+
+
+def test_a_restart_brings_back_every_label_and_only_those(rig) -> None:
+    talk_scope.begin("talk-a")
+    _chat(rig, ["what did I write?"], ["vault_read"])
+    read = rig.agent._executor.taint
+    chat_taint._taints.clear()  # what a restart does
+    talk_scope.begin("talk-a", secret=True)
+    _chat(rig, ["what did I write?", "done", "and then?"], [])
+    assert rig.agent._executor.taint == read
+    assert TaintLabel.SECRET in read.labels and TaintLabel.CHAT not in read.labels
+
+
+def test_a_marked_talk_with_no_record_may_have_read_chats_too(rig) -> None:
+    # A talk from before the record existed: the mark says it read something private,
+    # not what, so it counts as holding other people's messages as well.
+    talk_scope.begin("talk-old", secret=True)
+    _chat(rig, ["what did we say?", "done", "add it to my calendar"], [])
+    assert rig.agent._executor.taint.labels >= {TaintLabel.SECRET, TaintLabel.CHAT}
+
+
+def test_a_failed_save_is_tried_again_and_never_dropped(rig, monkeypatch, tmp_path):
+    monkeypatch.setattr(chat_taint, "_MAX_CONVERSATIONS", 1)
+    good = chat_taint._path()
+    talk_scope.begin("talk-a")
+    (tmp_path / "file").touch()
+    monkeypatch.setattr(chat_taint, "_path", lambda: tmp_path / "file" / "x.db")
+    _chat(rig, ["what did I write?"], ["vault_read"])
+    talk_scope.begin("talk-b")
+    _chat(rig, ["hello"], [])
+    assert "talk:talk-a" in chat_taint._taints  # held until it is saved
+    monkeypatch.setattr(chat_taint, "_path", lambda: good)
+    _chat(rig, ["hello", "done", "again"], [])
+    assert chat_taint._unsaved == set()
+    chat_taint._taints.clear()
+    talk_scope.begin("talk-a")
+    _chat(rig, ["what did I write?", "done", "look it up"], ["research"])
+    assert rig.research.calls == []
+
+
+def test_a_talk_pushed_out_of_memory_is_still_known(rig, monkeypatch) -> None:
+    monkeypatch.setattr(chat_taint, "_MAX_CONVERSATIONS", 1)
+    talk_scope.begin("talk-a")
+    _chat(rig, ["what did I write?"], ["vault_read"])
+    talk_scope.begin("talk-b")
+    _chat(rig, ["hello"], [])
+    assert "talk:talk-a" not in chat_taint._taints
+    talk_scope.begin("talk-a")
+    _chat(rig, ["what did I write?", "done", "look it up"], ["research"])
     assert rig.research.calls == []
 
 

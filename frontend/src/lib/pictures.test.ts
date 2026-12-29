@@ -67,3 +67,19 @@ describe('stored pictures', () => {
     expect(shown).toBe(1);
   });
 });
+
+describe('pictures for a video', () => {
+  // video_generate numbers the request's pictures oldest first (server/chat_pictures.py);
+  // the Video chip changes none of what is sent, so a picture from an earlier message
+  // and one attached now both reach the engine in conversation order.
+  it('an earlier picture and the one attached now go in order, whatever chip is on', () => {
+    keepPictures('v1', [{ name: 'a.jpg', url: url(5) }]);
+    keepPictures('v2', [{ name: 'b.jpg', url: url(6) }]);
+    const sent = withPictures([
+      { id: 'v1', role: 'user', content: 'a boat' },
+      { id: 'va', role: 'assistant', content: 'Nice boat.' },
+      { id: 'v2', role: 'user', content: 'make it sail' },
+    ]);
+    expect(sent.flatMap((m) => m.images ?? [])).toEqual([url(5), url(6)]);
+  });
+});

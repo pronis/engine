@@ -1,10 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { Search, Cpu, X, Download, Loader2, Trash2, Check, Cloud, Key, Eye, EyeOff } from 'lucide-react';
 import { useAppStore } from '../lib/store';
+import { MediaLines } from './MediaLines';
+import { loadModels } from '../lib/loadModels';
+import { modelPickerTabs, useGuestMode, type PickerTab } from '../lib/guest';
 import {
   pullModel,
   deleteModel,
-  fetchModels,
   preloadModel,
   isTauri,
   getCloudKeyStatus,
@@ -87,7 +89,7 @@ const CLOUD_PROVIDERS: CloudProvider[] = [
   },
 ];
 
-type Tab = 'installed' | 'catalogue' | 'cloud';
+type Tab = PickerTab;
 
 export function CommandPalette() {
   const [query, setQuery] = useState('');
@@ -108,7 +110,7 @@ export function CommandPalette() {
   const models = useAppStore((s) => s.models);
   const selectedModel = useAppStore((s) => s.selectedModel);
   const setSelectedModel = useAppStore((s) => s.setSelectedModel);
-  const setModels = useAppStore((s) => s.setModels);
+  const media = useAppStore((s) => s.media);
   const setCommandPaletteOpen = useAppStore((s) => s.setCommandPaletteOpen);
 
   const memoryGb = useAppStore((s) => s.serverInfo?.model_memory_gb);
@@ -116,6 +118,7 @@ export function CommandPalette() {
   const installedIds = new Set(models.map((m) => m.id));
   const tooBig = CATALOGUE_MODELS.filter((m) => !fitsHere(m.size, memoryGb)).length;
   const desktopKeyStorage = isTauri();
+  const tabs = modelPickerTabs(useGuestMode(), desktopKeyStorage);
 
   const refreshCloudKeyStatus = useCallback(async () => {
     if (!desktopKeyStorage) {
@@ -143,6 +146,11 @@ export function CommandPalette() {
 
   useEffect(() => {
     inputRef.current?.focus();
+  }, []);
+
+  // The palette mounts when it opens: the door's media block may have changed since launch.
+  useEffect(() => {
+    void loadModels().catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -182,8 +190,7 @@ export function CommandPalette() {
 
   const refreshModels = async () => {
     try {
-      const m = await fetchModels();
-      setModels(m);
+      await loadModels();
     } catch {}
   };
 
@@ -301,7 +308,7 @@ export function CommandPalette() {
       >
         {/* Tabs */}
         <div className="flex" style={{ borderBottom: '1px solid var(--color-border)' }}>
-          {(['installed', 'catalogue', 'cloud'] as Tab[]).map((t) => (
+          {tabs.map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
@@ -367,7 +374,7 @@ export function CommandPalette() {
             filtered.length === 0 ? (
               <div className="px-4 py-6 text-center text-sm" style={{ color: 'var(--color-text-tertiary)' }}>
                 {models.length === 0
-                  ? 'No models available — switch to "Download" to get started'
+                  ? (tabs.includes('catalogue') ? 'No models available — switch to "Download" to get started' : 'No models available yet')
                   : 'No matching models'}
               </div>
             ) : (
@@ -570,6 +577,8 @@ export function CommandPalette() {
             </div>
           )}
         </div>
+
+        <MediaLines media={media} />
 
         {/* Footer */}
         <div

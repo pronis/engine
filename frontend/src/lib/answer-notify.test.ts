@@ -37,11 +37,26 @@ describe('notifyAnswerReady', () => {
     expect(body.endsWith('…')).toBe(true);
   });
 
-  it('notifyWhenAway sends the given title and body', async () => {
+  it('on the desktop shell sends title and body only: its plugin reads icon as a freedesktop name', async () => {
     setTauri(true);
     setFocus(false, 'hidden');
     await notifyWhenAway('Approval waiting', 'bash · coder');
     expect(send).toHaveBeenCalledWith({ title: 'Approval waiting', body: 'bash · coder' });
+  });
+
+  it('on the Android app names the status-bar glyph and accent', async () => {
+    vi.stubEnv('VITE_REMOTE_AGENT', 'https://door');
+    setTauri(true);
+    setFocus(false, 'hidden');
+    await notifyWhenAway('Approval waiting', 'bash · coder');
+    expect(send).toHaveBeenCalledWith({
+      title: 'Approval waiting',
+      body: 'bash · coder',
+      icon: 'ic_stat_pronis',
+      iconColor: '#00E5CC',
+      largeIcon: 'ic_face_large',
+    });
+    vi.unstubAllEnvs();
   });
 
   it('stays silent while focused', async () => {

@@ -20,6 +20,9 @@ describe('leavesTalk', () => {
   it('leaves Talk when the owner view turns off on it', () => {
     expect(leavesTalk(true, false, '/talk')).toBe(true);
   });
+  it('leaves Events and news too: it is part of the same owner view', () => {
+    expect(leavesTalk(true, false, '/events')).toBe(true);
+  });
   it('stays everywhere else, and while the owner view holds or was never on', () => {
     expect(leavesTalk(true, false, '/settings')).toBe(false);
     expect(leavesTalk(true, true, '/talk')).toBe(false);

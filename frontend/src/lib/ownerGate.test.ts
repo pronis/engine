@@ -52,6 +52,8 @@ describe('ownerGate', () => {
   it.each([
     ['a network error', vi.fn(async () => { throw new TypeError('offline'); })],
     ['a 502 from a door that is starting', answer({ error: 'x' }, 502)],
+    ['a 429 from a door rate-limiting', answer({ error: 'slow down' }, 429)],
+    ['a 408 from a proxy timing out', answer({ error: 'timeout' }, 408)],
   ])('has no answer for %s', async (_name, get) => {
     const { askDoor } = await gate();
     expect(await askDoor(DOOR, get as never)).toBeNull();

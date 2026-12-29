@@ -718,3 +718,16 @@ def test_an_absent_optional_package_is_info_and_a_broken_one_warns():
     assert "libcudart" in rows["Optional: SFT/GRPO training"].message
     others = [r for n, r in rows.items() if n != "Optional: SFT/GRPO training"]
     assert others and all(r.status == "info" for r in others)
+
+
+@pytest.mark.parametrize("host, status", [("127.0.0.1", "ok"), ("0.0.0.0", "warn")])
+def test_no_profile_warns_only_when_settings_fall_short_of_personal(host, status):
+    """Advice to set profile 'personal' is noise on a config whose explicit
+    settings already match it: setting it would change nothing."""
+    from openjarvis.cli import doctor_cmd
+
+    cfg = JarvisConfig()
+    cfg.server.host = host
+    assert cfg.security.profile == ""
+    with patch("openjarvis.core.config.load_config", return_value=cfg):
+        assert doctor_cmd._check_security_profile().status == status

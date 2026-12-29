@@ -425,6 +425,20 @@ def _check_security_profile() -> CheckResult:
                 status="ok",
                 message=f"Profile '{config.security.profile}' active",
             )
+        from openjarvis.core.config import _SECURITY_PROFILES
+
+        # Settings already at the preset's values: the profile would change nothing.
+        preset = _SECURITY_PROFILES["personal"]
+        if all(
+            getattr(getattr(config, section), key) == value
+            for section, fields in preset.items()
+            for key, value in fields.items()
+        ):
+            return CheckResult(
+                name="Security profile",
+                status="ok",
+                message="No profile set; settings already match 'personal'",
+            )
         return CheckResult(
             name="Security profile",
             status="warn",

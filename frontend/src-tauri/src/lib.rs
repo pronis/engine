@@ -4186,6 +4186,9 @@ const GUEST_TOOLS: &[&str] = &[
     // A picture made on the owner's box through the door's `/v1/images/generations`
     // (`[speech] api_base`, no cloud), shown in the chat (tools/image_tool.py).
     "image_generate",
+    // A short video made on the owner's box through the door's
+    // `/v1/videos/generations`, shown in the chat (tools/video_tool.py).
+    "video_generate",
     // A document the person saves as Word, PDF or Markdown, made from the
     // model's Markdown by this engine (tools/document_tool.py).
     "document_write",
@@ -4419,7 +4422,8 @@ fn guest_tools_config(existing: &str, profile: &GuestProfile) -> Result<String, 
     let out = upsert_toml_value(&out, &["memory", "enabled"], true.into(), false)?;
     let out = guest_memory_explicit_config(&out)?;
     let out = upsert_toml_value(&out, &[MEMORY_MARKER[0], MEMORY_MARKER[1]], true.into(), false)?;
-    upsert_toml_value(&out, &[DOCUMENTS_MARKER[0], DOCUMENTS_MARKER[1]], true.into(), false)
+    let out = upsert_toml_value(&out, &[DOCUMENTS_MARKER[0], DOCUMENTS_MARKER[1]], true.into(), false)?;
+    upsert_toml_value(&out, &[VIDEOS_MARKER[0], VIDEOS_MARKER[1]], true.into(), false)
 }
 
 /// The key that marks memory as lent: `[guest] memory_lent`.
@@ -4466,6 +4470,15 @@ const DOCUMENTS_MARKER: [&str; 2] = ["guest", "documents_lent"];
 /// `document_write` once.
 fn guest_documents_lent_config(existing: &str) -> Result<String, String> {
     Ok(lend_tool_once(existing, "document_write", DOCUMENTS_MARKER)?
+        .unwrap_or_else(|| existing.to_string()))
+}
+
+/// The key that marks `video_generate` as lent: `[guest] videos_lent`.
+const VIDEOS_MARKER: [&str; 2] = ["guest", "videos_lent"];
+
+/// Installs seeded before the Video chip: lend `video_generate` once.
+fn guest_videos_lent_config(existing: &str) -> Result<String, String> {
+    Ok(lend_tool_once(existing, "video_generate", VIDEOS_MARKER)?
         .unwrap_or_else(|| existing.to_string()))
 }
 
@@ -4605,9 +4618,9 @@ fn guest_research_config(existing: &str) -> Result<String, String> {
 /// Nothing is written when there is nothing to add.
 fn ensure_guest_security_at(config_toml: &std::path::Path) -> Result<(), String> {
     let existing = std::fs::read_to_string(config_toml).unwrap_or_default();
-    let updated = guest_documents_lent_config(&guest_memory_lent_config(&guest_v109_config(&guest_v105_config(
-        &guest_research_config(&guest_security_config(&existing)?)?,
-    )?)?)?)?;
+    let updated = guest_videos_lent_config(&guest_documents_lent_config(&guest_memory_lent_config(
+        &guest_v109_config(&guest_v105_config(&guest_research_config(&guest_security_config(&existing)?)?)?)?,
+    )?)?)?;
     if updated == existing {
         return Ok(());
     }
@@ -7760,7 +7773,7 @@ mod tests {
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
-        assert_eq!(enabled, ["think", "read_document", "compare_documents", "remember", "document_write"]);
+        assert_eq!(enabled, ["think", "read_document", "compare_documents", "remember", "document_write", "video_generate"]);
         assert_eq!(doc["analytics"]["enabled"].as_bool(), Some(false));
     }
 
@@ -7918,6 +7931,44 @@ mod tests {
         std::fs::write(&path, old).unwrap();
         super::ensure_guest_security_at(&path).unwrap();
         assert!(std::fs::read_to_string(&path).unwrap().contains("document_write"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_install_seeded_before_videos_gets_the_tool_once() {
+        let old = "[tools]\nenabled = [\"think\"]\n[guest]\ndocuments_lent = true\n";
+        let out = super::guest_videos_lent_config(old).unwrap();
+        let doc: toml_edit::DocumentMut = out.parse().unwrap();
+        let enabled: Vec<&str> = doc["tools"]["enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(enabled, ["think", "video_generate"]);
+        assert_eq!(doc["guest"]["videos_lent"].as_bool(), Some(true));
+        // Once only: running again changes nothing.
+        assert_eq!(super::guest_videos_lent_config(&out).unwrap(), out);
+        // Taken out by the person, it stays out.
+        let removed = out.replace(", \"video_generate\"", "");
+        assert!(!removed.contains("video_generate\""));
+        assert_eq!(super::guest_videos_lent_config(&removed).unwrap(), removed);
+        // A fresh seed lends it and carries the marker.
+        assert!(super::GUEST_TOOLS.contains(&"video_generate"));
+        let fresh = guest_tools_config("", &profile()).unwrap();
+        assert!(fresh.contains("video_generate"));
+        assert!(fresh.contains("videos_lent = true"));
+        assert_eq!(super::guest_videos_lent_config(&fresh).unwrap(), fresh);
+        // The launch chain applies it to an old install and then leaves it alone.
+        let dir = std::env::temp_dir().join(format!("gvid-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(&path, old).unwrap();
+        super::ensure_guest_security_at(&path).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        assert!(first.contains("video_generate"));
+        super::ensure_guest_security_at(&path).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
