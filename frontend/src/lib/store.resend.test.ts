@@ -41,15 +41,40 @@ async function chatOfFour() {
 }
 
 describe('resendFrom', () => {
-  it('drops the message and everything after it, saved, and asks the composer once', async () => {
+  it('keeps the chat until the composer takes it, then drops the message and everything after it, saved', async () => {
     const { useAppStore, id } = await chatOfFour();
     useAppStore.getState().resendFrom(id, 'u2', 'second question, edited');
+    expect(useAppStore.getState().messages).toHaveLength(4);
 
+    expect(useAppStore.getState().takeResend()?.content).toBe('second question, edited');
     expect(useAppStore.getState().messages.map((m) => m.id)).toEqual(['u1', 'a1']);
     useAppStore.getState().loadMessages(id);
     expect(useAppStore.getState().messages.map((m) => m.id)).toEqual(['u1', 'a1']);
-    expect(useAppStore.getState().takeResend()).toBe('second question, edited');
     expect(useAppStore.getState().takeResend()).toBeNull();
+  });
+
+  it('a video asked again is a video again; its question rewritten follows the chips', async () => {
+    const { useAppStore, id } = await chatOfFour();
+    const s = useAppStore.getState();
+    s.addMessage(id, { id: 'u3', role: 'user', content: 'a cat on a boat', timestamp: 0 });
+    s.addMessage(id, {
+      id: 'a3', role: 'assistant', content: '', timestamp: 0,
+      toolCalls: [{ id: 't', tool: 'video_generate', arguments: '{}', status: 'error' }],
+    });
+    s.resendFrom(id, 'u3', 'a cat on a boat');
+    expect(useAppStore.getState().resend?.tool).toBe('video_generate');
+    s.resendFrom(id, 'u3', 'what was that?');
+    expect(useAppStore.getState().resend?.tool).toBeUndefined();
+    s.resendFrom(id, 'u1', 'first question');
+    expect(useAppStore.getState().resend?.tool).toBeUndefined();
+  });
+
+  it('dropped, it changes nothing', async () => {
+    const { useAppStore, id } = await chatOfFour();
+    useAppStore.getState().resendFrom(id, 'u2', 'second question');
+    useAppStore.getState().dropResend();
+    expect(useAppStore.getState().takeResend()).toBeNull();
+    expect(useAppStore.getState().messages).toHaveLength(4);
   });
 
   it('changes nothing for an unknown message or empty text', async () => {

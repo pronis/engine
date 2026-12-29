@@ -140,7 +140,7 @@ export interface ChatMessage {
   queued?: boolean;
   /** set on the answer slot while it streams; still set on the next launch means the app closed mid-answer */
   answering?: boolean;
-  /** the app closed while this was being answered; it is run again only when the person asks */
+  /** the app or the server went away while this was being answered; it is run again only when the person asks */
   interrupted?: boolean;
   toolCalls?: ToolCallInfo[];
   researchTraces?: ResearchSearchTrace[];

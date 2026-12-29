@@ -314,11 +314,12 @@ interface AppState {
   setComposerDraft: (text: string | ((prev: string) => string)) => void;
   acceptTranscript: (text: string) => void;
 
-  // Regenerate and edit: drop a user message and everything after it, then ask
-  // the composer to send `content` in its place
-  resend: string | null;
+  // Regenerate and edit: the composer sends `content` in place of a user message
+  // and everything after it, which stay until `takeResend` says it is going out
+  resend: Resend | null;
   resendFrom: (conversationId: string, messageId: string, content: string) => void;
-  takeResend: () => string | null;
+  dropResend: () => void;
+  takeResend: () => Resend | null;
   markInterrupted: (conversationId: string, messageId: string) => void;
   markQueued: (conversationId: string, messageId: string) => void;
   removeMessage: (conversationId: string, messageId: string) => void;
@@ -392,7 +393,22 @@ interface AppState {
   setModelLoading: (loading: boolean) => void;
 }
 
+interface Resend {
+  conversationId: string;
+  messageId: string;
+  content: string;
+  /** the picture or video tool the question was answered with: asked again, it makes one again */
+  tool?: string;
+}
+
 const dock = loadDock();
+
+/** A tool call still `running` when its answer ended never will finish: marked failed, returned. */
+export function settleToolCalls(calls: ToolCallInfo[] | undefined): ToolCallInfo[] {
+  const cut = (calls ?? []).filter((t) => t.status === 'running');
+  for (const t of cut) t.status = 'error';
+  return cut;
+}
 
 /**
  * An answer slot still marked `answering` when the app starts belongs to a run the last session
@@ -404,6 +420,7 @@ export function markAnsweringInterrupted(): void {
   let changed = false;
   for (const conv of Object.values(store.conversations)) {
     for (const m of conv.messages) {
+      if (settleToolCalls(m.toolCalls).length) changed = true;
       if (!m.answering) continue;
       delete m.answering;
       m.interrupted = true;
@@ -667,21 +684,31 @@ export const useAppStore = create<AppState>((set, get) => {
     // ── Regenerate / edit ─────────────────────────────────────────
     resend: null,
     resendFrom: (conversationId, messageId, content) => {
+      const messages = loadConversations().conversations[conversationId]?.messages ?? [];
+      const at = messages.findIndex((m) => m.id === messageId);
+      if (at < 0 || !content.trim()) return;
+      const answer = messages[at + 1];
+      const tool =
+        content === messages[at].content && answer?.role === 'assistant'
+          ? answer.toolCalls?.find((t) => t.tool === 'image_generate' || t.tool === 'video_generate')?.tool
+          : undefined;
+      set({ resend: { conversationId, messageId, content, tool } });
+    },
+    dropResend: () => set({ resend: null }),
+    takeResend: () => {
+      const { resend } = get();
+      if (!resend) return null;
+      set({ resend: null });
       const store = loadConversations();
-      const conv = store.conversations[conversationId];
-      const at = conv ? conv.messages.findIndex((m) => m.id === messageId) : -1;
-      if (!conv || at < 0 || !content.trim()) return;
-      carryPictures([messageId]);
+      const conv = store.conversations[resend.conversationId];
+      const at = conv ? conv.messages.findIndex((m) => m.id === resend.messageId) : -1;
+      if (!conv || at < 0) return null;
+      carryPictures([resend.messageId]);
       conv.messages = conv.messages.slice(0, at);
       conv.updatedAt = Date.now();
       saveConversations(store);
-      if (get().activeId === conversationId) set({ messages: [...conv.messages] });
-      set({ resend: content });
-    },
-    takeResend: () => {
-      const content = get().resend;
-      if (content !== null) set({ resend: null });
-      return content;
+      if (get().activeId === resend.conversationId) set({ messages: [...conv.messages] });
+      return resend;
     },
 
     markInterrupted: (conversationId, messageId) => {

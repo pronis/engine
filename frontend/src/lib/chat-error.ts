@@ -76,8 +76,8 @@ const OWN_ENGINE: Text = {
   fr: 'Le moteur de l’application s’est arrêté ou démarre encore. Patientez un instant et réessayez.',
 };
 export const INTERRUPTED_NOTE: Text = {
-  en: 'Stopped when the app closed.',
-  fr: 'Arrêtée à la fermeture de l’application.',
+  en: 'Cut off before it finished.',
+  fr: 'Interrompue avant la fin.',
 };
 /**
  * What an unreachable server does to a send. Nothing came back at all: the message never arrived and

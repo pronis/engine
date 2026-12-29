@@ -2,7 +2,7 @@ import { getGuestMode, phoneBuild, sourceNoticesReady, touchOnly } from '../../l
 import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { Send, Square, Paperclip, Search, Image as ImageIcon, Video as VideoIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { useAppStore, generateId } from '../../lib/store';
+import { settleToolCalls, useAppStore, generateId } from '../../lib/store';
 import { answerAfter, streamChat, streamResearch, readNotice } from '../../lib/sse';
 import { ChatError, MODEL_DOWN, OFFLINE_NOTE, chatErrorFromBody, describeChatError, isOffline, unreachableOutcome, waitingOwnerNote } from '../../lib/chat-error';
 import { savedLang } from '../../lib/guestGuide';
@@ -158,6 +158,7 @@ export function InputArea() {
   const setStreamState = useAppStore((s) => s.setStreamState);
   const resetStream = useAppStore((s) => s.resetStream);
   const modelLoading = useAppStore((s) => s.modelLoading);
+  const modelsLoading = useAppStore((s) => s.modelsLoading);
   const deepResearch = useAppStore((s) => s.deepResearch);
   const setDeepResearch = useAppStore((s) => s.setDeepResearch);
   const imageMode = useAppStore((s) => s.imageMode);
@@ -297,7 +298,7 @@ export function InputArea() {
   const apiOffline = () => offlineKnown(apiSeenOk.current);
   const offlineNow = api.state === 'offline' && apiOffline();
 
-  const sendMessage = useCallback(async (resent?: string, gesture = false) => {
+  const sendMessage = useCallback(async (resent?: string, gesture = false, tool?: string) => {
     const content = resent ?? composeMessage(input, attachments);
     if (!content || streamState.isStreaming || (attachStatus && resent === undefined)) return;
     // offline, the model list never came: the message waits and gets a model when it is sent
@@ -319,7 +320,7 @@ export function InputArea() {
 
     // Deep Research reads text only: a picture goes to the chat, whose model sees it.
     const researching =
-      deepResearch && !pictures.length && deepResearchFits(content, activeId ? useAppStore.getState().messages.length : 0);
+      !tool && deepResearch && !pictures.length && deepResearchFits(content, activeId ? useAppStore.getState().messages.length : 0);
     let convId = activeId;
     if (!convId) {
       convId = createConversation(selectedModel);
@@ -360,6 +361,8 @@ export function InputArea() {
     };
     addMessage(convId, assistantMsg);
 
+    const useTool = tool ?? (imageMode ? 'image_generate' : videoMode ? 'video_generate' : undefined);
+
     // Start streaming
     const startTime = Date.now();
 
@@ -378,6 +381,9 @@ export function InputArea() {
     const researchSourcesByRef = new Map<number, ResearchSource>();
     const flushSources = () =>
       Array.from(researchSourcesByRef.values()).sort((a, b) => a.ref - b.ref);
+    // The stream is over or starts over: what it left running never reports back.
+    const settleTools = () =>
+      settleToolCalls(toolCalls).forEach((tc) => useAppStore.getState().pushActivity({ source: 'tool', call: { ...tc } }));
     let lastFlush = 0;
     let ttftMs: number | undefined;
 
@@ -546,8 +552,7 @@ export function InputArea() {
       for await (const sseEvent of streamChat(
         {
           model: selectedModel, messages: apiMessages, stream: true, temperature, max_tokens: maxTokens,
-          ...(imageMode ? { use_tool: 'image_generate' } : {}),
-          ...(videoMode ? { use_tool: 'video_generate' } : {}),
+          ...(useTool ? { use_tool: useTool } : {}),
         },
         controller.signal,
       )) {
@@ -559,10 +564,11 @@ export function InputArea() {
           // The app was backgrounded mid-answer and the request is sent again:
           // the new answer starts over, so the cut one is dropped.
           accumulatedContent = '';
+          settleTools();
           toolCalls.length = 0;
           uiBlocks.length = 0;
           setStreamState({ content: '', phase: 'Reconnecting...', activeToolCalls: [] });
-          updateLastAssistant(convId, '');
+          updateLastAssistant(convId, '', []);
         } else if (notice?.kind === 'error') {
           throw new Error(notice.message);
         } else if (notice) {
@@ -710,6 +716,7 @@ export function InputArea() {
       useAppStore.getState().setLiveEnergy(null);
       answered = false;
     } finally {
+      settleTools();
       if (queued) {
         resetStream();
         abortRef.current = null;
@@ -810,10 +817,20 @@ export function InputArea() {
 
   const resend = useAppStore((s) => s.resend);
   useEffect(() => {
-    if (resend === null || streamState.isStreaming) return;
-    const content = useAppStore.getState().takeResend();
-    if (content !== null) void sendMessage(content);
-  }, [resend, streamState.isStreaming, sendMessage]);
+    if (!resend || streamState.isStreaming) return;
+    const store = useAppStore.getState();
+    if (resend.conversationId !== activeId) return store.dropResend();
+    // Taken, which cuts the chat, only when sendMessage will send it: just after a launch the model
+    // list is still loading, so it waits; with no model at all the chat stays as it was.
+    if (!selectedModel && !apiOffline()) {
+      if (modelsLoading) return;
+      store.dropResend();
+      toast.error('Pick a model first (⌘K)');
+      return;
+    }
+    const taken = store.takeResend();
+    if (taken) void sendMessage(taken.content, false, taken.tool);
+  }, [resend, streamState.isStreaming, activeId, selectedModel, modelsLoading, api.state, sendMessage]);
 
   // "hey jarvis", the request, then quiet: sent with no press, as the cockpit's Talk does.
   useEffect(() => {

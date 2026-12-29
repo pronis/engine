@@ -49,6 +49,9 @@ const UI_FRAME = { name: 'a2ui.panel', value: { component: 'panel', children: [
 ] } };
 // the chat turn needs a reachable engine: the app holds a message sent while it is offline ("Waiting to send")
 let healthUp = false;
+// the cut-off chat: the model list is still on its way when the person presses Run again
+let modelsHeld = false;
+let lastChat = null;
 const SSE_TURN = [
   `event: ui\ndata: ${JSON.stringify(UI_FRAME)}\n`,
   `data: ${JSON.stringify({ choices: [{ delta: { content: 'Here is the panel.' } }] })}\n`,
@@ -63,8 +66,9 @@ function serve(dist, port) {
   return new Promise((res) => {
     const srv = http.createServer((req, resp) => {
       const url = new URL(req.url, 'http://x');
+      if (modelsHeld && url.pathname === '/v1/models') { const t = setInterval(() => { if (modelsHeld) return; clearInterval(t); resp.writeHead(200, { 'content-type': 'application/json' }); resp.end(JSON.stringify({ object: 'list', data: [{ id: 'stub-model', object: 'model', created: 0, owned_by: 'check' }] })); }, 50); return; }
       if (req.method === 'GET' && url.pathname === '/v1/models') { resp.writeHead(200, { 'content-type': 'application/json' }); resp.end(JSON.stringify({ object: 'list', data: [{ id: 'stub-model', object: 'model', created: 0, owned_by: 'check' }] })); return; }
-      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') { resp.writeHead(200, { 'content-type': 'text/event-stream' }); resp.end(SSE_TURN); return; }
+      if (req.method === 'POST' && url.pathname === '/v1/chat/completions') { let body = ''; req.on('data', (d) => { body += d; }).on('end', () => { lastChat = JSON.parse(body); }); resp.writeHead(200, { 'content-type': 'text/event-stream' }); resp.end(SSE_TURN); return; }
       if (healthUp && req.method === 'GET' && url.pathname === '/health') { resp.writeHead(200, { 'content-type': 'application/json' }); resp.end('{"status":"ok"}'); return; }
       if (/^\/(v1|health|api)(\/|$)/.test(url.pathname)) { resp.writeHead(503); resp.end(); return; }
       let file = path.join(dist, url.pathname);
@@ -89,7 +93,8 @@ class Cdp {
   const profile = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'oj-chrome-'));
   const chrome = spawn(process.env.CHROME, [
     '--headless=old', '--no-sandbox', '--disable-crash-reporter', '--ozone-platform=headless',
-    '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--in-process-gpu', '--hide-scrollbars',
+    // no WebGL in the app: emulating a GPU on the processor (SwiftShader) took 7 minutes, this takes 1
+    '--disable-gpu', '--hide-scrollbars',
     '--window-size=1280,900', `--user-data-dir=${profile}`, `--remote-debugging-port=${cdpPort}`, 'about:blank',
   ], { stdio: 'ignore' });
   const fail = (msg) => { console.log(`FAIL: ${msg}`); process.exitCode = 1; };
@@ -332,11 +337,33 @@ class Cdp {
     fs.writeFileSync(chatPath, Buffer.from(chatShot.data, 'base64'));
     const chatBytes = fs.statSync(chatPath).size;
     if (chatBytes < 50000) return fail(`chat screenshot is ${chatBytes} bytes — a blank render (${chatPath})`);
+    // An answer cut off mid-video, then the app opened again: no tool still reads as running, and Run again
+    // pressed before the model list is in keeps the question on screen, then sends it, as a video again.
+    const cut = { version: 1, activeId: 'c', conversations: { c: { id: 'c', title: 'a cat on a boat', createdAt: 1, updatedAt: 1, model: 'stub-model', messages: [
+      { id: 'q', role: 'user', content: 'a cat on a boat', timestamp: 1 },
+      { id: 'a', role: 'assistant', content: '', timestamp: 1, answering: true, toolCalls: [{ id: 't', tool: 'video_generate', arguments: '{}', status: 'running' }] },
+    ] } } };
+    modelsHeld = true;
+    lastChat = null;
+    await cdp.eval(`localStorage.setItem('openjarvis-conversations', ${JSON.stringify(JSON.stringify(cut))})`);
+    await cdp.goto(`http://127.0.0.1:${port}/`);
+    if (await cdp.eval(`!!document.querySelector('.group .animate-spin')`)) return fail('a tool call of a cut-off answer still spins after a relaunch');
+    const again = await cdp.eval(`(() => { const b = [...document.querySelectorAll('button')].find((e) => e.textContent.trim() === 'Run again'); b?.click(); return !!b; })()`);
+    if (!again) return fail('a cut-off answer offers no Run again');
+    await sleep(500);
+    const kept = await cdp.eval(`JSON.parse(localStorage.getItem('openjarvis-conversations')).conversations.c.messages.map((m) => m.content)`);
+    if (kept[0] !== 'a cat on a boat') return fail(`Run again before the model list lost the question: ${JSON.stringify(kept)}`);
+    modelsHeld = false;
+    for (let i = 0; i < 50 && !(await cdp.eval(`document.querySelector('.prose')?.textContent.includes('Here is the panel.')`)); i++) await sleep(100);
+    const rerun = await cdp.eval(`JSON.parse(localStorage.getItem('openjarvis-conversations')).conversations.c.messages.map((m) => m.role + ':' + m.content)`);
+    if (rerun.join('|') !== 'user:a cat on a boat|assistant:Here is the panel.') return fail(`Run again did not send the question once the models came: ${JSON.stringify(rerun)}`);
+    if (lastChat?.use_tool !== 'video_generate') return fail(`Run again of a video asked for ${lastChat?.use_tool ?? 'plain text'}`);
     console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread (none before the backend answers), avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')} + authored ${authored.join('/')} (System ${system.stats} stats/${system.dashes} dashes, ${pageBytes} bytes; broken -> card in its tab only, ${brokenBytes} bytes, Overview and System clicks land), settings: bad paste ${JSON.stringify(badPaste.text.split(' — ')[0])}, paste -> dock ${pastedDock}, reset -> ${resetDock}${process.env.UI_MODE === 'corrupt' ? ' (= baseline)' : ''}, catalog paste/reset round trip, no reload (${settingsBytes} bytes); active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
+    modelsHeld = false;
     chrome.kill('SIGKILL');
     srv.close();
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
   }
 })().catch((e) => { console.log(`FAIL: ${e.message}`); process.exitCode = 1; });
 JS

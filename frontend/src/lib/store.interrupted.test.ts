@@ -40,6 +40,20 @@ describe('an answer cut off by the app closing', () => {
     expect(saved()).toHaveLength(2);
   });
 
+  it('leaves no tool call running, even in an answer already marked', () => {
+    seed([
+      {
+        id: 'a', role: 'assistant', content: '', timestamp: 0, interrupted: true,
+        toolCalls: [
+          { id: 't1', tool: 'web_search', arguments: '{}', status: 'success' },
+          { id: 't2', tool: 'video_generate', arguments: '{}', status: 'running' },
+        ],
+      },
+    ]);
+    markAnsweringInterrupted();
+    expect(saved()[0].toolCalls.map((t: { status: string }) => t.status)).toEqual(['success', 'error']);
+  });
+
   it('leaves a finished answer alone', () => {
     seed([
       { id: 'q', role: 'user', content: 'hi', timestamp: 0 },
