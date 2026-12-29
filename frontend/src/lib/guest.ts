@@ -200,10 +200,11 @@ export const webBuild = (): boolean => phoneBuild() && !isAndroidApp();
 /** A phone or tablet with no mouse or hardware keyboard to expect: the website opened there counts, a desktop browser does not. */
 export const touchOnly = (): boolean => window.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false;
 
-/** On the phone a toast at the bottom covers the composer: it sits under the 48 px top bar instead. */
+/** On the phone a toast at the bottom covers the composer: it sits under the 48 px top bar instead. On the
+ * desktop too for one that stays (the wait notice), which names its own position. */
 export function toasterPlacement(phone: boolean): Pick<ToasterProps, 'position' | 'offset' | 'mobileOffset'> {
-  if (!phone) return { position: 'bottom-right' };
   const below = { top: 56 };
+  if (!phone) return { position: 'bottom-right', offset: below, mobileOffset: below };
   return { position: 'top-center', offset: below, mobileOffset: below };
 }
 

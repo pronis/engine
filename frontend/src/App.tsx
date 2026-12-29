@@ -317,7 +317,7 @@ export default function App() {
           {owner && <Route path="events" element={<Suspense fallback={null}><ProspectsPage /></Suspense>} />}
         </Route>
       </Routes>
-      <Toaster {...toasterPlacement(phoneBuild())} visibleToasts={1} closeButton />
+      <Toaster {...toasterPlacement(phoneBuild())} theme={settings.theme} visibleToasts={1} closeButton />
       {commandPaletteOpen && <CommandPalette />}
       {optInModalOpen && guestMode !== true && (
         <OptInModal onClose={() => setOptInModalOpen(false)} />

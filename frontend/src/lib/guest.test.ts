@@ -239,7 +239,7 @@ describe('narrow screens and the phone build', () => {
 describe('toasterPlacement', () => {
   it('puts the phone toasts under the 48 px top bar, the desktop ones bottom right', () => {
     expect(toasterPlacement(true)).toEqual({ position: 'top-center', offset: { top: 56 }, mobileOffset: { top: 56 } });
-    expect(toasterPlacement(false)).toEqual({ position: 'bottom-right' });
+    expect(toasterPlacement(false)).toEqual({ position: 'bottom-right', offset: { top: 56 }, mobileOffset: { top: 56 } });
   });
 
   it("tells a friend to ask for their Google address to be added, never the owner's own page", () => {

@@ -51,6 +51,31 @@ export function askWebNotifyPermission(): void {
     });
 }
 
+/** Whether a notification could reach the person: yes, only after asking, or never. */
+export async function notifyAllowed(): Promise<'granted' | 'ask' | 'denied'> {
+  if (!inShell()) {
+    if (!webNotifyAvailable()) return 'denied';
+    return Notification.permission === 'default' ? 'ask' : Notification.permission;
+  }
+  try {
+    const { isPermissionGranted } = await import('@tauri-apps/plugin-notification');
+    return (await isPermissionGranted()) ? 'granted' : 'ask';
+  } catch {
+    return 'denied';
+  }
+}
+
+/** Asks the browser or the system; call it from a click. */
+export async function requestNotify(): Promise<boolean> {
+  try {
+    if (!inShell()) return (await Notification.requestPermission()) === 'granted';
+    const { requestPermission } = await import('@tauri-apps/plugin-notification');
+    return (await requestPermission()) === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 let titleFlagged = false;
 /** Kept without permission too: iOS and denied tabs still see it. */
 function flagTabTitle(): void {

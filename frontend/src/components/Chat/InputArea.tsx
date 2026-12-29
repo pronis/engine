@@ -8,6 +8,7 @@ import { ChatError, MODEL_DOWN, OFFLINE_NOTE, chatErrorFromBody, describeChatErr
 import { savedLang } from '../../lib/guestGuide';
 import { registry, useSource } from '../../lib/sources';
 import { askWebNotifyPermission, notifyAnswerReady } from '../../lib/answer-notify';
+import { toolWait, waitNotice } from '../../lib/wait-notice';
 import { extractDocumentText, fetchSavings, transcribeAudio } from '../../lib/api';
 import {
   ATTACH_ACCEPT,
@@ -404,7 +405,10 @@ export function InputArea() {
     });
 
     let answered = true;
+    let stopped = false;
     let queued = false;
+    const wait = waitNotice(review.lang);
+    if (researching) void wait.start('research');
     // the server sent something back: it began the answer, so a cut here is an interruption, never an unsent message
     let heard = false;
     let interrupted = false;
@@ -444,7 +448,9 @@ export function InputArea() {
               message: `Search: "${trace.query}"${trace.person ? ` (person: ${trace.person})` : ''}`,
             });
           } else if (ev.type === 'step') {
-            researchTraces.push({ id: generateId(), query: ev.text, status: 'complete', step: true });
+            // A wait in line says the same step again and again: one row is enough.
+            if (researchTraces[researchTraces.length - 1]?.query !== ev.text)
+              researchTraces.push({ id: generateId(), query: ev.text, status: 'complete', step: true });
             setStreamState({ phase: ev.text });
             updateLastAssistant(
               convId,
@@ -573,6 +579,7 @@ export function InputArea() {
           throw new Error(notice.message);
         } else if (notice) {
           setStreamState({ phase: notice.message, queue: notice.queue ?? null });
+          if (notice.queue) void wait.start('turn');
         } else if (eventName === 'agent_turn_start') {
           setStreamState({ phase: 'Agent thinking...' });
         } else if (eventName === 'inference_start') {
@@ -591,6 +598,8 @@ export function InputArea() {
               status: 'running',
             };
             toolCalls.push(tc);
+            const long = toolWait(data.tool);
+            if (long) void wait.start(long);
             accumulatedContent = answerAfter(accumulatedContent, eventName);
             setStreamState({
               content: accumulatedContent,
@@ -607,7 +616,7 @@ export function InputArea() {
               (t) => t.tool === data.tool && t.status === 'running',
             );
             if (tc && typeof data.text === 'string') {
-              tc.steps = [...(tc.steps ?? []), data.text];
+              if (tc.steps?.[tc.steps.length - 1] !== data.text) tc.steps = [...(tc.steps ?? []), data.text];
               setStreamState({ phase: data.text, activeToolCalls: [...toolCalls] });
               updateLastAssistant(convId, accumulatedContent, [...toolCalls]);
             }
@@ -692,6 +701,7 @@ export function InputArea() {
     } catch (err: any) {
       if (err.name === 'AbortError') {
         // User cancelled or model switch — keep whatever was accumulated
+        stopped = true;
         if (!accumulatedContent) accumulatedContent = '(Generation stopped)';
       } else if (isOffline(err) && unreachableOutcome(heard, !!accumulatedContent || !!toolCalls.length || !!uiBlocks.length) === 'interrupt') {
         // the app's engine or the host went away mid-answer: the person runs it again, it is never re-sent on its own
@@ -718,6 +728,7 @@ export function InputArea() {
     } finally {
       settleTools();
       if (queued) {
+        wait.end('stopped', '');
         resetStream();
         abortRef.current = null;
         return;
@@ -770,7 +781,8 @@ export function InputArea() {
         message: `Response: ${accumulatedContent.length} chars`,
       });
       abortRef.current = null;
-      if (answered) {
+      const waited = wait.end(stopped ? 'stopped' : answered ? 'ready' : 'failed', accumulatedContent);
+      if (answered && !waited) {
         void notifyAnswerReady(accumulatedContent);
       }
 
@@ -801,6 +813,7 @@ export function InputArea() {
     videoMode,
     temperature,
     maxTokens,
+    review.lang,
   ]);
 
   // One flush per conversation per time the server came back, so a send that fails again does not loop.
