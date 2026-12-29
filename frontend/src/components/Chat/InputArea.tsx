@@ -620,7 +620,7 @@ export function InputArea() {
             );
             if (tc) {
               tc.status = data.success ? 'success' : 'error';
-              tc.latency = data.latency;
+              if (typeof data.latency === 'number') tc.latency = data.latency * 1000; // sent in seconds
               tc.result = data.result;
               if (typeof data.metadata?.image === 'string') tc.image = data.metadata.image;
               if (typeof data.metadata?.video === 'string') tc.video = data.metadata.video;

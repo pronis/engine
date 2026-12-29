@@ -53,6 +53,8 @@ let healthUp = false;
 let modelsHeld = false;
 let lastChat = null;
 const SSE_TURN = [
+  `event: tool_call_start\ndata: ${JSON.stringify({ tool: 'video_generate', arguments: '{}' })}\n`,
+  `event: tool_call_end\ndata: ${JSON.stringify({ tool: 'video_generate', success: true, latency: 296.1, result: '' })}\n`,
   `event: ui\ndata: ${JSON.stringify(UI_FRAME)}\n`,
   `data: ${JSON.stringify({ choices: [{ delta: { content: 'Here is the panel.' } }] })}\n`,
   `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }] })}\n`,
@@ -357,13 +359,19 @@ class Cdp {
     for (let i = 0; i < 50 && !(await cdp.eval(`document.querySelector('.prose')?.textContent.includes('Here is the panel.')`)); i++) await sleep(100);
     const rerun = await cdp.eval(`JSON.parse(localStorage.getItem('openjarvis-conversations')).conversations.c.messages.map((m) => m.role + ':' + m.content)`);
     if (rerun.join('|') !== 'user:a cat on a boat|assistant:Here is the panel.') return fail(`Run again did not send the question once the models came: ${JSON.stringify(rerun)}`);
+    const took = await cdp.eval(`document.body.textContent.match(/296[\\d.]*m?s/)?.[0]`);
+    if (took !== '296.1s') return fail(`a tool that took 296.1 seconds reads as ${took}`);
     if (lastChat?.use_tool !== 'video_generate') return fail(`Run again of a video asked for ${lastChat?.use_tool ?? 'plain text'}`);
     console.log(`OK: check.sh [${process.env.UI_MODE}] — ui.json ${layout}; shell rendered, ribbon ${JSON.stringify(ribbon)}, dock ${JSON.stringify(dockBodies)}, notifications ${badge} unread (none before the backend answers), avatar ${orbs.join('/')} click -> ${afterClick}, /dashboard -> ${landed}, tabs ${tabs.join('/')} + authored ${authored.join('/')} (System ${system.stats} stats/${system.dashes} dashes, ${pageBytes} bytes; broken -> card in its tab only, ${brokenBytes} bytes, Overview and System clicks land), settings: bad paste ${JSON.stringify(badPaste.text.split(' — ')[0])}, paste -> dock ${pastedDock}, reset -> ${resetDock}${process.env.UI_MODE === 'corrupt' ? ' (= baseline)' : ''}, catalog paste/reset round trip, no reload (${settingsBytes} bytes); active frame ${frame}, activity ${activity.state} (${activityBytes} bytes), ui frame -> heading ${JSON.stringify(ui.heading)} badges ${ui.badges.join('/')} unknown placeholder, no script/handler, composer up with no transcript strip (${chatBytes} bytes), screenshot ${bytes} bytes at ${process.env.SHOT}`);
   } finally {
     modelsHeld = false;
+    // asked to close, it takes its helper processes along; killed, they go on writing in the profile
+    const gone = new Promise((r) => chrome.once('exit', r));
+    chrome.kill();
+    await Promise.race([gone, sleep(5000)]);
     chrome.kill('SIGKILL');
     srv.close();
-    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 25, retryDelay: 200 });
+    fs.rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 })().catch((e) => { console.log(`FAIL: ${e.message}`); process.exitCode = 1; });
 JS
