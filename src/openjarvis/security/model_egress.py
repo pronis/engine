@@ -42,7 +42,7 @@ _CREDENTIAL = re.compile(
 
 
 # Show only IDs shaped like a model's: a dot starts a version or size (3.5, 0.8B,
-# 2.5vl) or a quant (.Q4_K_M, .i1), never a word, so a dotted hostname stays hidden.
+# 2.5vl) or a quant (.Q4_K_M, .i1), so an ordinary hostname (nas.local) stays hidden.
 # 64 characters cover the whole model part, tag included. Surface's avatar/state.js
 # holds the same rules.
 _MODEL_LABEL = (
