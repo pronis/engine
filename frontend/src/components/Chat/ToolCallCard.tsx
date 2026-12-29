@@ -199,7 +199,7 @@ export function ToolCallCard({ toolCall }: Props) {
       )}
     </div>
     {toolCall.image && <GeneratedImage name={toolCall.image} prompt={imagePrompt(toolCall.arguments)} />}
-    {toolCall.video && <GeneratedVideo name={toolCall.video} />}
+    {toolCall.video && <GeneratedVideo name={toolCall.video} prompt={imagePrompt(toolCall.arguments)} />}
     {toolCall.document && <DocumentCard name={toolCall.document} title={toolCall.title || 'Document'} />}
     </>
   );

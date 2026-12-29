@@ -106,25 +106,28 @@ class MainActivity : TauriActivity() {
     fun manifest(): String = UpdateInstaller.manifest()
   }
 
-  // The page saves a picture into the phone's gallery (Pictures/<app name>); a WebView ignores <a download>.
+  // The page saves a picture or a video into the phone's gallery (Pictures or Movies/<app name>); a WebView ignores <a download>.
   inner class Gallery {
     @JavascriptInterface
     fun save(dataUrl: String, name: String): Boolean {
       // shortcut: Android 9 and older would need the storage permission, so they get no gallery save.
       if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-      val match = Regex("^data:image/(png|jpeg);base64,(.+)$").find(dataUrl) ?: return false
+      val match = Regex("^data:(image/png|image/jpeg|video/mp4);base64,(.+)$").find(dataUrl) ?: return false
       val bytes = try { Base64.decode(match.groupValues[2], Base64.DEFAULT) } catch (e: IllegalArgumentException) { return false }
       if (bytes.size > MAX_BYTES) return false
-      val mime = "image/" + match.groupValues[1]
+      val mime = match.groupValues[1]
+      val video = mime.startsWith("video/")
+      val folder = if (video) "Movies" else "Pictures"
+      val media = if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
       val file = name.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
       val values = ContentValues().apply {
         put(MediaStore.Images.Media.DISPLAY_NAME, file)
         put(MediaStore.Images.Media.MIME_TYPE, mime)
-        put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/${getString(R.string.app_name)}")
+        put(MediaStore.Images.Media.RELATIVE_PATH, "$folder/${getString(R.string.app_name)}")
         put(MediaStore.Images.Media.IS_PENDING, 1)
       }
       val resolver = contentResolver
-      val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+      val uri = resolver.insert(media, values) ?: return false
       return try {
         resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: throw java.io.IOException("no stream")
         resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
