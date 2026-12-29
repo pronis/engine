@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from openjarvis.security.audit import AuditLogger
     from openjarvis.security.boundary import BoundaryGuard
     from openjarvis.security.capabilities import CapabilityPolicy
+    from openjarvis.security.taint import TaintSet
     from openjarvis.sessions.session import SessionStore
     from openjarvis.skills.manager import SkillManager
     from openjarvis.speech._stubs import SpeechBackend
@@ -147,6 +148,7 @@ class JarvisSystem:
         system_prompt: Optional[str] = None,
         operator_id: Optional[str] = None,
         prior_messages: Optional[List[Message]] = None,
+        channel_taint: TaintSet | None = None,
     ) -> Dict[str, Any]:
         return self._get_orchestrator().ask(
             query,
@@ -158,6 +160,7 @@ class JarvisSystem:
             system_prompt=system_prompt,
             operator_id=operator_id,
             prior_messages=prior_messages,
+            channel_taint=channel_taint,
         )
 
     def _detect_agent_intent(self, query: str) -> Optional[str]:
@@ -220,6 +223,7 @@ class JarvisSystem:
 
         def _on_channel_message(cm) -> None:
             session_key = f"{cm.channel}:{cm.conversation_id}"
+            from openjarvis.engine._base import ModelConsentError
             from openjarvis.security.taint import is_tracking, stamp_external
             from openjarvis.security.trust import (
                 apply_lane_trust,
@@ -228,6 +232,7 @@ class JarvisSystem:
             )
 
             metadata = getattr(cm, "metadata", None)
+            taint = None
             resolved = stamp_trust(
                 _system.config,
                 channel=cm.channel,
@@ -238,6 +243,7 @@ class JarvisSystem:
             )
             if resolved is not None:
                 tier, tier_taint = resolved
+                taint = tier_taint
                 try:
                     cm.trust = tier.value
                 except AttributeError:  # a channel type without the field
@@ -279,6 +285,7 @@ class JarvisSystem:
                         context=False,
                         agent=_system.agent_name,
                         prior_messages=prior_msgs,
+                        channel_taint=taint,
                     )
                     reply = result.get("content", "")
                 else:
@@ -286,8 +293,11 @@ class JarvisSystem:
                         cm.content,
                         context=False,
                         prior_messages=prior_msgs,
+                        channel_taint=taint,
                     )
                     reply = result.get("content", "")
+            except ModelConsentError as exc:
+                reply = str(exc)
             except Exception:
                 logger.exception("Channel message handler error")
                 reply = "Sorry, I encountered an error processing your message."

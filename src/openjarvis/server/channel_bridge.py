@@ -351,9 +351,16 @@ class ChannelBridge:
                 logger.error("DeepResearch agent failed: %s", exc)
                 response_text = f"Research error: {exc}"
         elif self._system is not None:
+            from openjarvis.engine._base import ModelConsentError
+
             try:
-                result = self._system.ask(query)
+                # Pass this message's labels directly into its own model lane;
+                # the shared executor can already have been reset by another sender.
+                kwargs = {"channel_taint": taint} if taint is not None else {}
+                result = self._system.ask(query, **kwargs)
                 response_text = result.get("content", str(result))
+            except ModelConsentError as exc:
+                response_text = str(exc)
             except Exception:
                 logger.exception("Error in JarvisSystem.ask()")
                 error_msg = (

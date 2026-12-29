@@ -600,15 +600,18 @@ def _run_agent(
         except Exception as exc:
             logger.warning("Failed to initialize TraceStore: %s", exc)
 
-    try:
-        if trace_store is not None:
-            from openjarvis.traces.collector import TraceCollector
+    from openjarvis.security import model_egress
 
-            return TraceCollector(agent, store=trace_store, bus=bus).run(
-                query_text,
-                context=ctx,
-            )
-        return agent.run(query_text, context=ctx)
+    try:
+        with model_egress.turn(getattr(agent, "_executor", None), fresh=True):
+            if trace_store is not None:
+                from openjarvis.traces.collector import TraceCollector
+
+                return TraceCollector(agent, store=trace_store, bus=bus).run(
+                    query_text,
+                    context=ctx,
+                )
+            return agent.run(query_text, context=ctx)
     finally:
         if trace_store is not None:
             trace_store.close()

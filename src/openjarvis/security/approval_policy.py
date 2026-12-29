@@ -638,6 +638,8 @@ def answer_from_channel(
     if decision is None or trust == "unknown":
         return None
     for action in store.list_pending():
+        if getattr(action, "model_consent", False) is True:
+            continue  # only the named Approvals principal can answer this card
         payload = action.payload or {}
         if payload.get("origin_channel") != channel:
             continue

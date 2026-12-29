@@ -6,9 +6,12 @@ import logging
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 from openjarvis.core.types import Message, Role
-from openjarvis.tools._stubs import BaseTool
+from openjarvis.security import model_egress
+from openjarvis.security.approval_gate import make_confirm_callback
+from openjarvis.tools._stubs import BaseTool, ToolExecutor
 
 if TYPE_CHECKING:
+    from openjarvis.security.taint import TaintSet
     from openjarvis.system.protocols import OrchestratorDeps
 
 logger = logging.getLogger(__name__)
@@ -30,6 +33,7 @@ class QueryOrchestrator:
         system_prompt: Optional[str] = None,
         operator_id: Optional[str] = None,
         prior_messages: Optional[List[Message]] = None,
+        channel_taint: TaintSet | None = None,
     ) -> Dict[str, Any]:
         """Execute a query through the system and return a result dict."""
         s = self._system
@@ -80,20 +84,36 @@ class QueryOrchestrator:
                 system_prompt=system_prompt,
                 operator_id=operator_id,
                 prior_messages=prior_messages,
+                channel_taint=channel_taint,
             )
 
-        result = s.engine.generate(
-            messages,
-            model=s.model,
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
+        with self._model_turn(channel_taint):
+            result = s.engine.generate(
+                messages,
+                model=s.model,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
         return {
             "content": result.get("content", ""),
             "usage": result.get("usage", {}),
             "model": s.model,
             "engine": s.engine_key,
         }
+
+    def _model_turn(self, channel_taint: TaintSet | None, executor=None):
+        confirm = None
+        if channel_taint is not None:
+            if executor is None:
+                executor = ToolExecutor([])
+            executor.taint_tracking = True
+            executor.add_taint(channel_taint)
+            # A channel reply cannot approve model sends. Use the same named
+            # approver gate as Talk, without changing ordinary tool prompts.
+            confirm = make_confirm_callback(
+                self._system.config.security, bus=self._system.bus,
+            )
+        return model_egress.turn(executor, fresh=True, confirm=confirm)
 
     def _detect_agent_intent(self, query: str) -> Optional[str]:
         """Detect if a query should be routed to a specific agent."""
@@ -123,6 +143,7 @@ class QueryOrchestrator:
         system_prompt=None,
         operator_id=None,
         prior_messages=None,
+        channel_taint: TaintSet | None = None,
     ) -> Dict[str, Any]:
         """Run through an agent."""
         from openjarvis.agents._stubs import AgentContext
@@ -260,18 +281,19 @@ class QueryOrchestrator:
         # because the shared config singleton can be mutated by other SystemBuilder
         # instances (e.g. the judge backend).
         try:
-            if s.trace_store is not None:
-                from openjarvis.traces.collector import TraceCollector
+            with self._model_turn(channel_taint, getattr(ag, "_executor", None)):
+                if s.trace_store is not None:
+                    from openjarvis.traces.collector import TraceCollector
 
-                collector = TraceCollector(
-                    ag,
-                    store=s.trace_store,
-                    bus=s.bus,
-                )
-                result = collector.run(query, context=ctx)
-                s.trace_collector = collector
-            else:
-                result = ag.run(query, context=ctx)
+                    collector = TraceCollector(
+                        ag,
+                        store=s.trace_store,
+                        bus=s.bus,
+                    )
+                    result = collector.run(query, context=ctx)
+                    s.trace_collector = collector
+                else:
+                    result = ag.run(query, context=ctx)
         except BaseException:
             # An agent that raised mid-turn never published its end; close it
             # here so a watcher (the cockpit's orb) does not hold "thinking".

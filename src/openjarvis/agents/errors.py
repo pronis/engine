@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from openjarvis.engine._base import looks_like_context_length_error
+from openjarvis.engine._base import ModelConsentError, looks_like_context_length_error
 
 
 class AgentTickError(Exception):
@@ -22,6 +22,14 @@ class FatalError(AgentTickError):
     """Permanent error that requires user intervention."""
 
     retryable = False
+
+
+class ModelConsentTickError(FatalError):
+    """A blocked send needs a new human decision, not an automatic retry."""
+
+    def __init__(self, error: ModelConsentError) -> None:
+        super().__init__(str(error))
+        self.code = error.code
 
 
 class EscalateError(AgentTickError):
@@ -63,6 +71,8 @@ def classify_error(exc: Exception) -> AgentTickError:
     """Classify an arbitrary exception into a RetryableError or FatalError."""
     if isinstance(exc, AgentTickError):
         return exc
+    if isinstance(exc, ModelConsentError):
+        return ModelConsentTickError(exc)
 
     msg = str(exc).lower()
 
@@ -99,6 +109,8 @@ def retry_delay(attempt: int) -> int:
 
 def suggest_action(error: AgentTickError) -> str:
     """Return a human-readable suggested action for the given error."""
+    if isinstance(error, ModelConsentTickError):
+        return str(error)
     msg = str(error).lower()
     if looks_like_context_length_error(msg):
         return (

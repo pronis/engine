@@ -340,6 +340,12 @@ def chat(
             _close_mcp_clients(mcp_clients)
             mcp_clients = []
 
+    from openjarvis.security import model_egress
+    from openjarvis.security.approval_gate import make_confirm_callback
+
+    model_confirmation = make_confirm_callback(
+        config.security, bus=bus, context="interactive",
+    )
     # Keep voice state outside the core chat path so picker/runtime changes can
     # be layered independently. Loaded speech models live for this session.
     voice_session = VoiceSession(config) if voice_mode else None
@@ -532,7 +538,12 @@ def chat(
                 for msg in history[:-1]:
                     if msg.role != Role.SYSTEM:
                         agent_context.conversation.add(msg)
-                response = agent.run(user_input, context=agent_context)
+                with model_egress.turn(
+                    getattr(agent, "_executor", None),
+                    fresh=True,
+                    confirm=model_confirmation,
+                ):
+                    response = agent.run(user_input, context=agent_context)
                 content = (
                     response.content if hasattr(response, "content") else str(response)
                 )

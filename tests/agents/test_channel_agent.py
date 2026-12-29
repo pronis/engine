@@ -316,3 +316,85 @@ class TestChannelAgent:
         assert sent["channel"] == "987654321098765432"
         assert sent["conversation_id"] == "111122223333444455"
         assert "Sorry" in sent["content"]
+
+
+def test_approval_reply_bypasses_a_saturated_agent_pool(tmp_path):
+    import threading
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from openjarvis.core.config import JarvisConfig
+    from openjarvis.core.events import EventBus
+    from openjarvis.security.approval_gate import make_confirm_callback
+    from openjarvis.security.taint import TaintLabel
+    from openjarvis.tools._stubs import ToolExecutor
+    from openjarvis.tools.approval_store import ApprovalStore
+
+    config = JarvisConfig()
+    config.security.enforce_tool_confirmation = True
+    config.security.approval_policy.enabled = True
+    config.security.approval_timeout_seconds = 3
+    config.channel.identity.enabled = True
+    config.channel.identity.owner = ["owner"]
+    queued, second_worker, replied = (threading.Event() for _ in range(3))
+
+    class Store(ApprovalStore):
+        def queue_action(self, *args, **kwargs):
+            action = super().queue_action(*args, **kwargs)
+            queued.set()
+            return action
+
+    store = Store(str(tmp_path / "approvals.db"))
+    bus = EventBus()
+    confirm = make_confirm_callback(config.security, store=store, bus=bus)
+    assert confirm is not None
+    executor = ToolExecutor([], confirm_callback=confirm, taint_tracking=True)
+    observations = []
+
+    def run(text):
+        if "@" in text:
+            approved = confirm("Allow execution of tool 'vault_write' with args {}?")
+            observations.append((approved, executor.taint.has(TaintLabel.PII)))
+        return SimpleNamespace(content="done")
+
+    def send(destination, content, *, conversation_id=""):
+        sent = (destination, content, conversation_id)
+        if sent == ("room", "Approved vault_write.", "yes"):
+            replied.set()
+        return True
+
+    channel = Mock(channel_id="test")
+    channel.send.side_effect = send
+    agent = SimpleNamespace(_executor=executor, _bus=bus, run=run)
+    bridge = ChannelAgent(channel, agent, config=config, taint_tracking=True)
+    handler = channel.on_message.call_args.args[0]
+    real_lock = bridge._lane_lock
+
+    class ObservedLock:
+        def __enter__(self):
+            if queued.is_set():
+                second_worker.set()
+            real_lock.acquire()
+
+        def __exit__(self, *exc):
+            real_lock.release()
+
+    bridge._lane_lock = ObservedLock()
+    try:
+        handler(ChannelMessage("test", "owner", "owner@example.invalid"))
+        assert queued.wait(1)
+        pending, = store.list_pending()
+        handler(ChannelMessage("test", "stranger", "yes", trust="owner"))
+        assert second_worker.wait(1)
+        still_pending = store.get_action(pending.id)
+        assert still_pending is not None and still_pending.status == "pending"
+        handler(ChannelMessage(
+            "test", "owner", "yes", message_id="yes", conversation_id="room",
+        ))
+        assert replied.wait(1), "approval was queued behind the two occupied workers"
+    finally:
+        for action in store.list_pending():
+            store.resolve_pending(action.id, "expired")
+        bridge.shutdown()
+        store.close()
+    assert observations == [(True, True)]
