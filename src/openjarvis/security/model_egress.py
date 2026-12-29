@@ -41,23 +41,28 @@ _CREDENTIAL = re.compile(
 )
 
 
-# Show only recognizable model IDs, never a hostname or a file path. A label takes
-# numeric versions with one size letter (0.8B), and 64 characters cover the whole
-# model part, tag included. Surface's avatar/state.js holds the same rules.
-_MODEL_LABEL = r"[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+|\.[0-9]+[a-zA-Z]?)*"
+# Show only IDs shaped like a model's: a dot starts a version or size (3.5, 0.8B,
+# 2.5vl) or a quant (.Q4_K_M, .i1), never a word, so a dotted hostname stays hidden.
+# 64 characters cover the whole model part, tag included. Surface's avatar/state.js
+# holds the same rules.
+_MODEL_LABEL = (
+    r"[a-zA-Z0-9]+(?:[-_][a-zA-Z0-9]+"
+    r"|\.(?:[0-9]+[a-zA-Z]{0,3}|i[0-9]|I?Q[0-9]|[bB]?[fF][0-9]+))*"
+)
 _NAME = r"[a-z0-9]+(?:-[a-z0-9]+)*"
 _MODEL_PART = r"(?=[a-zA-Z0-9._:/-]{1,64}$)" + _MODEL_LABEL
 _TAG = rf"(?::{_MODEL_LABEL})?"
 _MODEL_ID = re.compile(
     # A friend's: shared/<box>/<model>, where the model may itself be a path.
-    rf"shared/(?=[a-z][a-z0-9-]{{0,31}}/){_NAME}/"
-    rf"{_MODEL_PART}(?:/{_MODEL_LABEL}){{0,3}}(?:\.gguf)?{_TAG}"
+    r"shared/[a-z0-9][a-z0-9-]{0,31}/"
+    rf"{_MODEL_PART}(?:/{_MODEL_LABEL}){{0,3}}(?:\.(?:gguf|GGUF))?{_TAG}"
     # A cloud's: <vendor>/<model>, which context sends to that exact model.
-    # openrouter/ is left out: its rows (auto) pick the model themselves.
+    # openrouter/ is left out: its rows (auto) pick the model themselves. Another
+    # vendor's router cannot be told by its name: docs/trust.md in pronis says so.
     rf"|(?!(?:shared|box|openrouter)/)(?=[a-z0-9-]{{1,32}}/){_NAME}/"
     rf"{_MODEL_PART}{_TAG}"
 )
-_SHIFTING_MODELS = frozenset({"any-shared", "shared", "any", "shared/any"})
+_SHIFTING_MODELS = frozenset({"any-shared", "shared", "any", "shared/any", "auto"})
 # Reviewed names for the card only, not a change to which tools mark taint.
 _REVIEW_SOURCES = PRIVATE_OUTPUT_TOOLS | {"setup_log", "system_status"}
 _Grant = tuple[str, str, str, tuple[str, ...]]

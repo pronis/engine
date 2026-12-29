@@ -485,6 +485,9 @@ def test_destination_redaction_is_independent_of_turn_detector(monkeypatch, mode
     "shared/demo-host/org/private-host.local", "shared/demo-host//model-a",
     "/home/hidden/model-a.gguf", "vendor/nested/model-a", "Vendor/model-a",
     "openrouter/auto", "box/model-a", "shared/model-a", "vendor/any",
+    "shared/demo-host/openrouter/auto", "shared/demo-host/auto",
+    "shared/demo-host/a/b/c/d/e", "vendor/model-a.gguf", "v" * 33 + "/model-a",
+    "shared/-box/model-a", "vendor/host.Quebec",
     "shared/demo-host/org/any", "vendor/sk-" + "X" * 24, "vendor/" + "x" * 65,
     "shared/demo-host/AKIA" + "0" * 16,
     "shared/akia" + "0" * 16 + "/model-a",
@@ -511,7 +514,10 @@ def test_unknown_or_sensitive_model_id_is_hidden_and_has_no_reusable_grant(model
     "deepseek/deepseek-v4-pro-0813", "qwen/qwen3.8-27b", "z-ai/glm-5.3-flash",
     "google/gemma-4-31b-it", "google/gemma-4-31b-it:free",
     "shared/ada/org/model-a", "shared/ada/box/tiiny/Qwen/Qwen3.6-35B-A3B",
-    "shared/ada/Qwen3.5-0.8B-Q4_K_M.gguf",
+    "shared/ada/Qwen3.5-0.8B-Q4_K_M.gguf", "shared/ada/model-a.Q4_K_M",
+    "shared/ada/model-a.i1-Q4_K_M.GGUF", "shared/ada/model-a.IQ4_XS",
+    "shared/ada/qwen2.5vl:7b", "shared/ada/bitnet-1.58bit", "shared/ada/model-a.F16",
+    "shared/4070-box/model-a", "shared/a--b/a/b/c/d",
 ])
 def test_a_fixed_cloud_or_nested_shared_model_is_named_and_asked_once(model) -> None:
     context = _Context()
