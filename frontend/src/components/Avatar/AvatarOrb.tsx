@@ -135,16 +135,6 @@ function drawOrb(canvas: HTMLCanvasElement, state: AvatarState, t: number) {
   const s = orbR / 31;
   const detail = orbR >= DETAIL_MIN_R;
   const thick = detail ? 1 : 1.5; // a few device pixels across: thicken so it still reads
-  if (detail) {
-    ctx.strokeStyle = color;
-    ctx.globalAlpha = 0.14;
-    ctx.lineWidth = 0.8 * s;
-    for (const ring of [23 * s, 15 * s]) {
-      ctx.beginPath();
-      ctx.arc(r, r, ring, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-  }
   const lid = state === 'offline' ? 0.3 : 0.55 + 0.45 * breathe;
   const blink = blinkScale(t);
   for (const side of [-1, 1]) {
