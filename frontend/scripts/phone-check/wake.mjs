@@ -24,7 +24,7 @@ const server = createServer((q, r) => {
 await new Promise((r) => server.once('listening', r));
 const profile = mkdtempSync(join(tmpdir(), 'wake-check-'));
 const port = 9400 + Math.floor(Math.random() * 400);
-const proc = spawn(chrome, ['--headless', '--no-sandbox', '--mute-audio', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+const proc = spawn('setpriv', ['--pdeathsig', 'KILL', '--', chrome, '--headless', '--no-sandbox', '--mute-audio', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
   `--use-file-for-fake-audio-capture=${wav}`, `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 let code = 1;
 try {

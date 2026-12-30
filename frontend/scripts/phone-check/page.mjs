@@ -10,7 +10,7 @@ const [,, chrome, url, out, w = '412'] = process.argv;
 const width = Number(w);
 const port = 9334;
 const profile = mkdtempSync(join(tmpdir(), 'phone-check-'));
-const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, `--window-size=${width},915`, 'about:blank'], { stdio: 'ignore' });
+const proc = spawn('setpriv', ['--pdeathsig', 'KILL', '--', chrome, '--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, `--window-size=${width},915`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   let target;

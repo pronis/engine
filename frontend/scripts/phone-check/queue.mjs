@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { writeFileSync, existsSync, readFileSync } from 'node:fs';
 const [,, chrome, url, dir, phase] = process.argv;
 const port = 9334;
-const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}/prof-queue`, 'about:blank'], { stdio: 'ignore' });
+const proc = spawn('setpriv', ['--pdeathsig', 'KILL', '--', chrome, '--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${dir}/prof-queue`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let target;
 for (let i = 0; i < 50 && !target; i++) { await sleep(200); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((t) => t.type === 'page'); } catch {} }

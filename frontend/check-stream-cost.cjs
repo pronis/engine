@@ -110,7 +110,7 @@ const perSecond = (a, b) => ({ script: Math.round(((b.script - a.script) * 1000)
   const [port, cdpPort] = [await freePort(), await freePort()];
   const srv = await stubEngine(process.env.DIST, port);
   const profile = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'oj-chrome-'));
-  const chrome = spawn(process.env.CHROME, [
+  const chrome = spawn('setpriv', ['--pdeathsig', 'KILL', '--', process.env.CHROME,
     '--headless=old', '--no-sandbox', '--disable-crash-reporter', '--ozone-platform=headless',
     '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--in-process-gpu', '--hide-scrollbars',
     '--window-size=412,915', `--user-data-dir=${profile}`, `--remote-debugging-port=${cdpPort}`, 'about:blank',

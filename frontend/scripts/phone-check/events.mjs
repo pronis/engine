@@ -11,7 +11,7 @@ const [,, chrome, url, dir, chatlog, w = '412', label = 'events'] = process.argv
 const width = Number(w);
 const port = 9341;
 const profile = mkdtempSync(join(tmpdir(), 'events-check-'));
-const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+const proc = spawn('setpriv', ['--pdeathsig', 'KILL', '--', chrome, '--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const cleanup = () => { proc.kill('SIGKILL'); rmSync(profile, { recursive: true, force: true }); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // A hung CDP call or an outer timeout's SIGTERM skips `finally`, leaving Chrome orphaned with its inotify instances.

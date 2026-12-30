@@ -93,7 +93,7 @@ class Cdp {
   const [port, cdpPort] = [await freePort(), await freePort()];
   const srv = await serve(process.env.DIST, port);
   const profile = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'oj-chrome-'));
-  const chrome = spawn(process.env.CHROME, [
+  const chrome = spawn('setpriv', ['--pdeathsig', 'KILL', '--', process.env.CHROME,
     '--headless=old', '--no-sandbox', '--disable-crash-reporter', '--ozone-platform=headless',
     // no WebGL in the app: emulating a GPU on the processor (SwiftShader) took 7 minutes, this takes 1
     '--disable-gpu', '--hide-scrollbars',

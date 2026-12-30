@@ -70,7 +70,7 @@ async function scenario(button, expectText) {
   const [port, cdpPort] = [await freePort(), await freePort()];
   const { srv, state } = await stubEngine(process.env.DIST, port);
   const profile = fs.mkdtempSync(path.join(process.env.TMPDIR || '/tmp', 'oj-chrome-'));
-  const chrome = spawn(process.env.CHROME, [
+  const chrome = spawn('setpriv', ['--pdeathsig', 'KILL', '--', process.env.CHROME,
     '--headless=old', '--no-sandbox', '--disable-crash-reporter', '--ozone-platform=headless',
     '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--in-process-gpu', '--hide-scrollbars',
     '--window-size=1280,900', `--user-data-dir=${profile}`, `--remote-debugging-port=${cdpPort}`, 'about:blank',

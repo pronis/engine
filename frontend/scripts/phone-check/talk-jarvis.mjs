@@ -11,7 +11,7 @@ const [,, chrome, url, dir, chatlog, w = '412'] = process.argv;
 const width = Number(w);
 const port = 9341;
 const profile = mkdtempSync(join(tmpdir(), 'talk-jarvis-'));
-const proc = spawn(chrome, ['--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
+const proc = spawn('setpriv', ['--pdeathsig', 'KILL', '--', chrome, '--headless', '--no-sandbox', `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, 'about:blank'], { stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 try {
   let target;

@@ -14,7 +14,7 @@ import { join } from 'node:path';
 const [,, chromePath, url, fakePort, dir, width = '412'] = process.argv;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cdpPort = 9300 + Math.floor(Math.random() * 500);
-const chrome = spawn(chromePath, ['--headless', '--no-sandbox', `--remote-debugging-port=${cdpPort}`,
+const chrome = spawn('setpriv', ['--pdeathsig', 'KILL', '--', chromePath, '--headless', '--no-sandbox', `--remote-debugging-port=${cdpPort}`,
   `--user-data-dir=${mkdtempSync(join(process.env.TMPDIR || tmpdir(), 'talk-bg-'))}`, `--window-size=${width},915`, 'about:blank'], { stdio: 'ignore' });
 try {
   let target;
