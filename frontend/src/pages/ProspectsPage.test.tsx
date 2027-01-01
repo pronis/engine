@@ -155,7 +155,7 @@ describe('the Events and news page', () => {
     const html = page({ clippings: [{ ...CLIP, starred: true } as never], starFailed: { url: CLIP.url, message: 'not saved' } });
     expect(html).toMatch(/aria-pressed="true"[^>]*aria-label="Star A patch for the bug"/);
     expect(html).toMatch(/role="alert"[^>]*>not saved/);
-    expect(page({ clippings: [{ ...CLIP, starred: false } as never] }, 'offline')).toMatch(/disabled=""[^>]*aria-label="Star /);
+    expect(page({ clippings: [{ ...CLIP, starred: false } as never] }, 'offline')).toMatch(/aria-disabled="true"[^>]*aria-label="Star /);
   });
 
   it('keeps the range buttons while the box is away, so another range can be left', () => {

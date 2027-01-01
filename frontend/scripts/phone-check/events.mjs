@@ -103,6 +103,7 @@ try {
     await ev(`${card}.querySelector('button[type="submit"]').click()`);
     await settle(`!!${card}?.querySelector('textarea') && !${card}?.querySelector('[role="alert"]')`);
     console.log('after saving', await ev(`${card}.textContent`));
+    console.log('focus after saving', await ev('document.activeElement.getAttribute("aria-label")'));
     await shot(`${label}-feedback-saved`, true);
     // A reason typed, then Refuse pressed instead of Save: it goes along.
     if (!(await ev(`!!${card}.querySelector('textarea')`))) await ev(`${card}.querySelector('button[aria-label^="Feedback"]').click()`);

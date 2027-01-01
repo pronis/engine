@@ -75,11 +75,13 @@ function useFeedback(e: Suggestion) {
   const saved = !!said && said.want === was.want && said.note === was.note;
   const changed = said && !saved ? said : undefined;
   const sent = useRef(false);
+  const opener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (sent.current && saved) { sent.current = false; setDraft(null); }
+    // The form goes, and the keyboard focus in it goes back to the button that opened it.
+    if (sent.current && saved) { sent.current = false; setDraft(null); opener.current?.focus(); }
   }, [saved]);
   return {
-    draft, setDraft, changed,
+    draft, setDraft, changed, opener,
     toggle: () => setDraft(draft ? null : was),
     /** Answer the card, taking along what is typed: a reason is never lost to the button beside it. */
     answer: (status: 'accepted' | 'refused' | 'pending' | null) => { sent.current = answerSuggestion(e.id, status, changed); },
@@ -117,7 +119,7 @@ function FeedbackForm({ e, form, busy }: { e: Suggestion; form: ReturnType<typeo
 
 function FeedbackButton({ e, form }: { e: Suggestion; form: ReturnType<typeof useFeedback> }) {
   return (
-    <button type="button" onClick={form.toggle} aria-expanded={!!form.draft} aria-controls={form.draft ? `feedback-${e.id}` : undefined}
+    <button ref={form.opener} type="button" onClick={form.toggle} aria-expanded={!!form.draft} aria-controls={form.draft ? `feedback-${e.id}` : undefined}
       aria-label={`Feedback on ${e.title}`} title="More or less like this, and why"
       className="shrink-0 flex items-center justify-center min-h-11 min-w-11 rounded-lg cursor-pointer focus-visible:outline-2"
       style={{ ...muted, outlineColor: 'var(--color-accent)' }}>
@@ -200,9 +202,9 @@ function ClippingRow({ c, held, failed }: { c: Clipping; held: boolean; failed: 
           <div className="text-xs mt-0.5 tabular-nums" style={muted}>{meta}</div>
         </div>
         {c.starred !== undefined && (
-          <button type="button" onClick={() => starNews(c)} disabled={held} aria-pressed={c.starred} aria-label={`Star ${c.title}`}
+          <button type="button" onClick={() => { if (!held) starNews(c); }} aria-disabled={held} aria-pressed={c.starred} aria-label={`Star ${c.title}`}
             title={c.starred ? 'Take the star back' : 'Keep this in Starred'}
-            className="shrink-0 -mt-2 -mr-2 flex items-center justify-center min-h-11 min-w-11 rounded-lg cursor-pointer disabled:cursor-default focus-visible:outline-2"
+            className="shrink-0 -mt-2 -mr-2 flex items-center justify-center min-h-11 min-w-11 rounded-lg cursor-pointer aria-disabled:cursor-default focus-visible:outline-2"
             style={{ color: c.starred ? 'var(--color-accent)' : 'var(--color-text-secondary)', outlineColor: 'var(--color-accent)' }}>
             <Star size={18} fill={c.starred ? 'currentColor' : 'none'} aria-hidden />
           </button>
