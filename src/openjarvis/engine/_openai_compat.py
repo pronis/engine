@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import zlib
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Dict, List, Literal
 
@@ -105,6 +106,37 @@ class _StreamFrames:
                 code="incomplete_response",
                 status=502,
             )
+
+
+RUNAWAY_NOTE = "\n\n(Stopped here: the answer had started to repeat itself.)"
+
+
+class _Runaway:
+    """Sees a model that says the same few sentences over and over.
+
+    It does so until its token limit: minutes of a shared box for pages of filler
+    (three times in one chat, 2026-12-30). Repeated text packs to almost nothing.
+    Measured on 12,000 characters: those answers 0.03 to 0.055 of their size, the
+    most uniform real code and tables from 0.058, ordinary prose 0.3 and up.
+    """
+
+    WINDOW = 12_000
+    EVERY = 1_000
+    SHARE = 0.056
+
+    def __init__(self) -> None:
+        self._tail = ""
+        self._fresh = 0
+
+    def add(self, text: str) -> bool:
+        """Takes the next piece of the answer; True once the answer only repeats."""
+        self._tail = (self._tail + text)[-self.WINDOW :]
+        self._fresh += len(text)
+        if len(self._tail) < self.WINDOW or self._fresh < self.EVERY:
+            return False
+        self._fresh = 0
+        raw = self._tail.encode()
+        return len(zlib.compress(raw)) < self.SHARE * len(raw)
 
 
 def _assemble_stream(chunks: list[dict]) -> dict:
@@ -287,6 +319,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     return r
                 detail = None
                 frames = _StreamFrames()
+                runaway = _Runaway()
                 for line in r.iter_lines():
                     detail = _queue_detail(line) or detail
                     ahead = _queued_ahead(line)
@@ -302,7 +335,16 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                         delta = ((chunk.get("choices") or [{}])[0].get("delta")) or {}
                         if on_token and delta.get("content"):
                             on_token(delta["content"])
-                frames.require_finish()
+                        if runaway.add(delta.get("content") or ""):
+                            # Leaving the stream hangs up, which stops the model.
+                            if on_token:
+                                on_token(RUNAWAY_NOTE)
+                            end = {"delta": {"content": RUNAWAY_NOTE}}
+                            end["finish_reason"] = "stop"
+                            chunks.append({"choices": [end]})
+                            break
+                else:
+                    frames.require_finish()
             return _assemble_stream(chunks)
 
         def post_with_consent() -> httpx.Response | dict:
@@ -442,6 +484,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     self._raise_stream_http_error(resp.status_code, resp.text)
                 detail = None
                 frames = _StreamFrames()
+                runaway = _Runaway()
                 async for line in resp.aiter_lines():
                     detail = _queue_detail(line) or detail
                     ahead = _queued_ahead(line)
@@ -462,6 +505,9 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     content = delta.get("content")
                     if content:
                         yield content
+                        if runaway.add(content):
+                            yield RUNAWAY_NOTE
+                            return
                 frames.require_finish()
         except STREAM_TRANSPORT_ERRORS as exc:
             # A wedged upstream read trips ``timeout`` (ReadTimeout) and is mapped
@@ -506,6 +552,7 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                     await resp.aread()
                     self._raise_stream_http_error(resp.status_code, resp.text)
                 frames = _StreamFrames()
+                runaway = _Runaway()
                 async for line in resp.aiter_lines():
                     chunk = frames.parse(line)
                     if chunk == "[DONE]":
@@ -528,6 +575,9 @@ class _OpenAICompatibleEngine(AsyncHTTPEngineMixin, InferenceEngine):
                             finish_reason=finish,
                             usage=usage,
                         )
+                    if runaway.add(content or ""):
+                        yield StreamChunk(content=RUNAWAY_NOTE, finish_reason="stop")
+                        return
                 frames.require_finish()
         except STREAM_TRANSPORT_ERRORS as exc:
             # See ``stream``: transport failures (incl. a mid-stream server
