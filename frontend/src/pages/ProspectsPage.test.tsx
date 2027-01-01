@@ -8,6 +8,9 @@ vi.mock('../lib/prospects', () => ({
   useProspects: () => state.value,
   loadProspects: () => {},
   answerSuggestion: () => true,
+  showNews: () => {},
+  starNews: () => true,
+  NOTE_MAX: 300,
 }));
 vi.mock('../lib/talkLive', () => ({
   useTalkLive: () => ({ talk: {}, status: state.status, reason: '' }),
@@ -25,7 +28,7 @@ const E2 = { id: 'e2', title: 'Jazz night', url: 'https://j.example/', date: '29
 const CLIP = { url: 'https://n.example/a', title: 'A patch for the bug', feed: 'https://feeds.example/rss', published: '2026-12-26T07:00:00Z', score: 8, why: 'It touches your stack.' };
 const base: Prospects = {
   events: 'ready', pending: [], accepted: [], eventsNote: '',
-  news: 'ready', clippings: [], newsDay: '2026-12-26', newsToday: true, newsNote: '',
+  news: 'ready', newsRange: 'day', clippings: [], newsDay: '2026-12-26', newsToday: true, newsNote: '', starring: [], starFailed: null,
   answering: null, failed: null, note: '', keptAt: null, eventsKept: false,
 };
 const page = (over: Partial<Prospects>, status = 'live') => {
@@ -138,6 +141,27 @@ describe('the Events and news page', () => {
     const html = page({ events: 'unreachable', news: 'unreachable', pending: [E1 as never], clippings: [CLIP as never], newsDay: '2026-12-20', newsToday: false, note: 'The box did not answer.' }, 'live');
     expect(html).toMatch(/<button type="button" disabled="" aria-label="Accept BruSec Meetup"/);
     expect(html).toContain('News from');
+  });
+
+  it('offers feedback on a card and an accepted event, and says what was said', () => {
+    const html = page({ pending: [{ ...E1, feedback: { want: 'more', note: 'close by' } } as never], accepted: [E2 as never] });
+    expect(html).toContain('aria-label="Feedback on BruSec Meetup"');
+    expect(html).toContain('aria-label="Feedback on Jazz night"');
+    expect(html).toContain('You said: More like this: close by');
+  });
+
+  it('draws a star only when the box knows stars, pressed when starred, and its failure on its own row', () => {
+    expect(page({ clippings: [CLIP as never] })).not.toContain('aria-label="Star ');
+    const html = page({ clippings: [{ ...CLIP, starred: true } as never], starFailed: { url: CLIP.url, message: 'not saved' } });
+    expect(html).toMatch(/aria-pressed="true"[^>]*aria-label="Star A patch for the bug"/);
+    expect(html).toMatch(/role="alert"[^>]*>not saved/);
+    expect(page({ clippings: [{ ...CLIP, starred: false } as never] }, 'offline')).toMatch(/aria-disabled="true"[^>]*aria-label="Star /);
+  });
+
+  it('keeps the range buttons while the box is away, so another range can be left', () => {
+    const html = page({ events: 'unreachable', news: 'unreachable', newsRange: 'week', note: 'gone' }, 'offline');
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Week</);
+    expect(page({ newsRange: 'starred' })).toContain('Nothing starred yet');
   });
 
   it("holds the copy's cards after the box replied without its list, and says why", () => {

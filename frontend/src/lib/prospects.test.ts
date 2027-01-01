@@ -65,7 +65,7 @@ const surface = (ws: FakeSocket, f: Frame) => {
   else if (f.type === 'prospects.answer') {
     const e = store[String(f.id)];
     if (!e) return ws.say(custom('prospects.read', { error: 'no such suggestion' }));
-    store[String(f.id)] = { ...e, status: String(f.status) } as typeof E1;
+    store[String(f.id)] = { ...e, ...(f.status ? { status: f.status } : {}), ...(f.feedback ? { feedback: f.feedback } : {}) } as typeof E1;
     ws.say(custom('prospects.read', read()));
   }
 };
@@ -314,6 +314,159 @@ describe('the Events and news page over the Talk socket', () => {
     expect(prospects.currentProspects().pending.map((e) => e.id)).toEqual(['e1']);
     expect(prospects.answerSuggestion('e1', 'accepted')).toBe(false);
     expect(prospects.currentProspects().failed?.id).toBe('e1');
+  });
+});
+
+// The box with stars and ranges, as panel.news and panel.star answer them.
+const clip = (url: string, starred: boolean) => ({ ...NEWS.drawer.items[0], url, title: url, starred });
+const ranged = (starred: Set<string>) => (ws: FakeSocket, f: Frame) => {
+  const urls: Record<string, string[]> = { day: ['a'], week: ['b', 'a'], month: ['c', 'b', 'a'], starred: [...starred] };
+  if (f.type === 'prospects.news') {
+    const range = String(f.range ?? 'day');
+    ws.say(custom('prospects.news', { drawer: { day: range === 'day' ? '2026-12-26' : '', today: range === 'day', range, items: urls[range].map((u) => clip(u, starred.has(u))) } }));
+  } else if (f.type === 'prospects.star') {
+    if (f.starred) starred.add(String(f.url)); else starred.delete(String(f.url));
+    ws.say(custom('prospects.star', { url: f.url, starred: f.starred }));
+  } else surface(ws, f);
+};
+
+describe('feedback, stars and older news', () => {
+  let saved: MemoryStorage;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    FakeSocket.all = [];
+    saved = new MemoryStorage();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    vi.stubGlobal('window', { location: { pathname: '/events' } });
+    vi.stubGlobal('localStorage', saved);
+    store = { e1: { ...E1 }, e2: { ...E2 } };
+    box.answer = surface;
+    auth.token = 'token-one';
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+  const said = { want: 'less' as const, note: 'too far from home' };
+  const kept = () => JSON.parse(saved.getItem([...saved.data.keys()].find((k) => k.startsWith('oj-prospects-copy-v1:'))!)!).news;
+
+  it('saves feedback without answering the card, and with an answer in one frame', async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    expect(prospects.answerSuggestion('e1', null, said)).toBe(true);
+    let s = prospects.currentProspects();
+    expect(s.answering).toBeNull();
+    expect(s.pending[0]).toMatchObject({ id: 'e1', feedback: said });
+    prospects.answerSuggestion('e1', 'refused', { want: 'less', note: 'again' });
+    s = prospects.currentProspects();
+    expect(s.pending).toEqual([]);
+    expect(s.failed).toBeNull();
+    expect(ws.sent.filter((f) => f.type === 'prospects.answer')).toEqual([
+      { type: 'prospects.answer', id: 'e1', feedback: said },
+      { type: 'prospects.answer', id: 'e1', status: 'refused', feedback: { want: 'less', note: 'again' } },
+    ]);
+  });
+
+  it("a list read before the feedback is not its reply", async () => {
+    const { prospects, ws } = await boot();
+    prospects.loadProspects();
+    box.answer = null;
+    prospects.answerSuggestion('e1', null, said);
+    ws.say(custom('prospects.read', read()));
+    expect(prospects.currentProspects().answering).toBe('e1');
+  });
+
+  it('says so when an older addon refuses feedback, or drops it from an accept', async () => {
+    const { prospects } = await boot();
+    prospects.loadProspects();
+    box.answer = (ws, f) => {
+      if (f.type !== 'prospects.answer') return surface(ws, f);
+      if (!f.status) return ws.say(custom('prospects.read', { error: 'an answer is an event id and one of (accepted, refused, pending)' }));
+      surface(ws, { ...f, feedback: undefined });
+    };
+    prospects.answerSuggestion('e1', null, said);
+    expect(prospects.currentProspects().failed?.message).toMatch(/cannot take feedback yet/);
+    prospects.answerSuggestion('e1', 'accepted', said);
+    const s = prospects.currentProspects();
+    expect(s.accepted.map((e) => e.id)).toEqual(['e1', 'e2']);
+    expect(s.failed).toMatchObject({ id: 'e1', message: expect.stringMatching(/cannot take feedback yet/) });
+  });
+
+  it('shows a week, then what this session read of it at once, and keeps only the latest day for offline', async () => {
+    const { prospects, ws } = await boot();
+    box.answer = ranged(new Set());
+    prospects.loadProspects();
+    prospects.showNews('week');
+    expect(ws.sent[ws.sent.length - 1]).toEqual({ type: 'prospects.news', range: 'week' });
+    expect(prospects.currentProspects().clippings.map((c) => c.url)).toEqual(['b', 'a']);
+    expect(kept().clippings.map((c: { url: string }) => c.url)).toEqual(['a']);
+    prospects.showNews('day');
+    box.answer = null;
+    prospects.showNews('week');
+    expect(prospects.currentProspects()).toMatchObject({ news: 'loading', newsRange: 'week', clippings: [{ url: 'b' }, { url: 'a' }] });
+  });
+
+  it('a reply for the range left meanwhile does not replace the one on screen', async () => {
+    const { prospects, ws } = await boot();
+    const answer = ranged(new Set());
+    box.answer = answer;
+    prospects.loadProspects();
+    const queue: Frame[] = [];
+    box.answer = (_, f) => { queue.push(f); };
+    prospects.showNews('week');
+    prospects.showNews('month');
+    answer(ws, queue[0]);
+    expect(prospects.currentProspects()).toMatchObject({ news: 'loading', newsRange: 'month', clippings: [] });
+    answer(ws, queue[1]);
+    expect(prospects.currentProspects().clippings.map((c) => c.url)).toEqual(['c', 'b', 'a']);
+  });
+
+  it('says an older addon has only its latest day, never showing that day as the week', async () => {
+    const { prospects } = await boot();
+    prospects.loadProspects();
+    prospects.showNews('week');
+    const s = prospects.currentProspects();
+    expect(s.clippings).toEqual([]);
+    expect(s.newsNote).toMatch(/only show its latest day/);
+    prospects.showNews('day');
+    expect(prospects.currentProspects().clippings).toHaveLength(1);
+  });
+
+  it('draws a star at once in every range and in the offline copy', async () => {
+    const { prospects, ws } = await boot();
+    const starred = new Set<string>();
+    box.answer = ranged(starred);
+    prospects.loadProspects();
+    prospects.showNews('week');
+    box.answer = null;
+    prospects.starNews(prospects.currentProspects().clippings[1]);
+    expect(prospects.currentProspects()).toMatchObject({ starring: ['a'], clippings: [{ starred: false }, { starred: true }] });
+    expect(prospects.starNews(prospects.currentProspects().clippings[1])).toBe(false);
+    ws.say(custom('prospects.star', { url: 'a', starred: true }));
+    expect(prospects.currentProspects().starring).toEqual([]);
+    expect(kept().clippings[0].starred).toBe(true);
+    prospects.showNews('day');
+    expect(prospects.currentProspects().clippings[0].starred).toBe(true);
+  });
+
+  it('puts a star back when the box never answers, even after a list was read meanwhile, or refuses it', async () => {
+    const { prospects, ws } = await boot();
+    box.answer = ranged(new Set());
+    prospects.loadProspects();
+    box.answer = (w, f) => { if (f.type === 'prospects.news') ranged(new Set())(w, f); }; // an older door drops the star
+    prospects.starNews(prospects.currentProspects().clippings[0]);
+    prospects.loadProspects();
+    vi.advanceTimersByTime(prospects.ANSWER_WAIT_MS);
+    let s = prospects.currentProspects();
+    expect(s.clippings[0].starred).toBe(false);
+    expect(s.starFailed?.url).toBe('a');
+    prospects.starNews(s.clippings[0]);
+    ws.say(custom('refused', { type: 'prospects.star', error: 'no' }));
+    s = prospects.currentProspects();
+    expect(s.clippings[0].starred).toBe(false);
+    expect(s.starFailed?.message).toMatch(/cannot keep stars yet/);
+    expect(s.news).not.toBe('off');
   });
 });
 
