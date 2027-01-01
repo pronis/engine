@@ -6,7 +6,7 @@ approval to every open socket on a GET of /push-approval (the notification check
 socket cut without a close on a GET of /drop (what a phone sees when Android or the network drops
 its link in the background; a reply in flight goes on, as surface's does), or left open but silent both ways on a GET of /stall (a link that died with no reset: the phone changed network while it slept). Every frame the page sends is appended to the log.
 With JARVIS=<seconds per step> in the environment, a talk in a chat room is written by an @jarvis turn: its row is `answering` with `steps` rising (a talk.list to every socket on each), a talk.open of it comes back as a view with the tool calls made so far, and `chat.stop` naming it ends the turn.
-The Events and news page's kinds (`prospects.suggestions`, `prospects.answer`, `prospects.news`) are answered as surface does with the prospects addon on; PROSPECTS=off refuses them as a box without the addon does, PROSPECTS=drop leaves them unanswered as an older door does, and PROSPECTS_SLOW=<seconds> holds each answer that long.
+The Events and news page's kinds (`prospects.suggestions`, `prospects.answer`, `prospects.news`, `prospects.star`) are answered as surface does with the prospects addon on; PROSPECTS=old answers as an addon without feedback, stars and news ranges does, PROSPECTS=off refuses them as a box without the addon does, PROSPECTS=drop leaves them unanswered as an older door does, and PROSPECTS_SLOW=<seconds> holds each answer that long.
 Usage: faketalk.py <port> <log> [seconds before the tool call]   (EvolveJarvis/.venv has websockets)"""
 import asyncio, json, os, sys, time
 from websockets.asyncio.server import serve
@@ -48,6 +48,20 @@ NEWS = {"items": [], "total": 3, "feeds": [], "drawer": {"day": "2999-01-05", "t
      "score": 7, "why": "Your evenings out end after the last bus.", "kept": True, "same_as": ""},
 ]}}
 
+STARS = set()
+OLDER = [{"url": f"https://news.example/older-{i}", "title": t, "feed": "https://news.example/rss", "published": f"2998-12-{d:02}T08:00:00Z",
+          "score": s, "why": w} for i, (t, d, s, w) in enumerate([
+    ("A kernel flaw lets a local user become root on most Linux distributions", 31, 10, "In use: Linux. Patch the laptop and the server this week."),
+    ("A password manager publishes its yearly audit", 29, 7, "You star reports that show their method."),
+    ("How a small team moved its builds off a shared runner", 12, 6, "Close to your own build setup.")])]
+
+def prospects_news(span):
+    """`panel.news`: the part `span` names, by score."""
+    day = NEWS["drawer"]["items"]
+    shown = {"day": day, "week": day + OLDER[:2], "month": day + OLDER, "starred": [i for i in day + OLDER if i["url"] in STARS]}[span]
+    return {"drawer": {"day": "2999-01-05" if span == "day" else "", "today": span == "day", "range": span,
+                       "items": [{**i, "starred": i["url"] in STARS} for i in sorted(shown, key=lambda i: -i["score"])]}}
+
 def prospects_read():
     return {"pending": [{"id": k, **e} for k, e in SUGGESTIONS.items() if e["status"] == "pending"],
             "accepted": [{"id": k, **e} for k, e in SUGGESTIONS.items() if e["status"] == "accepted"]}
@@ -61,12 +75,23 @@ async def prospects(ws, frame):
     if mode == "off":
         await ws.send(custom("refused", {"type": kind, "error": f"principal 'phone' may not send {kind!r}"}))
     elif kind == "prospects.news":
-        await ws.send(custom("prospects.news", NEWS))
+        await ws.send(custom("prospects.news", NEWS if mode == "old" else prospects_news(frame.get("range", "day"))))
+    elif kind == "prospects.star" and mode == "old":
+        await ws.send(custom("refused", {"type": kind, "error": f"principal 'phone' may not send {kind!r}"}))
+    elif kind == "prospects.star":
+        (STARS.add if frame["starred"] else STARS.discard)(frame["url"])
+        await ws.send(custom("prospects.star", {"url": frame["url"], "starred": frame["starred"]}))
     elif kind == "prospects.answer" and frame.get("id") not in SUGGESTIONS:
         await ws.send(custom("prospects.read", {"error": "no such suggestion"}))
     else:
         if kind == "prospects.answer":
-            SUGGESTIONS[frame["id"]]["status"] = frame.get("status")
+            if mode == "old" and not frame.get("status"):
+                await ws.send(custom("prospects.read", {"error": "an answer is an event id and one of ('accepted', 'refused', 'pending')"}))
+                return
+            event = SUGGESTIONS[frame["id"]]
+            event["status"] = frame.get("status") or event["status"]
+            if "feedback" in frame and mode != "old":
+                event["feedback"] = frame["feedback"]
         await ws.send(custom("prospects.read", prospects_read()))
 
 def ev(type_, **kw):

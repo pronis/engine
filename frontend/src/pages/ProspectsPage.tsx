@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { Check, RotateCw, Undo2, X } from 'lucide-react';
-import { answerSuggestion, loadProspects, useProspects, type Clipping, type Phase, type Suggestion } from '../lib/prospects';
+import { Check, MessageSquare, RotateCw, Star, Undo2, X } from 'lucide-react';
+import {
+  answerSuggestion, loadProspects, NOTE_MAX, showNews, starNews, useProspects,
+  type Clipping, type Feedback, type NewsRange, type Phase, type Suggestion,
+} from '../lib/prospects';
 import { startTalk, useTalkLive } from '../lib/talkLive';
 
 const muted = { color: 'var(--color-text-secondary)' };
@@ -59,9 +62,74 @@ function Waiting({ phase, empty, children }: { phase: Phase; empty: string; chil
   return <Note>{phase === 'ready' ? empty : 'Not read: the box did not answer. Refresh to ask again.'}</Note>;
 }
 
+const lined = 'flex items-center justify-center gap-1.5 min-h-11 rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-2';
+const linedStyle = { background: 'transparent', color: 'var(--color-text)', border: '1px solid var(--color-border)', outlineColor: 'var(--color-accent)' };
+const pressedStyle = { ...linedStyle, background: 'var(--color-accent-subtle)', border: '1px solid var(--color-accent)' };
+
+/** What is typed about one suggestion before it is saved; null while its form is closed. */
+function useFeedback(e: Suggestion) {
+  const [draft, setDraft] = useState<Feedback | null>(null);
+  const was = e.feedback ?? { want: '' as const, note: '' };
+  const said = draft && { want: draft.want, note: draft.note.trim().replace(/\s+/g, ' ') }; // as the box stores it
+  // Once the box's list carries what was sent, the form has done its job.
+  const saved = !!said && said.want === was.want && said.note === was.note;
+  const changed = said && !saved ? said : undefined;
+  const sent = useRef(false);
+  useEffect(() => {
+    if (sent.current && saved) { sent.current = false; setDraft(null); }
+  }, [saved]);
+  return {
+    draft, setDraft, changed,
+    toggle: () => setDraft(draft ? null : was),
+    /** Answer the card, taking along what is typed: a reason is never lost to the button beside it. */
+    answer: (status: 'accepted' | 'refused' | 'pending' | null) => { sent.current = answerSuggestion(e.id, status, changed); },
+  };
+}
+
+function FeedbackForm({ e, form, busy }: { e: Suggestion; form: ReturnType<typeof useFeedback>; busy: boolean }) {
+  const { draft, setDraft, changed } = form;
+  if (!draft) {
+    const said = e.feedback && [e.feedback.want === 'more' ? 'More like this' : e.feedback.want === 'less' ? 'Less like this' : '', e.feedback.note].filter(Boolean).join(': ');
+    return said ? <p className="text-sm mt-2 break-words" style={muted}>You said: {said}</p> : null;
+  }
+  const id = `feedback-${e.id}`;
+  return (
+    <form id={id} className="mt-3 flex flex-col gap-2" onSubmit={(ev) => { ev.preventDefault(); if (changed && !busy) form.answer(null); }}>
+      <div role="group" aria-label={`Feedback on ${e.title}`} className="flex gap-2">
+        {(['more', 'less'] as const).map((want) => (
+          <button key={want} type="button" aria-pressed={draft.want === want} onClick={() => setDraft({ ...draft, want: draft.want === want ? '' : want })}
+            className={`flex-1 px-2 text-sm ${lined}`} style={draft.want === want ? pressedStyle : linedStyle}>
+            {want === 'more' ? 'More like this' : 'Less like this'}
+          </button>
+        ))}
+      </div>
+      <label className="text-sm" style={muted} htmlFor={`${id}-note`}>Why? (optional)</label>
+      <textarea id={`${id}-note`} rows={2} maxLength={NOTE_MAX} value={draft.note} onChange={(ev) => setDraft({ ...draft, note: ev.target.value })}
+        className="w-full p-2 rounded-lg text-base resize-none focus-visible:outline-2"
+        style={{ background: 'var(--color-bg)', color: 'var(--color-text)', border: '1px solid var(--color-border)', outlineColor: 'var(--color-accent)' }} />
+      <div className="flex items-center gap-3">
+        <p className="text-xs flex-1" style={muted}>The next search for events reads this.</p>
+        <button type="submit" disabled={busy || !changed} className={`shrink-0 px-3 text-sm ${lined}`} style={linedStyle}>Save feedback</button>
+      </div>
+    </form>
+  );
+}
+
+function FeedbackButton({ e, form }: { e: Suggestion; form: ReturnType<typeof useFeedback> }) {
+  return (
+    <button type="button" onClick={form.toggle} aria-expanded={!!form.draft} aria-controls={form.draft ? `feedback-${e.id}` : undefined}
+      aria-label={`Feedback on ${e.title}`} title="More or less like this, and why"
+      className="shrink-0 flex items-center justify-center min-h-11 min-w-11 rounded-lg cursor-pointer focus-visible:outline-2"
+      style={{ ...muted, outlineColor: 'var(--color-accent)' }}>
+      <MessageSquare size={16} aria-hidden />
+    </button>
+  );
+}
+
 function SuggestionCard({ e, busy, saving, failed }: { e: Suggestion; busy: boolean; saving: boolean; failed: string }) {
+  const form = useFeedback(e);
   const facts = [e.where, e.cost, e.deadline && `book by ${shortDay(e.deadline)}`].filter(Boolean).join(' · ');
-  const button = 'flex-1 flex items-center justify-center gap-1.5 min-h-11 px-3 rounded-lg cursor-pointer disabled:opacity-40 disabled:cursor-default focus-visible:outline-2 focus-visible:outline-offset-2';
+  const button = `flex-1 px-2 ${lined}`;
   return (
     <li className="p-3 rounded-lg" data-suggestion={e.id}
       style={{ background: 'var(--color-bg-secondary)', border: '1px solid var(--color-border)' }}>
@@ -80,15 +148,17 @@ function SuggestionCard({ e, busy, saving, failed }: { e: Suggestion; busy: bool
       {facts && <div className="text-sm mt-1 break-words" style={muted}>{facts}</div>}
       {e.clash && <div className="text-sm mt-1" style={{ color: 'var(--color-warning)' }}>Clashes with {e.clash}</div>}
       {e.why && <p className="text-sm mt-2 break-words" style={{ color: 'var(--color-text)' }}>{e.why}</p>}
+      <FeedbackForm e={e} form={form} busy={busy} />
       <div className="flex gap-2 mt-3">
-        <button type="button" onClick={() => answerSuggestion(e.id, 'accepted')} disabled={busy} aria-label={saving ? `Saving ${e.title}` : `Accept ${e.title}`}
+        <button type="button" onClick={() => form.answer('accepted')} disabled={busy} aria-label={saving ? `Saving ${e.title}` : `Accept ${e.title}`}
           className={button} style={{ background: 'var(--color-accent)', color: 'var(--color-on-accent)', border: 'none', outlineColor: 'var(--color-accent)' }}>
-          <Check size={16} aria-hidden /> {saving ? 'Saving…' : 'Accept'}
+          <Check size={16} className="shrink-0" aria-hidden /> {saving ? 'Saving…' : 'Accept'}
         </button>
-        <button type="button" onClick={() => answerSuggestion(e.id, 'refused')} disabled={busy} aria-label={`Refuse ${e.title}`}
-          className={button} style={{ background: 'transparent', color: 'var(--color-text)', border: '1px solid var(--color-border)', outlineColor: 'var(--color-accent)' }}>
-          <X size={16} aria-hidden /> Refuse
+        <button type="button" onClick={() => form.answer('refused')} disabled={busy} aria-label={`Refuse ${e.title}`}
+          className={button} style={linedStyle}>
+          <X size={16} className="shrink-0" aria-hidden /> Refuse
         </button>
+        <FeedbackButton e={e} form={form} />
       </div>
       {failed && <p className="text-sm mt-2" role="alert" style={{ color: 'var(--color-error)' }}>{failed}</p>}
     </li>
@@ -96,6 +166,7 @@ function SuggestionCard({ e, busy, saving, failed }: { e: Suggestion; busy: bool
 }
 
 function AcceptedRow({ e, busy, failed }: { e: Suggestion; busy: boolean; failed: string }) {
+  const form = useFeedback(e);
   return (
     <li className="py-2" data-accepted={e.id} style={{ borderTop: '1px solid var(--color-border)' }}>
       <div className="flex items-center gap-2">
@@ -103,30 +174,52 @@ function AcceptedRow({ e, busy, failed }: { e: Suggestion; busy: boolean; failed
           <Out url={e.url} className="text-sm break-words">{e.title}</Out>
           <div className="text-xs" style={muted}>{shortDay(e.date)}{e.start ? ` ${e.start}` : ''}{e.where ? ` · ${e.where}` : ''}</div>
         </div>
-        <button type="button" onClick={() => answerSuggestion(e.id, 'pending')} disabled={busy} aria-label={`Take back ${e.title}`}
+        <FeedbackButton e={e} form={form} />
+        <button type="button" onClick={() => form.answer('pending')} disabled={busy} aria-label={`Take back ${e.title}`}
           title="Take the answer back: it waits for an answer again"
           className="shrink-0 flex items-center justify-center min-h-11 min-w-11 rounded-lg cursor-pointer disabled:opacity-40 focus-visible:outline-2"
           style={{ ...muted, outlineColor: 'var(--color-accent)' }}>
           <Undo2 size={16} aria-hidden />
         </button>
       </div>
+      <FeedbackForm e={e} form={form} busy={busy} />
       {failed && <p className="text-sm mt-1" role="alert" style={{ color: 'var(--color-error)' }}>{failed}</p>}
     </li>
   );
 }
 
-function ClippingRow({ c }: { c: Clipping }) {
+function ClippingRow({ c, held, failed }: { c: Clipping; held: boolean; failed: string }) {
   const when = c.published ? new Date(c.published) : null;
   const meta = [hostOf(c.feed), when && !Number.isNaN(when.getTime()) ? when.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '', `${c.score}/10`]
     .filter(Boolean).join(' · ');
   return (
     <li className="py-2.5" style={{ borderTop: '1px solid var(--color-border)' }}>
-      <Out url={c.url} className="text-sm font-medium break-words">{c.title}</Out>
-      <div className="text-xs mt-0.5 tabular-nums" style={muted}>{meta}</div>
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <Out url={c.url} className="text-sm font-medium break-words">{c.title}</Out>
+          <div className="text-xs mt-0.5 tabular-nums" style={muted}>{meta}</div>
+        </div>
+        {c.starred !== undefined && (
+          <button type="button" onClick={() => starNews(c)} disabled={held} aria-pressed={c.starred} aria-label={`Star ${c.title}`}
+            title={c.starred ? 'Take the star back' : 'Keep this in Starred'}
+            className="shrink-0 -mt-2 -mr-2 flex items-center justify-center min-h-11 min-w-11 rounded-lg cursor-pointer disabled:cursor-default focus-visible:outline-2"
+            style={{ color: c.starred ? 'var(--color-accent)' : 'var(--color-text-secondary)', outlineColor: 'var(--color-accent)' }}>
+            <Star size={18} fill={c.starred ? 'currentColor' : 'none'} aria-hidden />
+          </button>
+        )}
+      </div>
+      {failed && <p className="text-sm mt-1" role="alert" style={{ color: 'var(--color-error)' }}>{failed}</p>}
       {c.why && <p className="text-sm mt-1 break-words" style={muted}>{c.why}</p>}
     </li>
   );
 }
+
+const RANGES: { id: NewsRange; label: string; empty: string }[] = [
+  { id: 'day', label: 'Latest', empty: 'No news graded yet. The news job grades new items on its next run.' },
+  { id: 'week', label: 'Week', empty: 'No news graded in the last 7 days.' },
+  { id: 'month', label: 'Month', empty: 'No news graded in the last 30 days.' },
+  { id: 'starred', label: 'Starred', empty: 'Nothing starred yet. Press the star on a news item to keep it here.' },
+];
 
 const TABS = [{ id: 'events', label: 'Events' }, { id: 'news', label: 'News' }] as const;
 export type Tab = (typeof TABS)[number]['id'];
@@ -172,8 +265,12 @@ export default function ProspectsPage() {
   const bothOff = p.events === 'off' && p.news === 'off';
   const away = p.events === 'unreachable' || p.news === 'unreachable';
   // With the box away and nothing read yet, the note above is the whole page.
-  const nothingShown = away && !p.pending.length && !p.accepted.length && !p.clippings.length;
-  const newsAside = p.newsDay && p.news !== 'off' && p.clippings.length ? (p.newsToday ? "Today's news" : `News from ${shortDay(p.newsDay)}`) : undefined;
+  const nothingShown = away && p.newsRange === 'day' && !p.pending.length && !p.accepted.length && !p.clippings.length;
+  const newsAside = p.news === 'off' || !p.clippings.length ? undefined
+    : p.newsRange === 'week' ? 'The last 7 days, most relevant first'
+    : p.newsRange === 'month' ? 'The last 30 days, most relevant first'
+    : p.newsRange === 'starred' ? 'What you starred, most relevant first'
+    : p.newsDay ? (p.newsToday ? "Today's news" : `News from ${shortDay(p.newsDay)}`) : undefined;
   const onTabKey = (e: KeyboardEvent<HTMLDivElement>) => {
     // A modified arrow is the system's (Alt+Left goes back), never a tab switch.
     const to = e.altKey || e.ctrlKey || e.metaKey ? null : tabForKey(tab, e.key);
@@ -260,10 +357,23 @@ export default function ProspectsPage() {
           </div>
 
           <div role="tabpanel" id="prospects-news" aria-labelledby="prospects-tab-news" tabIndex={0} hidden={tab !== 'news'}>
-            {newsAside && <p className="text-xs mb-1" style={faint}>{newsAside}</p>}
+            {p.news !== 'off' && (
+              <div role="group" aria-label="Which news" className="flex gap-2 mb-3">
+                {RANGES.map(({ id, label }) => (
+                  <button key={id} type="button" aria-pressed={p.newsRange === id} onClick={() => showNews(id)}
+                    className="flex-1 min-h-11 px-1 rounded-lg text-sm cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
+                    style={p.newsRange === id ? pressedStyle : linedStyle}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+            {newsAside && <p className="text-xs mb-1" style={muted}>{newsAside}</p>}
             {p.newsNote && <Note alert>{p.newsNote}</Note>}
-            <Waiting phase={p.news} empty="No news graded yet. The news job grades new items on its next run.">
-              {p.clippings.length > 0 && <ul>{p.clippings.map((c, i) => <ClippingRow key={`${i}:${c.url}`} c={c} />)}</ul>}
+            <Waiting phase={p.news} empty={p.newsNote ? '' : RANGES.find((r) => r.id === p.newsRange)!.empty}>
+              {p.clippings.length > 0 && <ul>{p.clippings.map((c, i) => (
+                <ClippingRow key={`${i}:${c.url}`} c={c} held={status !== 'live' || p.starring.includes(c.url)} failed={p.starFailed?.url === c.url ? p.starFailed.message : ''} />
+              ))}</ul>}
             </Waiting>
           </div>
           </>}

@@ -1,6 +1,7 @@
 // The owner build's Events and news page against faketalk.py: the menu entry, the suggestion cards
 // and the news, Accept pressed twice quickly (one answer frame must leave), the card moving to
-// "Coming up", the keyboard order, and any element wider than the screen.
+// "Coming up", feedback saved on a card and with a refusal, a star and each range of the news, the
+// keyboard order, and any element wider than the screen or smaller than a finger.
 // Usage: node events.mjs <chrome> <url> <outdir> <chatlog> [width] [label]   (url is the app root, e.g. http://127.0.0.1:5191/)
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -59,7 +60,7 @@ try {
   console.log('path', await ev('location.pathname'));
   console.log('cards', await ev(`JSON.stringify([...document.querySelectorAll('[data-suggestion]')].map((c) => c.dataset.suggestion))`));
   console.log('coming up', await ev(`JSON.stringify([...document.querySelectorAll('[data-accepted]')].map((c) => c.dataset.accepted))`));
-  console.log('news', await ev(`JSON.stringify([...document.querySelectorAll('section[aria-label="News"] li a')].map((a) => [a.textContent, a.target, a.rel]))`));
+  console.log('news', await ev(`JSON.stringify([...document.querySelectorAll('#prospects-news li a')].map((a) => [a.textContent, a.target, a.rel]))`));
   console.log('status line', await ev(`document.querySelector('[data-prospects] [role="status"]')?.textContent ?? ''`));
   console.log('wider than the screen', await ev(`JSON.stringify([...document.querySelectorAll('[data-prospects] *')].filter((e) => e.getBoundingClientRect().right > ${width} + 0.5).map((e) => e.tagName + '.' + e.className).slice(0, 5))`));
   await shot(label, true);
@@ -78,14 +79,62 @@ try {
   const first = await ev(`document.querySelector('[data-suggestion]').dataset.suggestion`);
   await ev(`(() => { const b = document.querySelector('[data-suggestion="${first}"] button[aria-label^="Accept"]'); b.click(); b.click(); })()`);
   await sleep(150);
-  console.log('held while saving', await ev(`[...document.querySelectorAll('[data-suggestion] button')].every((b) => b.disabled)`));
+  console.log('held while saving', await ev(`[...document.querySelectorAll('[data-suggestion] :is(button[aria-label^="Accept"], button[aria-label^="Refuse"], button[aria-label^="Saving"])')].every((b) => b.disabled)`));
   await shot(`${label}-saving`);
   for (let i = 0; i < 40 && (await ev(`!!document.querySelector('[data-suggestion="${first}"]')`)); i++) await sleep(250);
   console.log('answer frames the socket got', readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes('"prospects.answer"')).join('\n'));
   console.log('cards after', await ev(`JSON.stringify([...document.querySelectorAll('[data-suggestion]')].map((c) => c.dataset.suggestion))`));
   console.log('coming up after', await ev(`JSON.stringify([...document.querySelectorAll('[data-accepted]')].map((c) => c.dataset.accepted))`));
   await shot(`${label}-accepted`, true);
+  const settle = async (gone) => { for (let i = 0; i < 80 && (await ev(gone)); i++) await sleep(250); await sleep(200); };
+  const wide = () => ev(`JSON.stringify([...document.querySelectorAll('[data-prospects] *')].filter((e) => e.getBoundingClientRect().right > ${width} + 0.5).map((e) => e.tagName + '.' + e.className).slice(0, 5))`);
+  const small = () => ev(`JSON.stringify([...document.querySelectorAll('[data-prospects] button')].filter((b) => b.offsetParent && (b.offsetWidth < 44 || b.offsetHeight < 44)).map((b) => b.getAttribute('aria-label') || b.textContent))`);
+  const frames = (kind) => readFileSync(chatlog, 'utf8').split('\n').filter((l) => l.includes(`"${kind}"`)).join('\n');
+  const second = await ev(`document.querySelector('[data-suggestion]')?.dataset.suggestion`);
+  if (second) {
+    const card = `document.querySelector('[data-suggestion="${second}"]')`;
+    const type = async (text) => { await ev(`${card}.querySelector('textarea').focus()`); await send('Input.insertText', { text }); await sleep(100); };
+    await ev(`${card}.querySelector('button[aria-label^="Feedback"]').click()`);
+    await sleep(200);
+    await ev(`[...${card}.querySelectorAll('button')].find((b) => b.textContent === 'More like this').click()`);
+    await type('Small rooms, close to home.');
+    console.log('feedback form wider than the screen', await wide(), 'smaller than 44px', await small());
+    await shot(`${label}-feedback`, true);
+    await ev(`${card}.querySelector('button[type="submit"]').click()`);
+    await settle(`!!${card}?.querySelector('textarea') && !${card}?.querySelector('[role="alert"]')`);
+    console.log('after saving', await ev(`${card}.textContent`));
+    await shot(`${label}-feedback-saved`, true);
+    // A reason typed, then Refuse pressed instead of Save: it goes along.
+    if (!(await ev(`!!${card}.querySelector('textarea')`))) await ev(`${card}.querySelector('button[aria-label^="Feedback"]').click()`);
+    await sleep(200);
+    await type(' Not on a Friday.');
+    await ev(`${card}.querySelector('button[aria-label^="Refuse"]').click()`);
+    await settle(`!!${card}`);
+    console.log('feedback frames', frames('prospects.answer'));
+  }
+  await ev(`document.querySelector('#prospects-tab-news').click()`);
+  await sleep(300);
+  const titles = () => ev(`JSON.stringify([...document.querySelectorAll('#prospects-news li')].map((l) => l.querySelector('a').textContent.slice(0, 40) + (l.querySelector('button[aria-pressed="true"]') ? ' (starred)' : '')))`);
+  const range = async (name) => {
+    await ev(`[...document.querySelectorAll('#prospects-news [role="group"] button')].find((b) => b.textContent === '${name}').click()`);
+    await sleep(600);
+    console.log(name, await titles(), await ev(`[...document.querySelectorAll('#prospects-news > p')].map((p) => p.textContent).join(' / ')`));
+  };
+  await range('Week');
+  await ev(`document.querySelector('#prospects-news button[aria-label^="Star"]')?.click()`);
+  await sleep(600);
+  console.log('starred', await titles(), frames('prospects.star'));
+  console.log('news wider than the screen', await wide(), 'smaller than 44px', await small());
+  await shot(`${label}-week`, true);
+  await range('Month');
+  await range('Starred');
+  await shot(`${label}-starred`, true);
+  await range('Latest');
+  await shot(`${label}-latest`, true);
   ws.close();
 } finally {
+  // Chrome's children still write to the profile for a moment after the kill.
+  proc.kill('SIGKILL');
+  await sleep(500);
   cleanup();
 }
