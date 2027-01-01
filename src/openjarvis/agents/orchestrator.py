@@ -17,6 +17,7 @@ import contextvars
 import json
 import logging
 import re
+from dataclasses import replace
 from typing import Any, Callable, List, Optional
 
 from openjarvis.agents import turn_stop
@@ -26,7 +27,7 @@ from openjarvis.core.events import EventBus
 from openjarvis.core.registry import AgentRegistry
 from openjarvis.core.types import Message, Role, ToolCall, ToolResult
 from openjarvis.engine._base import ModelConsentError
-from openjarvis.engine._stubs import InferenceEngine
+from openjarvis.engine._stubs import InferenceEngine, token_listener
 from openjarvis.tools._stubs import REFUSED_ASK, BaseTool
 
 logger = logging.getLogger(__name__)
@@ -51,6 +52,15 @@ _SEARCH_CLAIMS = tuple(
     )
 )
 _SEARCH_CLAIM_WINDOW = 400
+# The image tool refuses a longer prompt.
+_PICTURE_PROMPT_MAX = 2000
+_PICTURE_PROMPT_ASK = (
+    "Do not answer the request above yet. An image generator that sees neither this"
+    " conversation nor its pictures will carry it out. Write its prompt, at most 120"
+    " words: the scene the request asks for, with what the pictures show worked into it"
+    " (each thing, its colour). Do not just describe the pictures. Reply with the"
+    " prompt only."
+)
 
 
 def _claims_a_search(content: str) -> bool:
@@ -502,6 +512,25 @@ class OrchestratorAgent(ToolUsingAgent):
             "arguments": json.dumps(args),
         }
 
+    def _picture_prompt(self, messages: list[Message]) -> str:
+        """What to draw, written by the model from the pictures in the conversation.
+
+        The image tool takes words only, so the person's own ("based on these 4
+        images") would draw something unrelated to them. Empty when there is no
+        picture or the model wrote nothing the tool takes.
+        """
+        if not any(m.images for m in messages):
+            return ""
+        last = messages[-1]
+        ask = replace(last, content=f"{last.text}\n\n{_PICTURE_PROMPT_ASK}")
+        heard = token_listener.set(None)  # a working note, never part of the answer
+        try:
+            said = self._generate([*messages[:-1], ask]).get("content") or ""
+        finally:
+            token_listener.reset(heard)
+        said = self._strip_think_tags(said).strip()
+        return said if len(said) <= _PICTURE_PROMPT_MAX else ""
+
     def _run_function_calling(
         self,
         input: str,
@@ -579,7 +608,10 @@ class OrchestratorAgent(ToolUsingAgent):
                 # A model that answers in words (a small one said it cannot make
                 # images, 2026-11-11) still has the tool called, with the
                 # person's own words as its main argument.
-                content, raw_tool_calls = "", [self._direct_call(must_use, input)]
+                asked = input
+                if must_use.spec.name == "image_generate":
+                    asked = self._picture_prompt(messages) or input
+                content, raw_tool_calls = "", [self._direct_call(must_use, asked)]
 
             # A final answer that claims a search nobody ran has the search run
             # now, once, and the model answers from its result.

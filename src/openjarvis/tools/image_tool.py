@@ -64,8 +64,11 @@ class ImageGenerateTool(BaseTool):
             name="image_generate",
             description=(
                 "Generate an image from a text description. The picture is shown to the"
-                " user in the chat; you get no image back. It takes 10 to 20 seconds at"
-                " the default size, so use that unless the user asks for another."
+                " user in the chat; you get no image back. It never receives the"
+                " pictures in the conversation: to draw something based on one, look at"
+                " it yourself and describe what it shows in the prompt. It takes 10 to"
+                " 20 seconds at the default size, so use that unless the user asks for"
+                " another."
                 " One picture per call. The prompt is at most 2000 characters: when"
                 " asked for a picture of a conversation or a long text, write a short"
                 " visual description of what to draw (subject, setting, style), never"
