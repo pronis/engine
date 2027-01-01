@@ -77,8 +77,12 @@ function useFeedback(e: Suggestion) {
   const sent = useRef(false);
   const opener = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    // The form goes, and the keyboard focus in it goes back to the button that opened it.
-    if (sent.current && saved) { sent.current = false; setDraft(null); opener.current?.focus(); }
+    if (!sent.current || !saved) return;
+    sent.current = false;
+    setDraft(null);
+    // The focus in the form goes back to the button that opened it, unless the owner has moved on to another card.
+    const at = document.activeElement;
+    if (!at || at === document.body || at.closest('form')?.id === `feedback-${e.id}`) opener.current?.focus();
   }, [saved]);
   return {
     draft, setDraft, changed, opener,
