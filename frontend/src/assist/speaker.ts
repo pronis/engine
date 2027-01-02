@@ -9,15 +9,14 @@ import { loudness } from './hearing';
 const MAX_CHARS = 700;
 /** The next stretch is asked for this long before the one playing ends, or once the answer is whole. */
 const LEAD_S = 4;
+const SENTENCES = new Intl.Segmenter(undefined, { granularity: 'sentence' });
 
 /** The next stretch of `text` from `from` that is ready to be said: whole sentences, never into a
  * code block still open. Null while there is none; `done` takes what is left. */
 export function nextStretch(text: string, from: number, first: boolean, done: boolean): { say: string; to: number } | null {
   const rest = text.slice(from);
   const ends: number[] = [];
-  const end = /[.!?…:;]["')\]*_]*(?=\s)|\n/g;
-  for (let m = end.exec(rest); m; m = end.exec(rest)) {
-    const to = m.index + m[0].length;
+  for (const { index: to } of SENTENCES.segment(rest)) { // the last one may still be growing, so only starts count
     const open = (rest.slice(0, to).match(/```/g)?.length ?? 0) % 2 === 1;
     if (!open && rest.slice(0, to).trim()) ends.push(to);
   }

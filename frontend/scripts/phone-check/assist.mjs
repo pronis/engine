@@ -3,7 +3,8 @@
 // state is shot. It starts a fakedoor.py of its own, so several journeys can run side by side. Needs espeak-ng,
 // ffmpeg and a public build of the panel: VITE_REMOTE_AGENT=1 npm run build:assist -- --outDir <dist>/assist
 // Usage: node assist.mjs <chrome> <dist> <outdir> [journey] [dark|light] [width] [height]
-// Journeys: talk (default), silent (nobody speaks), typed, approve, locked, nomic, nodoor, sttoff, ttsoff, away.
+// Journeys: talk (default), silent (nobody speaks), typed, approve, locked, nomic, nodoor, sttoff, ttsoff, away,
+// car (the question is asked over a car's rumble), deaf (the voice detector does not load).
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -19,18 +20,18 @@ const check = (name, ok, got) => { console.log(ok ? 'ok  ' : 'FAIL', name, got =
 // One second of room noise, a question, then eight seconds of room noise: Chrome plays it as the microphone.
 const wav = join(work, 'mic.wav');
 execFileSync('espeak-ng', ['-w', join(work, 'q.wav'), 'What is on today?']);
-execFileSync('ffmpeg', ['-v', 'error', '-i', join(work, 'q.wav'), '-f', 'lavfi', '-i', 'anoisesrc=a=0.003:r=48000:d=12', '-filter_complex',
+execFileSync('ffmpeg', ['-v', 'error', '-i', join(work, 'q.wav'), '-f', 'lavfi', '-i', journey === 'car' ? 'anoisesrc=c=brown:a=0.5:r=48000:d=12' : 'anoisesrc=a=0.003:r=48000:d=12', '-filter_complex',
   journey === 'silent' ? '[1:a]anull[a]' : '[0:a]aresample=48000,adelay=1000,apad=whole_dur=12[q];[1:a][q]amix=inputs=2:normalize=0[a]',
   '-map', '[a]', '-ac', '1', '-ar', '48000', wav]);
 
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 // What lies under the panel on the phone: another app's page.
 const under = '<meta name="viewport" content="width=device-width"><body style="margin:0;height:100vh;background:#e9e4da;font:18px sans-serif;color:#333"><div style="padding:60px 24px">A page in another app, with a line of text that runs to the edge of the screen and back.<div style="height:260px;margin:20px 0;background:#b9c7b4"></div>More of that page.<div style="height:260px;margin:20px 0;background:#c9a98f"></div></div><iframe allow="microphone;autoplay" src="/assist/assist.html" style="position:fixed;inset:0;width:100%;height:100%;border:0;background:rgba(0,0,0,.35);color-scheme:' + theme + '"></iframe>';
 const server = createServer((req, res) => {
   const path = new URL(req.url, 'http://x').pathname;
   const file = join(dist, path);
   if (path === '/under') { res.writeHead(200, { 'content-type': 'text/html' }); return res.end(under); }
-  if (!existsSync(file) || !extname(path)) { res.writeHead(404); return res.end(); }
+  if (!existsSync(file) || !extname(path) || (journey === 'deaf' && path.includes('/vad/'))) { res.writeHead(404); return res.end(); }
   res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
   res.end(readFileSync(file));
 });
@@ -120,6 +121,19 @@ try {
     const open = (await ev('win.calls')).at(-1);
     const chats = JSON.parse(await ev(`win.localStorage.getItem('openjarvis-conversations')`) ?? '{}').conversations ?? {};
     check('opens the chat it kept', /^open \/chat\//.test(open) && chats[open.slice(11)]?.messages.length === (journey === 'talk' ? 4 : 2), open);
+  } else if (journey === 'car') {
+    await reach('listening');
+    await reach('writing', 6000);
+    await reach('thinking');
+    check('sent one question', asked().filter((r) => r.stt).length === 1);
+  } else if (journey === 'deaf') {
+    await reach('listening');
+    check('says a tap sends it', await until(async () => (await text('.assist-line')) === 'Listening. Tap the face when you are done'), await text('.assist-line'));
+    await shot('1-listening');
+    await sleep(8000);
+    check('keeps listening', (await phase()) === 'listening', await phase());
+    await click('Send what I said');
+    await reach('thinking');
   } else if (journey === 'silent') {
     await reach('listening');
     await reach('rest', 12000);

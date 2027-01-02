@@ -14,6 +14,7 @@ import { Face } from './Face';
 import { createHearing, loudness } from './hearing';
 import { openLane, type Lane } from './lanes';
 import { Speaker } from './speaker';
+import { watchVoice } from './voice';
 
 /** nobody spoke for this long: the microphone closes */
 const WAIT_MS = 7000;
@@ -60,7 +61,15 @@ export function Assist({ shown }: { shown: Shown }) {
   const [approvals, setApprovals] = useState<TalkApproval[]>([]);
   const [typing, setTyping] = useState(false);
   const [draft, setDraft] = useState('');
-  const speech = useSpeech();
+  /** whether a voice is heard right now; null when nothing here can tell */
+  const voice = useRef<boolean | null>(false);
+  const [deaf, setDeaf] = useState(false);
+  const speech = useSpeech({
+    partialSource: (stream) => {
+      voice.current = false;
+      return watchVoice(stream, (now) => { voice.current = now; setDeaf(now === null); });
+    },
+  });
   const lane = useRef<Promise<Lane> | null>(null);
   const turn = useRef<AbortController | null>(null);
   const speaker = useRef<Speaker | null>(null);
@@ -187,18 +196,15 @@ export function Assist({ shown }: { shown: Shown }) {
   useEffect(() => {
     if (phase !== 'listening' || !speech.isRecording) return;
     const hear = createHearing({ quietMs: settings.assistQuietS * 1000, waitMs: WAIT_MS, maxMs: MAX_QUESTION_MS });
-    const buf = new Float32Array(1024);
     const timer = setInterval(() => {
-      const mic = analyserRef.current;
-      if (!mic) return;
-      const heard = hear(loudness(mic, buf), performance.now());
+      const heard = hear(voice.current, performance.now());
       if (heard === 'done') void send();
       else if (heard === 'nothing') { cancelRecording(); setPhase('rest'); }
       else return;
       clearInterval(timer);
     }, HEAR_MS);
     return () => clearInterval(timer);
-  }, [phase, speech.isRecording, settings.assistQuietS, analyserRef, cancelRecording, send]);
+  }, [phase, speech.isRecording, settings.assistQuietS, cancelRecording, send]);
 
   useEffect(() => {
     if (!speech.error || phase !== 'listening') return;
@@ -253,7 +259,7 @@ export function Assist({ shown }: { shown: Shown }) {
 
   const face = FACE[phase];
   const ready = phase !== 'locked' && phase !== 'no-door';
-  const line = approvals.length ? 'Waiting for your answer' : (phase === 'thinking' && doing) || LINE[phase];
+  const line = approvals.length ? 'Waiting for your answer' : (phase === 'thinking' && doing) || (phase === 'listening' && deaf && 'Listening. Tap the face when you are done') || LINE[phase];
 
   return (
     <div className="assist" data-phase={phase} onClick={(e) => { if (e.target === e.currentTarget) bridge()?.close(); }}>

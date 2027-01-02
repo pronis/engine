@@ -135,7 +135,7 @@ class AssistSession(context: Context) : VoiceInteractionSession(context) {
   private fun asset(path: String): WebResourceResponse? {
     val stream = try { context.assets.open("$FOLDER/$path") } catch (e: java.io.IOException) { return null }
     val mime = MIME[path.substringAfterLast('.')] ?: "application/octet-stream"
-    return WebResourceResponse(mime, "utf-8", 200, "OK", mapOf("Content-Security-Policy" to CSP, "Cache-Control" to "no-cache"), stream)
+    return WebResourceResponse(mime, if (mime.startsWith("text/")) "utf-8" else null, 200, "OK", mapOf("Content-Security-Policy" to CSP, "Cache-Control" to "no-cache"), stream)
   }
 
   private fun hasMic() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -241,9 +241,9 @@ class AssistSession(context: Context) : VoiceInteractionSession(context) {
     private const val HOST = "tauri.localhost"
     private const val FOLDER = "assist"
     private const val SHADE = 0x59000000
-    private val MIME = mapOf("html" to "text/html", "js" to "text/javascript", "css" to "text/css", "svg" to "image/svg+xml", "woff2" to "font/woff2", "png" to "image/png")
+    private val MIME = mapOf("html" to "text/html", "js" to "text/javascript", "mjs" to "text/javascript", "wasm" to "application/wasm", "css" to "text/css", "svg" to "image/svg+xml", "woff2" to "font/woff2", "png" to "image/png")
     // The app's own policy (tauri.conf.json); a debug build may reach a plain-http door, as its network config allows.
-    private val CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:" +
+    private val CSP = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https: wss:" +
       (if (BuildConfig.DEBUG) " http: ws:" else "") + "; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'"
   }
 }

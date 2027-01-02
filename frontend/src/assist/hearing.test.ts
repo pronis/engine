@@ -2,14 +2,14 @@ import { describe, expect, it } from 'vitest';
 import { createHearing, type Heard } from './hearing';
 
 const limits = { quietMs: 1500, waitMs: 7000, maxMs: 60_000 };
-/** Runs [loudness, milliseconds] stretches read every 50 ms; returns the first final answer and when it came. */
-function run(stretches: [number, number][], with_ = limits): [Heard, number] {
+/** Runs [voice, milliseconds] stretches read every 50 ms; returns the first final answer and when it came. */
+function run(stretches: [boolean | null, number][], with_ = limits): [Heard, number] {
   const hear = createHearing(with_);
   let now = 1000;
   let last: Heard = 'waiting';
-  for (const [rms, ms] of stretches) {
+  for (const [voice, ms] of stretches) {
     for (const end = now + ms; now < end; now += 50) {
-      last = hear(rms, now);
+      last = hear(voice, now);
       if (last === 'done' || last === 'nothing') return [last, now - 1000];
     }
   }
@@ -18,22 +18,22 @@ function run(stretches: [number, number][], with_ = limits): [Heard, number] {
 
 describe('when a spoken question is over', () => {
   it('ends after the quiet that follows speech', () => {
-    expect(run([[0.003, 1000], [0.1, 1200], [0.003, 5000]])).toEqual(['done', 3650]);
+    expect(run([[false, 1000], [true, 1200], [false, 5000]])).toEqual(['done', 3650]);
   });
   it('a pause to think, shorter than the quiet, does not end it', () => {
-    expect(run([[0.003, 500], [0.1, 800], [0.003, 1200], [0.1, 800], [0.003, 5000]])[1]).toBeGreaterThan(4700);
+    expect(run([[false, 500], [true, 800], [false, 1200], [true, 800], [false, 5000]])).toEqual(['done', 4750]);
   });
-  it('gives up when nobody speaks, and a click is nobody', () => {
-    expect(run([[0.003, 1000], [0.3, 100], [0.003, 9000]])).toEqual(['nothing', 7000]);
-  });
-  it('a loud room is not a voice, a voice over it is', () => {
-    expect(run([[0.03, 9000]])[0]).toBe('nothing');
-    expect(run([[0.03, 1000], [0.2, 1000], [0.03, 3000]])[0]).toBe('done');
+  it('gives up when nobody speaks, and a cough is nobody', () => {
+    expect(run([[false, 1000], [true, 100], [false, 9000]])).toEqual(['nothing', 7000]);
   });
   it('hears a question already begun when the microphone opens', () => {
-    expect(run([[0.15, 1000], [0.003, 3000]])[0]).toBe('done');
+    expect(run([[true, 1000], [false, 3000]])).toEqual(['done', 2450]);
   });
-  it('sends at the longest length when the sound never stops', () => {
-    expect(run([[0.15, 4000]], { ...limits, maxMs: 3000 })).toEqual(['done', 3000]);
+  it('sends at the longest length when the voice never stops', () => {
+    expect(run([[true, 4000]], { ...limits, maxMs: 3000 })).toEqual(['done', 3000]);
+  });
+  it('without a detector only the longest length ends it', () => {
+    expect(run([[false, 500], [null, 20_000]])[0]).toBe('speaking');
+    expect(run([[null, 4000]], { ...limits, maxMs: 3000 })).toEqual(['done', 3000]);
   });
 });
