@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,6 +52,7 @@ class _Door(BaseHTTPRequestHandler):
     status = 200
     body: bytes = MP4
     ctype = "video/mp4"
+    frame: bytes | None = b"\x89PNG\r\n\x1a\nframe"  # what the image route draws
 
     def do_POST(self):  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
@@ -61,11 +63,16 @@ class _Door(BaseHTTPRequestHandler):
                 "auth": self.headers.get("authorization"),
             }
         )
-        self.send_response(type(self).status)
-        self.send_header("content-type", type(self).ctype)
-        self.send_header("content-length", str(len(type(self).body)))
+        status, ctype, answer = type(self).status, type(self).ctype, type(self).body
+        if self.path.endswith("/images/generations") and type(self).frame is not None:
+            status, ctype = 200, "application/json"
+            b64 = base64.b64encode(type(self).frame).decode()
+            answer = json.dumps({"data": [{"b64_json": b64}]}).encode()
+        self.send_response(status)
+        self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(answer)))
         self.end_headers()
-        self.wfile.write(type(self).body)
+        self.wfile.write(answer)
 
     def log_message(self, *args):
         pass
@@ -74,6 +81,7 @@ class _Door(BaseHTTPRequestHandler):
 @pytest.fixture
 def door(tmp_path, monkeypatch):
     _Door.seen, _Door.status = [], 200
+    _Door.frame = b"\x89PNG\r\n\x1a\nframe"
     _Door.body, _Door.ctype = MP4, "video/mp4"
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Door)
     _Door.server_port = server.server_port
@@ -99,6 +107,7 @@ def media(monkeypatch):
     """What the door's listing says; never this machine's own door."""
     said: dict = {}
     monkeypatch.setattr("openjarvis.tools.video_tool.door_media_known", lambda: said)
+    monkeypatch.setattr("openjarvis.tools.video_tool.door_media", lambda: said)
     return said
 
 
@@ -325,8 +334,9 @@ def _jpg(tag: str = "b") -> str:
 
 @pytest.fixture
 def chat(monkeypatch):
-    def put(*pictures):
+    def put(*pictures, attached=0):
         chat_pictures.PICTURES.set(tuple(pictures))
+        chat_pictures.ATTACHED.set(attached)
 
     put()
     return put
@@ -451,3 +461,111 @@ def test_the_executor_waits_as_long_as_the_door_call(monkeypatch):
     assert VideoGenerateTool().spec.timeout_seconds > 900
     monkeypatch.setenv("OPENJARVIS_VIDEO_TIMEOUT_S", "2000")
     assert VideoGenerateTool().spec.timeout_seconds > 2000
+
+
+class TestReferences:
+    """Pictures given as inspiration: a first frame is drawn from them, then filmed."""
+
+    FRAME = "data:image/png;base64," + base64.b64encode(_Door.frame).decode()
+
+    @pytest.fixture(autouse=True)
+    def draws(self, media):
+        media["image"] = {"model": "m", "references": True}
+
+    def test_named_references_are_drawn_into_the_first_frame(self, door, chat):
+        chat(_png("a"), _jpg("b"), _png("c"))
+        result = VideoGenerateTool().execute(prompt="a man", references=["1", "2"])
+        assert result.success is True
+        drawn, filmed = door.seen
+        assert drawn["path"] == "/as/key/v1/images/generations"
+        assert drawn["body"]["images"] == [_png("a"), _jpg("b")]
+        assert drawn["body"]["size"] == "1280x704"
+        assert drawn["body"]["prompt"].endswith("a man")
+        assert filmed["path"] == "/as/key/v1/videos/generations"
+        assert filmed["body"] == {"prompt": "a man", "image": self.FRAME}
+
+    def test_several_pictures_in_the_message_are_references_by_default(
+        self, door, chat
+    ):
+        chat(_png("a"), _png("b"), _png("c"), attached=2)
+        assert VideoGenerateTool().execute(prompt="x").success is True
+        assert door.seen[0]["body"]["images"] == [_png("b"), _png("c")]
+
+    def test_one_picture_in_the_message_is_still_filmed_as_it_is(self, door, chat):
+        chat(_png("a"), attached=1)
+        VideoGenerateTool().execute(prompt="x")
+        assert [s["body"] for s in door.seen] == [{"prompt": "x", "image": _png("a")}]
+
+    def test_a_named_frame_wins_over_the_default(self, door, chat):
+        chat(_png("a"), _png("b"), attached=2)
+        VideoGenerateTool().execute(prompt="x", image="2")
+        assert [s["body"] for s in door.seen] == [{"prompt": "x", "image": _png("b")}]
+
+    def test_an_end_picture_goes_with_a_drawn_first_frame(self, door, chat):
+        chat(_png("a"), _png("b"))
+        VideoGenerateTool().execute(prompt="x", references=["1"], last_frame="2")
+        assert door.seen[1]["body"]["image"] == self.FRAME
+        assert door.seen[1]["body"]["last_frame"] == _png("b")
+
+    def test_image_and_references_together_are_refused(self, door, chat):
+        chat(_png("a"), _png("b"))
+        result = VideoGenerateTool().execute(prompt="x", image="1", references=["2"])
+        assert result.success is False and "not both" in result.content
+        assert door.seen == []
+
+    @pytest.mark.parametrize(
+        "asked,sizes,want",
+        [
+            (None, ["1344x768", "768x1344"], "1344x768"),  # a box without the default
+            (None, ["1280x704", "704x1280"], "1280x704"),
+            ("704x1280", ["1280x704", "704x1280"], "704x1280"),
+            ("848x480", [], "832x480"),  # the image model draws in steps of 32
+            ("big", [], "1280x704"),
+        ],
+    )
+    def test_the_frame_has_the_videos_shape(
+        self, door, chat, media, asked, sizes, want
+    ):
+        media["video"] = {"limits": {"sizes": sizes}}
+        chat(_png())
+        size = {"size": asked} if asked else {}
+        VideoGenerateTool().execute(prompt="x", references=["1"], **size)
+        assert door.seen[0]["body"]["size"] == want
+        assert door.seen[1]["body"].get("size") == asked
+
+    def test_the_longest_prompt_fits_the_image_route(self, door, chat):
+        chat(_png())
+        VideoGenerateTool().execute(prompt="x" * 2000, references=["1"])
+        assert len(door.seen[0]["body"]["prompt"]) == 2000
+        assert len(door.seen[1]["body"]["prompt"]) == 2000
+
+    @pytest.mark.parametrize("code", ["no_edit_model", "pictures_not_shared"])
+    def test_a_refused_first_frame_ends_the_call_in_words(self, door, chat, code):
+        chat(_png())
+        door.frame = None
+        _refuse(door, 403, code)
+        result = VideoGenerateTool().execute(prompt="x", references=["1"])
+        assert result.success is False
+        assert result.content == CODE_SENTENCES[code]
+        assert len(door.seen) == 1
+
+    def test_an_answer_without_a_frame_is_not_filmed(self, door, chat):
+        chat(_png())
+        door.frame, door.ctype, door.body = None, "application/json", b"{}"
+        result = VideoGenerateTool().execute(prompt="x", references=["1"])
+        assert result.success is False and len(door.seen) == 1
+
+    def test_a_box_that_draws_from_words_alone(self, door, chat, media):
+        media["image"] = {"model": "m"}
+        assert "references" not in VideoGenerateTool().spec.parameters["properties"]
+        chat(_png("a"), _png("b"), attached=2)
+        named = VideoGenerateTool().execute(prompt="x", references=["1"])
+        assert named.success is False and "without `references`" in named.content
+        unnamed = VideoGenerateTool().execute(prompt="x")
+        assert unnamed.success is False and "picture 1" in unnamed.content
+        assert door.seen == []
+
+    def test_the_model_is_told_about_references(self):
+        spec = VideoGenerateTool().spec
+        assert "references" in spec.parameters["properties"]
+        assert "inspiration" in spec.description

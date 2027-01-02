@@ -39,7 +39,7 @@ def save_image(png: bytes) -> str:
     return name
 
 
-def _takes_pictures(media: dict[str, Any] | None) -> bool:
+def takes_pictures(media: dict[str, Any] | None) -> bool:
     """Whether the door said its box draws from pictures; an older door never does."""
     return ((media or {}).get("image") or {}).get("references") is True
 
@@ -69,6 +69,14 @@ _WORDS_ONLY = (
 )
 
 
+def png_of(resp: Any) -> bytes | None:
+    """The picture in the door's answer, or None when it holds none."""
+    try:
+        return base64.b64decode(resp.json()["data"][0]["b64_json"], validate=True)
+    except (ValueError, KeyError, IndexError, TypeError, binascii.Error):
+        return None
+
+
 def _door_message(resp: Any) -> str:
     try:
         return str(resp.json()["error"]["message"])
@@ -91,7 +99,7 @@ class ImageGenerateTool(BaseTool):
 
     @property
     def spec(self) -> ToolSpec:
-        takes = _takes_pictures(door_media_known())
+        takes = takes_pictures(door_media_known())
         images = {
             "images": {
                 "type": "array",
@@ -150,7 +158,7 @@ class ImageGenerateTool(BaseTool):
     @staticmethod
     def sends_attached() -> bool:
         """Whether a call now would hand over the pictures of the user's message."""
-        return chat_pictures.ATTACHED.get() > 0 and _takes_pictures(door_media())
+        return chat_pictures.ATTACHED.get() > 0 and takes_pictures(door_media())
 
     def execute(self, **params: Any) -> ToolResult:
         def fail(message: str) -> ToolResult:
@@ -165,7 +173,7 @@ class ImageGenerateTool(BaseTool):
         pictures: list[str] = []
         wanted = params.get("images")
         if wanted or (wanted is None and chat_pictures.ATTACHED.get()):
-            if _takes_pictures(door_media()):
+            if takes_pictures(door_media()):
                 try:
                     pictures = _chosen(wanted)
                 except ValueError as exc:
@@ -203,9 +211,7 @@ class ImageGenerateTool(BaseTool):
             return fail(f"Image generation error: {type(exc).__name__}")
         if resp.status_code != 200:
             return fail(_door_message(resp))
-        try:
-            png = base64.b64decode(resp.json()["data"][0]["b64_json"], validate=True)
-        except (ValueError, KeyError, IndexError, TypeError, binascii.Error):
+        if (png := png_of(resp)) is None:
             return fail("Image generation error: the door's answer held no image.")
 
         name = save_image(png)
@@ -220,4 +226,11 @@ class ImageGenerateTool(BaseTool):
         )
 
 
-__all__ = ["IMAGE_NAME", "ImageGenerateTool", "images_dir", "save_image"]
+__all__ = [
+    "IMAGE_NAME",
+    "ImageGenerateTool",
+    "images_dir",
+    "png_of",
+    "save_image",
+    "takes_pictures",
+]
