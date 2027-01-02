@@ -52,6 +52,40 @@
           android:exported="false"
           android:foregroundServiceType="remoteMessaging" />
 
+        <!-- The phone's assistant (AssistService.kt): only the system may bind them. -->
+        <service
+          android:name=".AssistService"
+          android:enabled="@bool/assistant_supported"
+          android:exported="true"
+          android:permission="android.permission.BIND_VOICE_INTERACTION">
+          <meta-data
+            android:name="android.voice_interaction"
+            android:resource="@xml/assistant" />
+          <intent-filter>
+            <action android:name="android.service.voice.VoiceInteractionService" />
+          </intent-filter>
+        </service>
+
+        <service
+          android:name=".AssistSessionService"
+          android:enabled="@bool/assistant_supported"
+          android:exported="true"
+          android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <activity
+          android:name=".UnlockActivity"
+          android:exported="false"
+          android:excludeFromRecents="true"
+          android:taskAffinity=""
+          android:showWhenLocked="true"
+          android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
+        <!-- No recognizer intent filter and not exported: no other app can pick it for dictation. -->
+        <service
+          android:name=".AssistRecognitionService"
+          android:enabled="@bool/assistant_supported"
+          android:exported="false" />
+
         <receiver
           android:name=".UpdateReceiver"
           android:exported="false" />

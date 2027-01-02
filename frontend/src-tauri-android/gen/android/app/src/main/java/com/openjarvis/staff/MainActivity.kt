@@ -1,12 +1,17 @@
 package com.openjarvis.staff
 
 import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.MediaStore
+import android.provider.Settings
+import android.service.voice.VoiceInteractionService
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -38,14 +43,66 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(Gallery(), "HaiGallery")
     webView.addJavascriptInterface(Files(), "HaiFiles")
     webView.addJavascriptInterface(KeepAlive(), "HaiKeepAlive")
+    webView.addJavascriptInterface(Assistant(), "HaiAssistant")
   }
 
-  // A notification's tap on a running app: the page moves to the page it names (App.tsx). A cold
-  // start needs nothing, the owner build opens on Talk.
+  override fun onPostCreate(savedInstanceState: Bundle?) {
+    super.onPostCreate(savedInstanceState)
+    if (savedInstanceState == null && intent.getBooleanExtra(ASK_MIC, false)) askMic()
+  }
+
+  // A notification's tap, or the assistant panel's "Open in Pronis", on a running app: the page
+  // moves to what it names (App.tsx). A cold start needs nothing: the owner build opens on Talk,
+  // and the panel's chat is the saved store's active one.
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
-    if (intent.getStringExtra(OPEN) == "/talk") {
-      web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('pronis-open', { detail: '/talk' }))", null)
+    if (intent.getBooleanExtra(ASK_MIC, false)) askMic()
+    val open = intent.getStringExtra(OPEN) ?: return
+    // This activity is exported: another app's extra reaches the page only in one of these two shapes.
+    if (open == "/talk" || CHAT.matches(open)) {
+      web?.evaluateJavascript("window.dispatchEvent(new CustomEvent('pronis-open', { detail: '$open' }))", null)
+    }
+  }
+
+  // The assistant panel has no activity to ask from (AssistSession.kt), so it asks here. After
+  // two refusals Android shows no question: the app's own settings page is then the only way.
+  private fun askMic() {
+    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) return
+    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
+  }
+
+  override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != MIC_REQUEST || grantResults.isEmpty()) return
+    if (grantResults[0] != PackageManager.PERMISSION_GRANTED && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+      startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+    }
+  }
+
+  // Settings' "Phone assistant" rows (src/lib/assistant.ts).
+  inner class Assistant {
+    /** "unsupported" (before Android 12), "on" when this app is the phone's assistant, else "off". */
+    @JavascriptInterface
+    fun status(): String = when {
+      !resources.getBoolean(R.bool.assistant_supported) -> "unsupported"
+      VoiceInteractionService.isActiveService(this@MainActivity, ComponentName(this@MainActivity, AssistService::class.java)) -> "on"
+      else -> "off"
+    }
+
+    @JavascriptInterface
+    fun mic(): Boolean = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    @JavascriptInterface
+    fun askMic() = runOnUiThread { this@MainActivity.askMic() }
+
+    /** Android has no question an app could ask for this role: the person picks it on this page. */
+    @JavascriptInterface
+    fun choose() = runOnUiThread {
+      try {
+        startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+      } catch (e: ActivityNotFoundException) {
+        startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+      }
     }
   }
 
@@ -172,6 +229,9 @@ class MainActivity : TauriActivity() {
 
   companion object {
     const val OPEN = "open"
+    const val ASK_MIC = "ask_mic"
+    private const val MIC_REQUEST = 7301
+    private val CHAT = Regex("^/chat/[A-Za-z0-9_-]{1,64}$")
     // What the engine's document route serves; the page saves nothing else here.
     private val FILE_TYPES = setOf(
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",

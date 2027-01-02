@@ -27,6 +27,7 @@ import { useNotificationInputs } from './lib/notifications';
 import { loadWhenOk, registry } from './lib/sources';
 import { offerAnalyticsChoice } from './lib/analytics-invitation';
 import { leavesTalk, startPath } from './lib/start-route';
+import { followPanel } from './lib/assistant';
 import { followOwner, useOwner, useOwnerBase, watchOwner, yesWasFirstAnswer } from './lib/ownerGate';
 
 // The Talk code ships in every build but loads only for the box's owner (the route below is mounted only then).
@@ -44,6 +45,7 @@ export default function App() {
     registry.refresh('approvals');
   }, [owner, ownerBase]);
   const navigate = useNavigate();
+  useEffect(() => followPanel(navigate), [navigate]);
   const wasOwner = useRef(owner);
   useEffect(() => {
     // The owner routes go with the owner view: leave them rather than show a blank page.

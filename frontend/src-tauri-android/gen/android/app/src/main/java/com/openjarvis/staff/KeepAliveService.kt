@@ -260,7 +260,7 @@ class KeepAliveService : Service() {
     if (!turn) return
     turn = false
     awaiting = false
-    if (inFront) return
+    if (inFront || panel) return
     // A new talk is named after its first answer: ask for the list, and tell without a name if
     // it does not come.
     naming = socket?.send("{\"type\":\"talk.list\"}") == true
@@ -284,7 +284,7 @@ class KeepAliveService : Service() {
   // The talk's name only, never the answer: the lock screen shows it.
   private fun answered() {
     naming = false
-    if (inFront) return
+    if (inFront || panel) return
     val notification = notice(ANSWERS)
       .setContentTitle("Answer ready")
       .setContentText(current?.let { titles[it] } ?: "Talk")
@@ -362,7 +362,7 @@ class KeepAliveService : Service() {
   // The card in full, expanded, with Approve and Deny. Locked, the phone shows only that an approval
   // waits: the content and the buttons come after unlocking, and Approve asks for the unlock again.
   private fun tell(id: String, row: JSONObject) {
-    // The open app shows the card itself.
+    // The open app shows the card itself. The assistant panel may close with it unanswered, so it is told beside that.
     if (inFront) return
     cards[id] = row
     post(id, card(row, id, null))
@@ -454,6 +454,9 @@ class KeepAliveService : Service() {
     // Set by MainActivity's onStart/onStop. Not ProcessLifecycleOwner: it reports the stop 700 ms
     // late, and an approval in that window was counted as seen in front and never told.
     @Volatile var inFront = false
+
+    // The assistant panel is open (AssistSession): it shows its own answers.
+    @Volatile var panel = false
 
     // Set by the page when it sends a question (KeepAlive.asked): only that turn's end is told.
     @Volatile var awaiting = false

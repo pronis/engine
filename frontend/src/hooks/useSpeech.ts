@@ -30,6 +30,8 @@ export function useSpeech({ partialSource }: { partialSource?: PartialSource } =
   const stopPartialRef = useRef<(() => void) | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  // Counts starts and cancels: a microphone that opens after its recording was called off is closed again.
+  const turnRef = useRef(0);
   const partialSourceRef = useRef(partialSource);
   partialSourceRef.current = partialSource;
 
@@ -57,7 +59,18 @@ export function useSpeech({ partialSource }: { partialSource?: PartialSource } =
     return () => clearInterval(timer);
   }, [state]);
 
+  const closeMic = useCallback(() => {
+    stopPartialRef.current?.();
+    stopPartialRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    analyserRef.current = null;
+    void audioCtxRef.current?.close();
+    audioCtxRef.current = null;
+  }, []);
+
   const startRecording = useCallback(async (): Promise<void> => {
+    const turn = ++turnRef.current;
     setError(null);
     setInterim('');
     setElapsedMs(0);
@@ -70,13 +83,17 @@ export function useSpeech({ partialSource }: { partialSource?: PartialSource } =
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (turn !== turnRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
 
       // Level metering is best effort: a browser without AudioContext still records.
       try {
         const ctx = new AudioContext();
         const analyser = ctx.createAnalyser();
-        analyser.fftSize = 256;
+        analyser.fftSize = 1024;
         ctx.createMediaStreamSource(stream).connect(analyser);
         audioCtxRef.current = ctx;
         analyserRef.current = analyser;
@@ -96,6 +113,7 @@ export function useSpeech({ partialSource }: { partialSource?: PartialSource } =
       stopPartialRef.current = partialSourceRef.current?.(stream, setInterim) ?? null;
       setState('recording');
     } catch (err) {
+      if (turn !== turnRef.current) return;
       // A refused permission is the user's call, not a missing backend — say which.
       const name = err instanceof DOMException ? err.name : '';
       setError(
@@ -118,15 +136,7 @@ export function useSpeech({ partialSource }: { partialSource?: PartialSource } =
       recorder.onstop = async () => {
         setState('transcribing');
         setLevel(0);
-        stopPartialRef.current?.();
-        stopPartialRef.current = null;
-
-        // Stop all audio tracks
-        streamRef.current?.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-        analyserRef.current = null;
-        void audioCtxRef.current?.close();
-        audioCtxRef.current = null;
+        closeMic();
 
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         chunksRef.current = [];
@@ -149,7 +159,20 @@ export function useSpeech({ partialSource }: { partialSource?: PartialSource } =
 
       recorder.stop();
     });
-  }, []);
+  }, [closeMic]);
+
+  /** Close the microphone and drop what it heard: nothing is sent. */
+  const cancelRecording = useCallback(() => {
+    turnRef.current++;
+    const recorder = mediaRecorderRef.current;
+    if (!recorder || recorder.state !== 'recording') return;
+    recorder.onstop = null;
+    recorder.stop();
+    chunksRef.current = [];
+    closeMic();
+    setLevel(0);
+    setState('idle');
+  }, [closeMic]);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -162,8 +185,11 @@ export function useSpeech({ partialSource }: { partialSource?: PartialSource } =
     interim,
     elapsedMs,
     level,
+    /** the open microphone's analyser, for a caller that reads the sound itself */
+    analyserRef,
     startRecording,
     stopRecording,
+    cancelRecording,
     isRecording: state === 'recording',
     isTranscribing: state === 'transcribing',
   };

@@ -37,6 +37,8 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            // A test build beside the installed app, whose release key it does not have (build-apk.sh).
+            System.getenv("OPENJARVIS_TEST_APP")?.let { applicationIdSuffix = ".test" }
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = true
@@ -61,6 +63,8 @@ android {
             )
         }
     }
+    // The assistant panel's page (AssistSession.kt), from `npm run build:assist`.
+    sourceSets.getByName("main").assets.srcDir("../../../../dist-assist")
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_1_8
         targetCompatibility = JavaVersion.VERSION_1_8
