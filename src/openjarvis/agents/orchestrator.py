@@ -515,7 +515,7 @@ class OrchestratorAgent(ToolUsingAgent):
     def _picture_prompt(self, messages: list[Message]) -> str:
         """What to draw, written by the model from the pictures in the conversation.
 
-        The image tool takes words only, so the person's own ("based on these 4
+        For a box that draws from words only, where the person's own ("based on these 4
         images") would draw something unrelated to them. Empty when there is no
         picture or the model wrote nothing the tool takes.
         """
@@ -609,7 +609,9 @@ class OrchestratorAgent(ToolUsingAgent):
                 # images, 2026-11-11) still has the tool called, with the
                 # person's own words as its main argument.
                 asked = input
-                if must_use.spec.name == "image_generate":
+                # Pictures the tool hands over itself need no words of their own.
+                sends = getattr(must_use, "sends_attached", lambda: False)
+                if must_use.spec.name == "image_generate" and not sends():
                     asked = self._picture_prompt(messages) or input
                 content, raw_tool_calls = "", [self._direct_call(must_use, asked)]
 

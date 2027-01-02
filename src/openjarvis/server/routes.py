@@ -267,8 +267,8 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
             ),
         )
 
-    # video_generate may start from a picture of any message in this chat.
-    chat_pictures.PICTURES.set(chat_pictures.of_messages(request_body.messages))
+    # A picture or a video may start from a picture of any message in this chat.
+    chat_pictures.begin(request_body.messages)
 
     # Inject memory context into messages before dispatching
     memory_backend = getattr(request.app.state, "memory_backend", None)

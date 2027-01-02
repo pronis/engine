@@ -114,10 +114,11 @@ def test_a_model_that_answers_in_words_still_gets_the_picture_made():
     assert result.content == "Here it is."
 
 
-def _run_with_picture(*replies):
+def _run_with_picture(*replies, sends=False):
     engine = MagicMock(engine_id="mock")
     engine.generate.side_effect = [_reply(r) for r in replies]
     draw = _Draw()
+    draw.sends_attached = lambda: sends
     agent = OrchestratorAgent(engine, "m", tools=[draw])
     ctx = AgentContext()
     ctx.metadata.update(use_tool="image_generate", images=["data:image/png;base64,AA"])
@@ -139,6 +140,12 @@ def test_a_picture_in_the_chat_reaches_the_drawing_as_words():
     # The ask is a side note: the turn goes on from the person's own message.
     later = engine.generate.call_args_list[2].args[0]
     assert "Reply with the prompt only" not in "".join(m.text for m in later)
+
+
+def test_a_tool_that_hands_over_the_picture_gets_the_persons_own_words():
+    engine, draw = _run_with_picture("I can describe one.", "Here it is.", sends=True)
+    assert draw.prompts == ["a mind palace from this image"]
+    assert engine.generate.call_count == 2  # no extra call to describe the picture
 
 
 @pytest.mark.parametrize("useless", ["", "x" * 2001])

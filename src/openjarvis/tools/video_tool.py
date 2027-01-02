@@ -67,52 +67,12 @@ RELAYED_MAX_CHARS = 300
 _TAG_OR_CONTROL = re.compile(r"<[^>]*>?|[\x00-\x1f\x7f-\x9f]")
 CODE_PATTERN = re.compile(r"[a-z0-9_]{1,40}")
 
-# What the door takes as a start or end picture.
-PICTURE_DATA_URI = re.compile(r"data:image/(png|jpeg|webp);base64,", re.IGNORECASE)
-_NUMBER = re.compile(r"(?:picture|image|photo)?\s*#?\s*(\d+)", re.IGNORECASE)
-
-
-def _picture(reference: Any, pictures: tuple[str, ...]) -> str:
-    """The data URI *reference* names among the conversation's *pictures*.
-
-    Raises ValueError with the sentence the model reads. The app sends a picture
-    without its file name, so it is named by its place: ``1`` is the oldest.
-    """
-    count = len(pictures)
-    ref = str(reference).strip().lower()
-    if not count:
-        raise ValueError("There is no picture in this conversation to start from.")
-    if ref in ("latest", "last", "newest"):
-        index = count - 1
-    elif (m := _NUMBER.fullmatch(ref)) and 1 <= int(m.group(1)) <= count:
-        index = int(m.group(1)) - 1
-    else:
-        raise ValueError(
-            f"No picture is named {reference!r}. Pictures in this conversation:"
-            f" {_listing(count)}."
-        )
-    picture = pictures[index]
-    if not picture.startswith("data:"):
-        picture = f"data:image/jpeg;base64,{picture}"
-    if not PICTURE_DATA_URI.match(picture):
-        raise ValueError(
-            f"Picture {index + 1} is not a PNG, JPEG or WebP picture, which a video"
-            " can start from."
-        )
-    return picture
-
 
 def _size_of(body: dict[str, Any]) -> dict[str, str]:
     # With a picture and no size the door picks the canvas: unknown here.
     if "size" in body:
         return {"size": body["size"]}
     return {} if "image" in body else {"size": DEFAULT_SIZE}
-
-
-def _listing(count: int) -> str:
-    return ", ".join(f"picture {i}" for i in range(1, count + 1)) + (
-        ", or 'latest'" if count > 1 else ""
-    ) + " (1 is the oldest)"
 
 
 def _door_timeout() -> float:
@@ -342,12 +302,12 @@ class VideoGenerateTool(BaseTool):
         elif first is None and pictures and (last is not None or len(pictures) > 1):
             raise ValueError(
                 "Name the picture to start from in `image`:"
-                f" {_listing(len(pictures))}."
+                f" {chat_pictures.listing(len(pictures))}."
             )
         if first is not None:
-            body["image"] = _picture(first, pictures)
+            body["image"] = chat_pictures.named(first, pictures)
         if last is not None:
-            body["last_frame"] = _picture(last, pictures)
+            body["last_frame"] = chat_pictures.named(last, pictures)
 
 
 __all__ = [
