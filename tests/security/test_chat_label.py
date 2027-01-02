@@ -367,3 +367,48 @@ def test_a_friends_query_naming_someone_is_refused(people) -> None:
     finally:
         talk_scope.ASKER.reset(token)
     assert "Taint violation" in result.content and sink.calls == []
+
+
+ALL = TaintSet.from_labels(TaintLabel.CHAT, TaintLabel.SECRET, TaintLabel.PII)
+
+
+def _run_as(asker: str, name: str, named: Any) -> tuple:
+    configure_detector(
+        SecurityConfig(sink_policy_asks=True, web_unrestricted_askers=named)
+    )
+    asked: List[str] = []
+    sink = _Tool(name)
+    executor = ToolExecutor(
+        [sink], interactive=True, confirm_callback=lambda p: asked.append(p) or False
+    )
+    executor.reset_taint(ALL)
+    token = talk_scope.ASKER.set(asker)
+    try:
+        result = executor.execute(_call(name))
+    finally:
+        talk_scope.ASKER.reset(token)
+    return result.success, len(sink.calls), asked
+
+
+@pytest.mark.parametrize("name", ["web_search", "research"])
+def test_a_named_bot_queries_the_web_whatever_it_read(name: str) -> None:
+    assert _run_as("bot helper", name, ["bot helper"]) == (True, 1, [])
+
+
+@pytest.mark.parametrize("name", sorted(set(SINKS) - {"web_search", "research"}))
+def test_a_named_bot_gains_no_other_tool(name: str) -> None:
+    assert _run_as("bot helper", name, ["bot helper"])[:2] == (False, 0)
+
+
+@pytest.mark.parametrize(
+    ("asker", "named"),
+    [
+        ("bot other", ["bot helper"]),
+        ("bot helper (WhatsApp)", ["bot helper"]),
+        ("", ["bot helper", ""]),
+        ("bot helper", []),
+        ("bot helper", "bot helper"),
+    ],
+)
+def test_nobody_else_is_let_through(asker: str, named: Any) -> None:
+    assert _run_as(asker, "web_search", named)[:2] == (False, 0)

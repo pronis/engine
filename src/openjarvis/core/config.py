@@ -1649,6 +1649,11 @@ class SecurityConfig:
     # on, it goes to the owner's approval card like his own turn. Secrets stay
     # refused either way. Needs ``sink_policy_asks``.
     others_personal_data_asks: bool = False
+    # Runs for someone else whose ``web_search`` and ``research`` skip the sink
+    # policy, by the exact label the run carries (``bot axela`` for a room bot).
+    # Empty = nobody: after a private note or the chat was read, both are refused
+    # or carded. Named here, what the run read can leave in a search query.
+    web_unrestricted_askers: list[str] = field(default_factory=list)
     # Off = upstream: the server exposes no policy endpoint. On, an external
     # agent (a coding agent's pre-tool hook) may POST /v1/policy/decide to have
     # one proposed tool call classified by the same rules `shell_exec` uses and

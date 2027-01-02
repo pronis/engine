@@ -29,6 +29,7 @@ from openjarvis.security.taint import (
     INJECTION_KEY,
     PRIVATE_OUTPUT_TOOLS,
     SINK_POLICY,
+    WEB_QUERY_TOOLS,
     TaintLabel,
     TaintSet,
     auto_detect_taint,
@@ -37,6 +38,7 @@ from openjarvis.security.taint import (
     others_pii_asks,
     sink_policy_asks,
     stamp_external,
+    web_unrestricted,
 )
 from openjarvis.security.trust import UNTRUSTED_SINKS, TrustTier
 
@@ -637,6 +639,16 @@ class ToolExecutor:
         asked = False
         if effective:
             violation = check_taint(tool_call.name, effective)
+            if (
+                violation
+                and tool_call.name in WEB_QUERY_TOOLS
+                and web_unrestricted(talk_scope.asker())
+            ):
+                logger.info(
+                    "%s ran past the sink policy: the owner opened it for this asker",
+                    tool_call.name,
+                )
+                violation = None
             if violation:
                 # ``security.sink_policy_asks``: put it to the owner rather than
                 # refusing on their behalf. The suffix is what tells the approval

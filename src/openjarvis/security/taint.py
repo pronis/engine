@@ -153,6 +153,9 @@ _sink_policy_asks: bool = False
 # ``security.others_personal_data_asks``: a PII hit in a run for someone else
 # goes to the owner's card instead of a refusal.
 _others_pii_asks: bool = False
+# ``security.web_unrestricted_askers``, and the only two tools it opens.
+_web_unrestricted: FrozenSet[str] = frozenset()
+WEB_QUERY_TOOLS: FrozenSet[str] = frozenset({"web_search", "research"})
 
 _LABEL_PREFIXES = (("secret:", TaintLabel.SECRET), ("pii:", TaintLabel.PII))
 
@@ -165,13 +168,19 @@ def configure_detector(security: Any) -> None:
     library callers that never load a config get.
     """
     global _sensitive_path, _generic_patterns, _sink_policy_asks, _others_pii_asks
-    global _people_path
+    global _people_path, _web_unrestricted
     _sensitive_path = str(getattr(security, "sensitive_terms_file", "") or "")
     _people_path = str(getattr(security, "people_file", "") or "")
     # Only a real ``True`` opens the ask, so a mock or a partial config cannot
     # turn a refusal into a prompt by accident.
     _sink_policy_asks = getattr(security, "sink_policy_asks", False) is True
     _others_pii_asks = getattr(security, "others_personal_data_asks", False) is True
+    # Only a real list of names opens anything: a bare string would be read by letter.
+    named = getattr(security, "web_unrestricted_askers", None)
+    _web_unrestricted = frozenset(
+        n.strip() for n in (named if isinstance(named, list) else ())
+        if isinstance(n, str) and n.strip()
+    )
     # Anything but a real ``False`` keeps the generic patterns, so a mock or a
     # partial config cannot silently switch detection off.
     _generic_patterns = getattr(security, "taint_generic_patterns", True) is not False
@@ -262,6 +271,11 @@ def sink_policy_asks() -> bool:
 def others_pii_asks() -> bool:
     """Whether a PII hit in a run for someone else goes to the owner's card."""
     return _others_pii_asks
+
+
+def web_unrestricted(asker: str) -> bool:
+    """Whether the owner lets this asker's runs query the web whatever they read."""
+    return bool(asker) and asker in _web_unrestricted
 
 
 def check_taint(tool_name: str, taint: TaintSet) -> Optional[str]:
@@ -447,6 +461,7 @@ __all__ = [
     "configure_detector",
     "sink_policy_asks",
     "others_pii_asks",
+    "web_unrestricted",
     "names_someone",
     "declassify",
     "is_tracking",
