@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Before Android 12 the system made the assistant's recognition service everyone's dictation,
+         and ours is a stub (AssistRecognitionService): the app is no assistant there. -->
+    <bool name="assistant_supported">false</bool>
+</resources>

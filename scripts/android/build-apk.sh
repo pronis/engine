@@ -11,6 +11,7 @@
 #                            for Android to accept the APK over the installed app; the app compares it
 #                            with the door's android.json (publish: guest-updates.py android).
 #   OPENJARVIS_FULL_APP=1    the owner's full app instead of the simplified staff one (optional)
+#   OPENJARVIS_TEST_APP=1    a debug build named com.openjarvis.staff.test, to try beside the installed app (optional)
 #   ANDROID_HOME / NDK_HOME  SDK and NDK                           (default: ~/Android/Sdk, newest ndk)
 #   ANDROID_KEYSTORE_FILE    release keystore path (optional): with it (and ANDROID_KEYSTORE_PASSWORD,
 #                            ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, read by gen/android/app/build.gradle.kts)

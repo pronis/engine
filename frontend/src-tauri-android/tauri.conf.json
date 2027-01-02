@@ -5,7 +5,7 @@
   "identifier": "com.openjarvis.staff",
   "build": {
     "frontendDist": "../dist",
-    "beforeBuildCommand": "npm run build:tauri"
+    "beforeBuildCommand": "npm run build:tauri && npm run build:assist"
   },
   "app": {
     "windows": [{ "title": "Pronis" }],

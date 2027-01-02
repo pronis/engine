@@ -179,6 +179,10 @@ interface Settings {
   // "hey jarvis" presses the mic button; per device, off until chosen.
   wakeEnabled: boolean;
   wakeQuietS: number;
+  /** the phone's assistant panel reads its answers aloud */
+  assistSpeak: boolean;
+  /** seconds of quiet that end a question asked to the assistant panel */
+  assistQuietS: number;
   voiceOutputEnabled: boolean;
   voiceAutoplay: boolean;
   // Set once the mic-on default has been applied to a saved settings blob.
@@ -204,6 +208,8 @@ function loadSettings(): Settings {
     speechDefaultOn: true,
     wakeEnabled: false,
     wakeQuietS: 4,
+    assistSpeak: true,
+    assistQuietS: 1.5,
     voiceOutputEnabled: false,
     voiceAutoplay: false,
     showAdvancedPages: ownerGuestView(import.meta.env),
@@ -277,11 +283,15 @@ interface AppState {
   // Actions: conversations
   loadConversations: () => void;
   importOverlayConversation: () => Promise<void>;
+  /** read chats and settings again: the assistant panel writes both while the app is open */
+  readStorage: () => void;
   createConversation: (model?: string) => string;
   selectConversation: (id: string) => void;
   deleteConversation: (id: string) => void;
   loadMessages: (conversationId: string | null) => void;
   addMessage: (conversationId: string, message: ChatMessage) => void;
+  /** changes one message, wherever it stands by now; a chat deleted meanwhile stays deleted */
+  updateMessage: (conversationId: string, messageId: string, patch: Partial<ChatMessage>) => void;
   updateLastAssistant: (
     conversationId: string,
     content: string,
@@ -429,7 +439,9 @@ export function markAnsweringInterrupted(): void {
   }
   if (changed) saveConversations(store);
 }
-markAnsweringInterrupted();
+// The assistant panel is a second page on the same storage (assist/main.tsx), opened while the app
+// may be writing an answer: only the app's own start means its last run was cut off.
+if (typeof window === 'undefined' || !window.location?.pathname.startsWith('/assist')) markAnsweringInterrupted();
 
 export const useAppStore = create<AppState>((set, get) => {
   const initial = loadConversations();
@@ -522,6 +534,12 @@ export const useAppStore = create<AppState>((set, get) => {
       }
     },
 
+    readStorage: () => {
+      const chats = loadConversations().conversations;
+      const conversations = Object.values(chats).sort((a, b) => b.updatedAt - a.updatedAt);
+      set((s) => ({ conversations, settings: loadSettings(), messages: (s.activeId && chats[s.activeId]?.messages) || s.messages }));
+    },
+
     createConversation: (model?: string) => {
       const store = loadConversations();
       const conv: Conversation = {
@@ -610,6 +628,17 @@ export const useAppStore = create<AppState>((set, get) => {
       } else {
         set({ conversations });
       }
+    },
+
+    updateMessage: (conversationId, messageId, patch) => {
+      const store = loadConversations();
+      const conv = store.conversations[conversationId];
+      const message = conv?.messages.find((m) => m.id === messageId);
+      if (!conv || !message) return;
+      Object.assign(message, patch);
+      conv.updatedAt = Date.now();
+      saveConversations(store);
+      get().readStorage();
     },
 
     updateLastAssistant: (

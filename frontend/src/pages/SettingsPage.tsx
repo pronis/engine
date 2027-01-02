@@ -25,6 +25,7 @@ import { useAppStore, type ThemeMode } from '../lib/store';
 import { QUIET_CHOICES, useWakeStatus, wakeLine } from '../hooks/useWake';
 import { phoneBuild, speechControlsShown, updaterToggleShown, useGuestMode, webBuild } from '../lib/guest';
 import { savedLang } from '../lib/guestGuide';
+import { PhoneAssistantSection } from '../components/PhoneAssistantSection';
 import { checkAndroidUpdate, doorOf, installAndroidUpdate, isAndroidApp, type AndroidUpdate } from '../lib/androidUpdate';
 import { deviceTimeZone, listTimeZones, resolveTimeZone, utcOffsetLabel } from '../lib/timezone';
 import {
@@ -1074,6 +1075,8 @@ export function SettingsPage() {
               />
             </SettingRow>
           </Section>
+
+          <PhoneAssistantSection frame={(body) => <Section title="Phone assistant">{body}</Section>} Row={SettingRow} />
 
           {/* Speech */}
           <Section title="Speech">
